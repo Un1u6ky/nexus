@@ -125,7 +125,7 @@ public sealed partial class MainWindow : Window
             Logo.Source = new BitmapImage(new Uri(logo));
         }
 
-        model = new SessionModel(DispatcherQueue);
+        model = new SessionModel(DispatcherQueue) { ApproveDirect = ApproveDirectAsync };
         phone = new PhoneMedia(model, DispatcherQueue);
         tray = NexusTray.TryCreate(icon, ShowFromTray, ExitFromTray);
         AppWindow.Closing += HideToTray;
@@ -577,6 +577,30 @@ public sealed partial class MainWindow : Window
     /// WinUI allows one ContentDialog at a time and ends the app on a second one ("Only a single ContentDialog can
     /// be open at any time"). A pairing request that came while "Remote access was interrupted" or a screen request
     /// was on screen did exactly that. Every dialog waits here for the one before it.
+    private Task<bool> ApproveDirectAsync(string name, CancellationToken cancel)
+    {
+        var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = "Nexus Direct",
+                    Content = L.F("Join the temporary Wi-Fi network created by {0}?", name),
+                    PrimaryButtonText = "Connect",
+                    CloseButtonText = "Cancel",
+                    XamlRoot = Content.XamlRoot
+                };
+                using var registration = cancel.Register(() => DispatcherQueue.TryEnqueue(dialog.Hide));
+                var result = await ShowOneAsync(dialog, () => !cancel.IsCancellationRequested);
+                decision.TrySetResult(result == ContentDialogResult.Primary);
+            }
+            catch (Exception) { decision.TrySetResult(false); }
+        })) decision.TrySetResult(false);
+        return decision.Task;
+    }
+
     readonly SemaphoreSlim dialogGate = new(1, 1);
 
     /// <paramref name="ready"/> runs once the dialog's turn comes; false skips the dialog (an offer that was

@@ -62,6 +62,7 @@ class NexusClient {
                 online = parts[8] != "0",
                 bluetooth = parts[9] != "0",
                 lan = parts[10] != "0",
+                direct = parts[10] == "0" && parts[3].isNotEmpty() && directActive(id),
             )
         }
     }
@@ -91,6 +92,29 @@ class NexusClient {
 
     /** The trusted device behind an advertised id. Anyone else's id comes back unchanged. */
     fun resolvePresence(id: UUID): UUID = runCatching { UUID.fromString(nativeResolvePresence(handle, uuidBytes(id))) }.getOrDefault(id)
+
+    fun beginDirect(peer: UUID, host: Boolean): Pair<ByteArray, ByteArray> {
+        val data = nativeDirectBegin(handle, uuidBytes(peer), host)
+        return data.copyOf(16) to data.copyOfRange(16, 33)
+    }
+    fun directStep(attempt: ByteArray, packet: ByteArray): ByteArray = nativeDirectStep(handle, attempt, packet)
+    fun directCredentials(attempt: ByteArray): Pair<String, String> {
+        val bytes = nativeDirectCredentials(handle, attempt)
+        return try {
+            bytes.decodeToString(0, 33).trimEnd('\u0000') to bytes.decodeToString(33).trimEnd('\u0000')
+        } finally { bytes.fill(0) }
+    }
+    fun openDirect(attempt: ByteArray, local: ByteArray, host: ByteArray) = uuidOf(nativeDirectOpen(handle, attempt, local, host))
+    fun cancelDirect(attempt: ByteArray) = nativeDirectEnd(handle, attempt, false)
+    fun closeDirect(peer: UUID) = nativeDirectEnd(handle, uuidBytes(peer), true)
+    fun directActive(peer: UUID) = nativeDirectActive(handle, uuidBytes(peer))
+
+    private external fun nativeDirectBegin(handle: Long, peer: ByteArray, host: Boolean): ByteArray
+    private external fun nativeDirectStep(handle: Long, attempt: ByteArray, packet: ByteArray): ByteArray
+    private external fun nativeDirectCredentials(handle: Long, attempt: ByteArray): ByteArray
+    private external fun nativeDirectOpen(handle: Long, attempt: ByteArray, local: ByteArray, host: ByteArray): ByteArray
+    private external fun nativeDirectEnd(handle: Long, id: ByteArray, active: Boolean)
+    private external fun nativeDirectActive(handle: Long, id: ByteArray): Boolean
 
     fun connectDevice(id: UUID): UUID = UUID.fromString(nativeConnectDevice(handle, uuidBytes(id)))
 

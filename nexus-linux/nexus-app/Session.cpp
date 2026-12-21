@@ -273,7 +273,7 @@ void Session::refresh() {
     }
     const bool sameDevices = previousDevices.size() == devices_.size()
         && std::equal(previousDevices.begin(), previousDevices.end(), devices_.begin(), [](const Device& left, const Device& right) {
-               return left.id == right.id && left.name == right.name && left.host == right.host && left.port == right.port && left.online == right.online && left.trust == right.trust && left.lan == right.lan && left.bluetooth == right.bluetooth;
+               return left.id == right.id && left.name == right.name && left.host == right.host && left.port == right.port && left.online == right.online && left.trust == right.trust && left.lan == right.lan && left.direct == right.direct && left.bluetooth == right.bluetooth;
            });
     const bool sameTrusted = previousTrusted.size() == trusted_.size()
         && std::equal(previousTrusted.begin(), previousTrusted.end(), trusted_.begin(), [](const TrustedRecord& left, const TrustedRecord& right) {

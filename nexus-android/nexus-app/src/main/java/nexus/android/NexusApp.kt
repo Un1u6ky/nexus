@@ -173,6 +173,7 @@ private val devicePages = setOf("Add device", "Device", "Device info", "Find dev
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NexusApp(model: AppModel) {
+    model.direct?.let { nexus.android.direct.DirectConsent(it) }
     val context = LocalContext.current
     var soundRecipient by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::sendPicked)
@@ -455,6 +456,25 @@ private fun SidebarLabel(visible: Boolean, modifier: Modifier = Modifier, conten
 }
 
 @Composable
+private fun DirectControls(model: AppModel) {
+    val direct = model.direct ?: return
+    val context = LocalContext.current
+    var target by remember { mutableStateOf<UUID?>(null) }
+    val permission = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.NEARBY_WIFI_DEVICES
+        else android.Manifest.permission.ACCESS_FINE_LOCATION
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result[permission] == true) target?.let { direct.start(it) }
+        else direct.stop("Allow nearby Wi-Fi or location access for Nexus Direct.")
+    }
+    nexus.android.direct.DirectCard(direct, model.devices) { id ->
+        target = id
+        if (context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) direct.start(id)
+        else if (android.os.Build.VERSION.SDK_INT >= 33) request.launch(arrayOf(permission))
+        else request.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, permission))
+    }
+}
+
+@Composable
 private fun DeviceList(model: AppModel, tablet: Boolean, selected: UUID? = null, listState: LazyListState = rememberLazyListState()) {
     nexus.android.files.DevicesScreen(
         devices = model.nearby,
@@ -471,6 +491,7 @@ private fun DeviceList(model: AppModel, tablet: Boolean, selected: UUID? = null,
         top = {
             findPlayingItem(model.findPlaying, model::stopLocalFind)
             thisPhoneItem(model.deviceName, model.localFacts, tablet)
+            item { DirectControls(model) }
         },
     )
 }

@@ -95,7 +95,8 @@ public sealed class NearbyDevice
         }
     }
 
-    public bool CanTryDirect => Online && Platform == DevicePlatform.Macos && Trust != TrustState.Blocked &&
+    public bool CanTryDirect => Online && Trust != TrustState.Blocked &&
+        (Platform == DevicePlatform.Macos || ((Platform is DevicePlatform.Android or DevicePlatform.Ios or DevicePlatform.Windows or DevicePlatform.Linux) && Trust == TrustState.Trusted)) &&
         Transports.Contains(TransportKind.Bluetooth) && Lan is null;
 
     public bool CanSendFiles

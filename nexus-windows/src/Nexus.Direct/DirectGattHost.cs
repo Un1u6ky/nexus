@@ -10,7 +10,7 @@ namespace Nexus.Direct;
 public static class DirectGattHost
 {
     static readonly Guid Service = new("E7584E58-5553-426C-4500-4E6578757305");
-    static readonly Guid Exchange = new("E7584E58-5553-426C-4500-4E6578757306");
+    internal static readonly Guid Exchange = new("E7584E58-5553-426C-4500-4E6578757306");
 
     // macOS can keep only the regular Nexus service in the advertisement while
     // exposing Direct through GATT on that same peripheral.
@@ -60,15 +60,18 @@ public static class DirectGattHost
 
     public static async Task<DirectHotspot?> ConnectAsync(NexusClient core, Guid peer, BluetoothLEDevice device, CancellationToken cancel, bool userInitiated, Action? accepted)
     {
+        var windows = core.Trusted().Any(d => d.Id == peer && d.Trust == NexusTrust.Trusted && d.Platform == "windows");
+        if (windows && !userInitiated) return null;
+        var serviceId = windows ? Nearby : Service;
         const BluetoothCacheMode fresh = BluetoothCacheMode.Uncached;
         // A live presence link can answer from its service table immediately.
         // Only the table is cacheable. Presence and proof values are always read live.
         var mode = device.ConnectionStatus == BluetoothConnectionStatus.Connected ? BluetoothCacheMode.Cached : fresh;
-        var services = await device.GetGattServicesForUuidAsync(Service, mode).AsTask(cancel);
+        var services = await device.GetGattServicesForUuidAsync(serviceId, mode).AsTask(cancel);
         if (mode != fresh && (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0))
         {
             mode = fresh;
-            services = await device.GetGattServicesForUuidAsync(Service, mode).AsTask(cancel);
+            services = await device.GetGattServicesForUuidAsync(serviceId, mode).AsTask(cancel);
         }
         if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0) return null;
         try
@@ -86,7 +89,7 @@ public static class DirectGattHost
             if (core.ResolvePresence(seen) != peer) return null;
             var name = System.Text.Encoding.UTF8.GetBytes(core.Identity().Name);
             var probe = new byte[] { userInitiated ? (byte)0x11 : (byte)0x10 };
-            await WriteAsync(channel, [.. probe, .. core.PresenceId().ToByteArray(bigEndian: true), .. name.Take(48)], cancel);
+            await WriteAsync(channel, [.. probe, .. core.PresenceId().ToByteArray(bigEndian: true), .. name.Take(windows ? 0 : 48)], cancel);
             var answer = await ReadAsync(channel, cancel);
             if (answer.Length != 1) throw new InvalidOperationException();
             if (answer[0] != 0) accepted?.Invoke();
@@ -116,7 +119,13 @@ public static class DirectGattHost
                 {
                     hotspot.Attempt = attempt;
                     hotspot.Peer = peer;
-                    await WriteAsync(channel, [.. packet, .. hotspot.Address], cancel);
+                    if (windows)
+                    {
+                        // Keep both writes within the minimum ATT payload.
+                        await WriteAsync(channel, [6, .. hotspot.Address], cancel);
+                        await WriteAsync(channel, packet, cancel);
+                    }
+                    else await WriteAsync(channel, [.. packet, .. hotspot.Address], cancel);
                     attempt = Guid.Empty;
                     return hotspot;
                 }

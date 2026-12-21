@@ -56,6 +56,7 @@ public:
 // The whole value of the characteristic with this UUID, read after an MTU exchange.
 std::optional<AttBytes> attRead(AttTransport& link, const Uuid128& characteristic, int timeoutMs = 5000,
                                 std::uint16_t* negotiatedMtu = nullptr);
+std::optional<AttBytes> attReadValue(AttTransport& link, const Uuid128& characteristic, int timeoutMs, std::uint16_t mtu);
 // Writes the value with a response; a value longer than the MTU allows goes in prepared pieces.
 bool attWrite(AttTransport& link, const Uuid128& characteristic, const AttBytes& value, int timeoutMs = 5000,
               std::optional<std::uint16_t> negotiatedMtu = std::nullopt);

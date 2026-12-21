@@ -187,6 +187,19 @@ struct RootView: View {
                 HiddenVolumeView().frame(width: 1, height: 1).accessibilityHidden(true)
             }
         }
+        .alert("Nexus Direct", isPresented: Binding(
+            get: { presentsSharedSheets && model.directConsent != nil },
+            set: { if !$0 && model.directConsent != nil { model.decideDirect(false) } }
+        ), presenting: model.directConsent) { _ in
+            Button("Connect") { model.decideDirect(true) }
+            Button("Cancel", role: .cancel) { model.decideDirect(false) }
+        } message: { request in
+            Text("Allow \(request.name) to connect through Nexus Direct?")
+        }
+        .sheet(item: sharedBinding($model.directNetwork)) { network in
+            DirectNetworkSheet(network: network, model: model)
+                .interactiveDismissDisabled()
+        }
         .sheet(isPresented: $settingsOpen) {
             SettingsView(model: model)
         }
@@ -517,6 +530,34 @@ struct RootView: View {
 
     @ViewBuilder
     private func deviceActions(_ record: TrustedDeviceRecord) -> some View {
+        let id = record.deviceId
+        let peer = model.devices.first { $0.deviceId == id }
+        let selected = model.hotspotPeer == id
+        if selected || (
+            peer?.online == true && peer?.transports.contains(.bluetooth) == true && peer?.lanService == nil) {
+            Section {
+                Button { model.toggleDirect(id) } label: {
+                    if selected {
+                        Label("Stop Nexus Direct", systemImage: "xmark.circle")
+                    } else {
+                        Label("Nexus Direct", systemImage: "wifi")
+                    }
+                }
+                .disabled((model.hotspotPeer != nil && !selected) || model.applePending != nil)
+            } footer: {
+                if model.applePending == id {
+                    Text("Waiting for the other device to allow this connection.")
+                } else if selected && peer?.transports.contains(.direct) != true {
+                    if HotspotDirect.enabled {
+                        Text("Keep Nexus open on both devices and confirm the Wi-Fi connection.")
+                    } else {
+                        Text("Keep Nexus open on both devices while the Wi-Fi network starts.")
+                    }
+                } else if let message = model.hotspotMessage {
+                    Text(verbatim: message)
+                }
+            }
+        }
         let computer = record.platform != .ios && record.platform != .android
         let visibility = model.pageVisibility
         if isPad {
@@ -1198,7 +1239,7 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
 fileprivate func reach(_ platform: DevicePlatform, _ device: NearbyDevice?, label: String? = nil, isIPad: Bool = false) -> String {
     var parts = [isIPad || device?.isIPad == true ? "iPadOS" : platformName(platform)]
     if let device {
-        if device.transports.contains(.localNetwork) { parts.append("LAN") }
+        if device.transports.contains(.localNetwork) { parts.append(device.transports.contains(.direct) ? String(localized: "Nexus Direct") : "LAN") }
         if device.transports.contains(.bluetooth) { parts.append("BLE") }
     }
     let online = device?.online == true
@@ -1848,6 +1889,56 @@ private struct QuietModeSettings: View {
             }
         } footer: {
             Text(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("For automatic changes on this iPad, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud.") : LocalizedStringKey("For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud."))
+        }
+    }
+}
+
+private struct DirectNetworkSheet: View {
+    let network: DirectNetworkPrompt
+    let model: AppModel
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Label { Text(verbatim: network.name).font(.headline.monospaced()) } icon: {
+                        Image(systemName: "wifi")
+                    }
+                    Button {
+                        copied = model.copyDirectPassword(network.id)
+                    } label: {
+                        if copied {
+                            Label("Password copied", systemImage: "checkmark")
+                        } else {
+                            Label("Copy Wi-Fi password", systemImage: "doc.on.doc")
+                        }
+                    }
+                } footer: {
+                    if network.previouslyJoined {
+                        Text("Choose this network in Control Center or Settings → Wi-Fi. Copy the password only if asked, then return to Nexus.")
+                    } else {
+                        Text("Open Settings → Wi-Fi, choose this network, paste the password and return to Nexus. If the network is saved, it may connect automatically.")
+                    }
+                }
+                Section {
+                    HStack {
+                        ProgressView()
+                        Text("Waiting for Wi-Fi")
+                        Spacer()
+                        Text(network.deadline, style: .timer).monospacedDigit()
+                    }
+                } footer: {
+                    Text("This network may have no internet access. Stay connected until the transfer finishes.")
+                }
+            }
+            .navigationTitle("Nexus Direct")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { model.cancelDirectNetwork() }
+                }
+            }
         }
     }
 }

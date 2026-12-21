@@ -3,6 +3,8 @@
 # (Linux says "This PC" too), then this file, so a key here wins over the same key in both.
 
 RU_LINUX = {
+    "NetworkManager may share this PC’s internet connection over the temporary Wi-Fi network.": "NetworkManager может раздавать интернет с этого компьютера через временную сеть Wi-Fi.",
+    "Check Bluetooth and make sure NetworkManager has a free Wi-Fi adapter.": "Проверьте Bluetooth и убедитесь, что в NetworkManager есть свободный адаптер Wi-Fi.",
     # Media
     "Nexus microphone capture": "Nexus: захват микрофона",
     "Nexus sound capture": "Nexus: захват звука",

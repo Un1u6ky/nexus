@@ -20,6 +20,7 @@ struct Device {
     bool lan = false;
     bool bluetooth = false;
     std::vector<std::string> capabilities;
+    bool direct = false;
 };
 
 struct SendAddress {

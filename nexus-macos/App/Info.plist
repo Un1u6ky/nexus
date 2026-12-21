@@ -44,6 +44,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nexus._tcp</string>
+		<string>_nxs-direct._tcp</string>
 		<string>_nexusrd._udp</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>

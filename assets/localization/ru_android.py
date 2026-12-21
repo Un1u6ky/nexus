@@ -3,6 +3,14 @@ text value and %lld for a number. A key here overrides the same key in ru.py (fo
 in place of the iPhone's). localize.py writes nexus-android/core/src/main/assets/ru.json from both tables."""
 
 RU_ANDROID = {
+    # Nexus Direct
+    "Connect to %@": "Подключиться к %@",
+    "Waiting for Windows. Keep Nexus open on both devices.": "Ожидаем ПК с Windows. Оставьте Nexus открытым на обоих устройствах.",
+    "Confirm the Wi-Fi connection.": "Подтвердите подключение к Wi-Fi.",
+    "Confirm the Wi-Fi connection on the other device.": "Подтвердите подключение к Wi-Fi на другом устройстве.",
+    "Nexus Direct connected": "Подключено через Nexus Direct",
+    "Allow nearby Wi-Fi or location access for Nexus Direct.": "Разрешите Nexus Direct доступ к устройствам поблизости или геопозиции.",
+
     # Tabs, pages, and common words
     "Trackpad is unavailable on this computer.": "Сенсорная панель недоступна на этом компьютере.",
     "This device could not decode the shared screen.": "Не удалось настроить декодер экрана на этом устройстве.",

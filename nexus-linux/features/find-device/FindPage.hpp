@@ -16,6 +16,7 @@ class QProcess;
 namespace nexus {
 
 class BluetoothNearby;
+class Direct;
 class Session;
 
 class FindPage : public Page {
@@ -33,6 +34,7 @@ public:
     QWidget* detail() override { return detail_; }
     void render() override;
 
+    Direct* direct() const { return direct_; }
     void stopHere();
     // Stop on this computer: ends the sound and sends the stop back to the device that rang, so its Find
     // button goes back.
@@ -49,6 +51,7 @@ public:
     void setWatch(bool on);
 
 signals:
+    void directChanged();
     void playingChanged(bool playing);
     // A device this computer rang stopped its sound over there.
     void answered(const QString& deviceId);
@@ -67,6 +70,7 @@ private:
     QLabel* error_ = nullptr;
     QString selected_;
     QProcess* player_ = nullptr;
+    Direct* direct_ = nullptr;
     BluetoothNearby* radio_ = nullptr;
     bool radioStarted_ = false;
     bool watch_ = false;

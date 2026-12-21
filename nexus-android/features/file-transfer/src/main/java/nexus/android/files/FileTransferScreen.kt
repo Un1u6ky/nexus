@@ -722,6 +722,7 @@ private fun sendLine(device: NexusDevice): String = DeviceLines.send(device).joi
 object DeviceLines {
     fun devices(device: NexusDevice, platform: String = presentationPlatform(device.platform, device.capabilities)): List<String> = listOfNotNull(
         platformLabel(platform),
+        "Nexus Direct".takeIf { device.direct },
         "LAN".takeIf { device.lan },
         "BLE".takeIf { device.bluetooth },
         if (device.online) "Online" else "Offline",

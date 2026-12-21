@@ -1,9 +1,43 @@
+import class Nexus.AppleDirect
+import class Nexus.HotspotDirect
+import struct Nexus.NexusDevice
 import LocalAuthentication
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
+    func testDirectWaitsForAddressOnGroupSubnet() {
+        let host: [UInt8] = [192, 168, 49, 1]
+        XCTAssertTrue(HotspotDirect.sameSubnet([192, 168, 49, 8], [255, 255, 255, 0], host))
+        XCTAssertFalse(HotspotDirect.sameSubnet([192, 168, 1, 8], [255, 255, 255, 0], host))
+        XCTAssertFalse(HotspotDirect.sameSubnet(host, [255, 255, 255, 0], host))
+        XCTAssertFalse(HotspotDirect.sameSubnet([], [], host))
+    }
+
+    func testDirectWaitsForPrivateWiFiAfterSettings() {
+        let mask: [UInt8] = [255, 255, 255, 0]
+        XCTAssertFalse(HotspotDirect.sameSubnet([169, 254, 1, 3], mask, [169, 254, 1, 1]))
+        XCTAssertFalse(HotspotDirect.sameSubnet([192, 168, 137, 8], [0, 0, 0, 0], [192, 168, 137, 1]))
+        XCTAssertTrue(HotspotDirect.sameSubnet([192, 168, 137, 8], mask, [192, 168, 137, 1]))
+    }
+
+    func testAppleDirectRouteSelection() {
+        var phone = NexusDevice(id: UUID(), name: "Phone", platform: "ios", host: "", port: 0, fingerprint: "",
+                                capabilities: [], trust: .trusted, online: true, bluetooth: true)
+        XCTAssertTrue(AppleDirect.eligible(phone))
+        phone.lan = true
+        phone.host = "192.168.1.2"
+        XCTAssertFalse(AppleDirect.eligible(phone))
+        phone.host = "127.0.0.1"
+        XCTAssertTrue(AppleDirect.eligible(phone))
+        phone.trust = .blocked
+        XCTAssertFalse(AppleDirect.eligible(phone))
+        phone.trust = .trusted
+        phone.platform = "android"
+        XCTAssertFalse(AppleDirect.eligible(phone))
+    }
+
     func testQuietModeStateTimestamp() {
         let local = QuietState(on: false, since: 20)
         XCTAssertFalse(local.takes(QuietState(on: true, since: 19)))

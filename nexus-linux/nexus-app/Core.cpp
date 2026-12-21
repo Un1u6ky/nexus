@@ -121,7 +121,8 @@ std::vector<Device> Core::discover() {
         device.port = peer.port;
         device.trust = peer.trust;
         device.online = peer.online != 0;
-        device.lan = peer.lan != 0;
+        device.direct = nexus_direct_active(core_, &peer.device_id) == 1;
+        device.lan = peer.lan != 0 || device.direct;
         device.bluetooth = peer.bluetooth != 0;
         device.capabilities = splitComma(copyString(peer.capabilities));
         rows.push_back(std::move(device));

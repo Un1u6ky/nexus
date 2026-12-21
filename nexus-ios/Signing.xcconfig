@@ -1,3 +1,7 @@
 // Signing that differs per person lives in Local.xcconfig, which git ignores.
 // Example line there: DEVELOPMENT_TEAM = ABCDE12345
+// Set NEXUS_HOTSPOT = YES in Local.xcconfig with a Hotspot Configuration profile.
+NEXUS_HOTSPOT = NO
+NEXUS_APP_ENTITLEMENTS_NO = Nexus/Nexus.entitlements
+NEXUS_APP_ENTITLEMENTS_YES = Nexus/NexusDirect.entitlements
 #include? "Local.xcconfig"

@@ -185,6 +185,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     var requestApproval: ((String) -> Unit)? = null
     private var client: NexusClient? = null
+    var direct by mutableStateOf<nexus.android.direct.Direct?>(null)
+        private set
     private var radio: BluetoothNearby? = null
     private val tone = FindTone(getApplication())
     private var camera: CameraCapture? = null
@@ -319,6 +321,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             deviceName = identity.name
             nameDraft = identity.name
             val nearby = BluetoothNearby(context)
+            val session = nexus.android.direct.Direct(context, core, ::updateWouldInterrupt, nearby::deviceForDirect)
+            direct = session
+            nearby.directRead = session::read
+            nearby.directWrite = session::write
             nearby.onFind = { receiveFind(it) }
             nearby.onStatus = { log(it, LogTag.BLUETOOTH) }
             nearby.onBlocked = { bluetoothNote = it }
@@ -890,6 +896,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val core = client ?: return
         client = null
         hub.client = null
+        direct?.let { it.close(); direct = null; return }
         Thread({ runCatching { core.close() } }, "nexus-shutdown").apply { isDaemon = true }.start()
     }
 
@@ -902,7 +909,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         radio?.stop()
         hub.stop()
         holdMediaLocks(false)
-        client?.close()
+        direct?.close() ?: client?.close()
         multicast?.takeIf { it.isHeld }?.release()
         io.shutdownNow()
         super.onCleared()

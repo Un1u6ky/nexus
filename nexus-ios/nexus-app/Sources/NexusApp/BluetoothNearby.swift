@@ -25,6 +25,37 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     /// A computer's write is good for this long: it writes every 20 seconds while linked.
     static let linkFreshSeconds: TimeInterval = 60
 
+    weak var direct: DirectClient?
+    private var wake: (peripheral: CBPeripheral, service: CBUUID, request: DirectRequest, token: UUID, done: (Bool) -> Void)?
+
+    func requestDirect(_ request: DirectRequest, windows: Bool, done: @escaping (Bool) -> Void) {
+        queue.async { [weak self] in
+            guard let self, let central = self.central, central.state == .poweredOn,
+                  let peripheral = self.peripheralOf[request.peer], self.wake == nil else {
+                DispatchQueue.main.async { done(false) }
+                return
+            }
+            let token = UUID()
+            let service = windows ? Self.service : DirectClient.service
+            self.wake = (peripheral, service, request, token, done)
+            self.reading[peripheral.identifier] = nil
+            peripheral.delegate = self
+            if peripheral.state == .connected { peripheral.discoverServices([service]) }
+            else { central.connect(peripheral) }
+            queue.asyncAfter(deadline: .now() + 35) { [weak self] in
+                if self?.wake?.token == token { self?.finishWake(false) }
+            }
+        }
+    }
+
+    private func finishWake(_ ok: Bool) {
+        guard let wake else { return }
+        self.wake = nil
+        wake.request.cancel()
+        central?.cancelPeripheralConnection(wake.peripheral)
+        DispatchQueue.main.async { wake.done(ok) }
+    }
+
     var onNearby: ((NearbyAdvertisement) -> Void)?
     var onFind: ((Data) -> Void)?
 
@@ -259,7 +290,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        peripheral.discoverServices([Self.service])
+        peripheral.discoverServices([wake.flatMap { $0.peripheral === peripheral ? $0.service : nil } ?? Self.service])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -271,6 +302,11 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        if let wake, wake.peripheral === peripheral {
+            guard let service = Self.services(of: peripheral).first(where: { $0.uuid == wake.service }) else { finishWake(false); return }
+            peripheral.discoverCharacteristics([DirectClient.exchange], for: service)
+            return
+        }
         // A device can list the service twice (Windows kept an old copy after publishing again): each is tried.
         let services = Self.services(of: peripheral).filter { $0.uuid == Self.service }
         guard !services.isEmpty else {
@@ -290,6 +326,11 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        if let wake, wake.peripheral === peripheral {
+            guard let characteristic = Self.characteristics(of: service).first(where: { $0.uuid == DirectClient.exchange }) else { finishWake(false); return }
+            peripheral.readValue(for: characteristic)
+            return
+        }
         if let nexus = nexusOf[peripheral.identifier], let packet = pending[nexus], let find = Self.characteristics(of: service).first(where: { $0.uuid == Self.find }) {
             peripheral.writeValue(packet, for: find, type: .withResponse)
         }
@@ -300,6 +341,19 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        if let wake, wake.peripheral === peripheral, characteristic.uuid == DirectClient.exchange {
+            guard error == nil, let value = characteristic.value else { finishWake(false); return }
+            do {
+                if let packet = try wake.request.next(value) {
+                    peripheral.writeValue(packet, for: characteristic, type: .withResponse)
+                } else {
+                    queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                        if self?.wake?.token == wake.token { peripheral.readValue(for: characteristic) }
+                    }
+                }
+            } catch { finishWake(false) }
+            return
+        }
         guard characteristic.uuid == Self.info else { return }
         // A late answer from a second copy of the service, after the read was settled.
         guard let reads = infoReads[peripheral.identifier] else { return }
@@ -331,6 +385,12 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        if let wake, wake.peripheral === peripheral, characteristic.uuid == DirectClient.exchange {
+            if error != nil { finishWake(false) }
+            else if wake.request.finished { finishWake(true) }
+            else { peripheral.readValue(for: characteristic) }
+            return
+        }
         guard characteristic.uuid == Self.find, let nexus = nexusOf[peripheral.identifier] else { return }
         if error == nil {
             pending[nexus] = nil
@@ -343,6 +403,10 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     /// once it is whole. So nothing here grows past one packet per central or past a few centrals: before, an
     /// offset far past the packet, or a stream of new centrals, grew `findParts` without end.
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        if requests.first?.characteristic.uuid == DirectClient.exchange, let direct {
+            DispatchQueue.main.async { direct.peripheralManager(peripheral, didReceiveWrite: requests) }
+            return
+        }
         // iOS takes one answer for the whole batch, given with its first request.
         guard let first = requests.first else { return }
         if first.characteristic.uuid == Self.link {
@@ -467,6 +531,14 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         seen[peripheral.identifier] = peripheral
     }
 
+    func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
+        guard request.characteristic.uuid == DirectClient.exchange, let direct else {
+            peripheral.respond(to: request, withResult: .requestNotSupported)
+            return
+        }
+        DispatchQueue.main.async { direct.peripheralManager(peripheral, didReceiveRead: request) }
+    }
+
     private func publish() {
         guard let peripheralManager, peripheralManager.state == .poweredOn else { return }
         advertisedFallback = false
@@ -486,6 +558,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         outbox.removeAll()
         service.characteristics = [characteristic, find, link]
         peripheralManager.add(service)
+        direct?.addService(to: peripheralManager)
         var manufacturer = Data([0x58, 0x4E])
         manufacturer.append(payload)
         peripheralManager.startAdvertising([

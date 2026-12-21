@@ -3,6 +3,7 @@
 # A key here wins over the same key in ru.py, so "this PC" can replace "this Mac".
 
 RU_WINDOWS = {
+    "Join the temporary Wi-Fi network created by %@?": "Подключиться к временной сети Wi-Fi устройства «%@»?",
     # Quiet mode
     "Could not change Do Not Disturb.": "Не удалось изменить режим «Не беспокоить».",
     "Silence notifications on this PC.": "Отключить звук уведомлений на этом ПК.",

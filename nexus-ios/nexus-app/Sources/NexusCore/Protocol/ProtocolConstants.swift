@@ -27,6 +27,7 @@ public enum DevicePlatform: String, Codable, Sendable, CaseIterable {
 }
 
 public enum TransportKind: String, Codable, Sendable, CaseIterable {
+    case direct
     case localNetwork
     case bluetooth
     case internet

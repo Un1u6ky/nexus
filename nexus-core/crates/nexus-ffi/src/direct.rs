@@ -12,7 +12,7 @@ fn bad_argument() -> NexusResult {
 pub unsafe extern "C" fn nexus_direct_begin(
     core: *mut NexusCore,
     peer: *const NexusUuid,
-    host: i32,
+    role: i32,
     out_attempt: *mut NexusUuid,
     out_packet: *mut u8,
 ) -> NexusResult {
@@ -21,11 +21,18 @@ pub unsafe extern "C" fn nexus_direct_begin(
             || peer.is_null()
             || out_attempt.is_null()
             || out_packet.is_null()
-            || !matches!(host, 0 | 1)
+            || !matches!(role, 0..=2)
         {
             return bad_argument();
         }
-        match (*core).node.direct_begin(uuid_from(&*peer), host != 0) {
+        let node = &(*core).node;
+        let peer = uuid_from(&*peer);
+        let result = if role == 2 {
+            node.direct_begin_saved_client(peer)
+        } else {
+            node.direct_begin(peer, role == 1)
+        };
+        match result {
             Ok((id, packet)) => {
                 *out_attempt = uuid_of(id);
                 out_packet.copy_from_nonoverlapping(packet.as_ptr(), packet.len());

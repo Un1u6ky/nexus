@@ -86,6 +86,7 @@ dependencies {
     implementation(project(":remote-camera"))
     implementation(project(":remote-audio"))
     implementation(project(":find-device"))
+    implementation(project(":direct"))
     implementation(project(":device"))
     implementation(project(":secure-approval"))
     implementation(project(":ui"))

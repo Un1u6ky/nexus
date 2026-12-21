@@ -347,11 +347,11 @@ public sealed class NexusClient : IDisposable
         return (output[..checked((int)count)], NexusNative.ReadUuid(peer));
     }
 
-    public Guid OpenDirect(Guid id, byte[] address)
+    public Guid OpenDirect(Guid id, byte[] address, byte[]? host = null)
     {
-        if (address.Length != 4) throw new ArgumentException(nameof(address));
+        if (address.Length != 4 || host is { Length: not 4 }) throw new ArgumentException(nameof(address));
         var attempt = NexusNative.WriteUuid(id);
-        Check(NexusNative.DirectOpen(Handle, ref attempt, address, address, out var peer));
+        Check(NexusNative.DirectOpen(Handle, ref attempt, address, host ?? address, out var peer));
         return NexusNative.ReadUuid(peer);
     }
 
@@ -365,6 +365,13 @@ public sealed class NexusClient : IDisposable
     {
         var peer = NexusNative.WriteUuid(id);
         NexusNative.DirectClose(Handle, ref peer);
+    }
+
+    public Guid BeginDirectClient(Guid id)
+    {
+        var peer = NexusNative.WriteUuid(id);
+        Check(NexusNative.DirectBegin(Handle, ref peer, 0, out var attempt, new byte[17]));
+        return NexusNative.ReadUuid(attempt);
     }
 
     public (Guid Attempt, byte[] Offer) BeginDirectHost(Guid id)

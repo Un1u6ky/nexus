@@ -921,3 +921,59 @@ JNIEXPORT void JNICALL Java_nexus_android_core_NexusUpdateCore_nativeVerifyFile(
     (*env)->ReleaseByteArrayElements(env, manifest, m, JNI_ABORT);
     failed(env, result);
 }
+
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectBegin(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jboolean host) {
+    (void)self;
+    NexusUuid peer, attempt;
+    uint8_t packet[17];
+    if (!read_uuid(env, id, &peer) || failed(env, nexus_direct_begin(core_of(handle), &peer, host, &attempt, packet))) return NULL;
+    uint8_t result[33];
+    memcpy(result, attempt.bytes, 16);
+    memcpy(result + 16, packet, 17);
+    return jbytes(env, result, sizeof(result));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectStep(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jbyteArray input) {
+    (void)self;
+    NexusUuid attempt;
+    uint8_t packet[17], output[17];
+    if (!read_uuid(env, id, &attempt) || !input || (*env)->GetArrayLength(env, input) != 17) return NULL;
+    (*env)->GetByteArrayRegion(env, input, 0, 17, (jbyte *)packet);
+    if (failed(env, nexus_direct_step(core_of(handle), &attempt, packet, 17, output))) return NULL;
+    return jbytes(env, output, 17);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectCredentials(JNIEnv *env, jobject self, jlong handle, jbyteArray id) {
+    (void)self;
+    NexusUuid attempt;
+    uint8_t credentials[66];
+    if (!read_uuid(env, id, &attempt) || failed(env, nexus_direct_credentials(core_of(handle), &attempt, credentials, credentials + 33))) return NULL;
+    jbyteArray result = jbytes(env, credentials, sizeof(credentials));
+    memset(credentials, 0, sizeof(credentials));
+    return result;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectOpen(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jbyteArray local, jbyteArray host) {
+    (void)self;
+    NexusUuid attempt, peer;
+    uint8_t source[4], dest[4];
+    if (!read_uuid(env, id, &attempt) || !local || !host || (*env)->GetArrayLength(env, local) != 4 || (*env)->GetArrayLength(env, host) != 4) return NULL;
+    (*env)->GetByteArrayRegion(env, local, 0, 4, (jbyte *)source);
+    (*env)->GetByteArrayRegion(env, host, 0, 4, (jbyte *)dest);
+    if (failed(env, nexus_direct_open(core_of(handle), &attempt, source, dest, &peer))) return NULL;
+    return jbytes(env, peer.bytes, 16);
+}
+
+JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeDirectEnd(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jboolean active) {
+    (void)self;
+    NexusUuid key;
+    if (!read_uuid(env, id, &key)) return;
+    if (active) nexus_direct_close(core_of(handle), &key);
+    else nexus_direct_cancel(core_of(handle), &key);
+}
+
+JNIEXPORT jboolean JNICALL Java_nexus_android_core_NexusClient_nativeDirectActive(JNIEnv *env, jobject self, jlong handle, jbyteArray id) {
+    (void)self;
+    NexusUuid peer;
+    return read_uuid(env, id, &peer) && nexus_direct_active(core_of(handle), &peer);
+}

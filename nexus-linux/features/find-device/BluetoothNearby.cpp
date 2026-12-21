@@ -32,6 +32,8 @@ constexpr const char* kRoot = "/local/nexus";
 constexpr const char* kService = "/local/nexus/service0";
 constexpr const char* kInfo = "/local/nexus/service0/char0";
 constexpr const char* kFind = "/local/nexus/service0/char1";
+constexpr const char* kDirect = "/local/nexus/service1";
+constexpr const char* kExchange = "/local/nexus/service1/char0";
 constexpr const char* kAdvert = "/local/nexus/advert0";
 constexpr int kScanOn = 4;
 // The core forgets a Bluetooth sighting after 45 seconds: a scan once a minute let a device drop off the list.
@@ -595,6 +597,17 @@ void BluetoothNearby::shareIfLinked() {
     });
 }
 
+void BluetoothNearby::directChannel(const QString& id, std::function<void(QString, std::string, std::string)> done) {
+    const auto path = pathOf_.find(id);
+    if (path == pathOf_.end()) return done({}, {}, {});
+    const auto address = addressOf_.find(path->second);
+    if (address == addressOf_.end()) return done({}, {}, {});
+    withBlueZCharacteristic(path->second, "e7584e58-5553-426c-4500-4e6578757306",
+        [done, radio = address->second](const QString& characteristic) {
+            done(characteristic, radio.first, radio.second);
+        });
+}
+
 QVariantMap BluetoothNearby::properties(const QString& path) const {
     QVariantMap values;
     if (path == kService) {
@@ -608,6 +621,13 @@ QVariantMap BluetoothNearby::properties(const QString& path) const {
         values.insert("UUID", QString(kNearbyFind));
         values.insert("Service", QVariant::fromValue(QDBusObjectPath(kService)));
         values.insert("Flags", QStringList{"write"});
+    } else if (path == kDirect) {
+        values.insert("UUID", QString("e7584e58-5553-426c-4500-4e6578757305"));
+        values.insert("Primary", true);
+    } else if (path == kExchange) {
+        values.insert("UUID", QString("e7584e58-5553-426c-4500-4e6578757306"));
+        values.insert("Service", QVariant::fromValue(QDBusObjectPath(kDirect)));
+        values.insert("Flags", QStringList{"read", "write"});
     } else if (path == kAdvert) {
         // Only the service, as on Windows: the 31 bytes of a classic advertisement hold
         // no room for the payload, so others read the Info characteristic.
@@ -620,15 +640,15 @@ QVariantMap BluetoothNearby::properties(const QString& path) const {
 }
 
 QString BluetoothNearby::interfaceOf(const QString& path) {
-    if (path == kService) return "org.bluez.GattService1";
-    if (path == kInfo || path == kFind) return "org.bluez.GattCharacteristic1";
+    if (path == kService || path == kDirect) return "org.bluez.GattService1";
+    if (path == kInfo || path == kFind || path == kExchange) return "org.bluez.GattCharacteristic1";
     if (path == kAdvert) return "org.bluez.LEAdvertisement1";
     return {};
 }
 
 QDBusMessage BluetoothNearby::managedObjects(const QDBusMessage& message) const {
     ManagedObjects objects;
-    for (const char* path : {kService, kInfo, kFind}) {
+    for (const char* path : {kService, kInfo, kFind, kDirect, kExchange}) {
         InterfaceMap interfaces;
         interfaces.insert(interfaceOf(path), properties(path));
         objects.insert(QDBusObjectPath(path), interfaces);
@@ -669,6 +689,18 @@ bool BluetoothNearby::handleMessage(const QDBusMessage& message, const QDBusConn
     }
     const QVariantMap options = message.arguments().isEmpty() ? QVariantMap() : qdbus_cast<QVariantMap>(message.arguments().last().value<QDBusArgument>());
     const std::size_t offset = options.value("offset").toUInt();
+    if (path == kExchange) {
+        const auto from = options.value("device").value<QDBusObjectPath>().path();
+        if (member == "ReadValue" && directRead) {
+            connection.send(message.createReply(QVariant::fromValue(directRead(from).mid(offset))));
+        } else if (member == "WriteValue" && offset == 0 && directWrite && message.arguments().size() >= 2 &&
+                   directWrite(from, message.arguments().first().toByteArray())) {
+            connection.send(message.createReply());
+        } else {
+            connection.send(message.createErrorReply("org.bluez.Error.NotPermitted", "Not permitted"));
+        }
+        return true;
+    }
     if (member == "ReadValue" && path == kInfo) {
         // Whoever reads this is a Nexus device. A Mac advertises its service where BlueZ does not show it,
         // so it is read back once its own read is done and it has let go of the link.

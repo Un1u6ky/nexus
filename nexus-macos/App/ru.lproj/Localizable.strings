@@ -68,6 +68,7 @@
 "All" = "Все";
 "All day" = "Весь день";
 "Allow" = "Разрешить";
+"Allow %@ to connect through Nexus Direct?" = "Разрешить устройству «%@» подключиться через Nexus Direct?";
 "Allow %@ to pair with this Mac." = "Разрешить сопряжение %@ с этим Mac.";
 "Allow %@ to pair with this iPad." = "Разрешить сопряжение %@ с этим iPad.";
 "Allow %@ to pair with this iPhone." = "Разрешить сопряжение %@ с этим iPhone.";
@@ -138,6 +139,7 @@
 "Choose folder" = "Выбрать папку";
 "Choose folder…" = "Выбрать папку…";
 "Choose the pages and features shown in the Nexus window." = "Выберите, какие страницы и функции показывать в окне Nexus.";
+"Choose this network in Control Center or Settings → Wi-Fi. Copy the password only if asked, then return to Nexus." = "Выберите эту сеть в Пункте управления или в «Настройки» → Wi-Fi. Если система попросит пароль, скопируйте его. Затем вернитесь в Nexus.";
 "Choose…" = "Выбрать…";
 "Clear" = "Очистить";
 "Clear all" = "Очистить всё";
@@ -190,6 +192,7 @@
 "Copy" = "Копировать";
 "Copy %@" = "Скопировать %@";
 "Copy Code" = "Скопировать код";
+"Copy Wi-Fi password" = "Скопировать пароль Wi-Fi";
 "Copy a file first, then paste." = "Сначала скопируйте файл, потом вставьте.";
 "Copy address" = "Скопировать адрес";
 "Copy again" = "Скопировать снова";
@@ -276,6 +279,8 @@
 "It disappears from every page and cannot connect again until you unblock it." = "Оно пропадёт со всех страниц и не сможет подключиться, пока вы его не разблокируете.";
 "It disappears from every tab and cannot connect again until you unblock it." = "Оно пропадёт со всех вкладок и не сможет подключиться, пока вы его не разблокируете.";
 "Keep Do Not Disturb in sync with trusted devices." = "Синхронизировать режим «Не беспокоить» с доверенными устройствами.";
+"Keep Nexus open on both devices and confirm the Wi-Fi connection." = "Оставьте Nexus открытым на обоих устройствах и подтвердите подключение к Wi-Fi.";
+"Keep Nexus open on both devices while the Wi-Fi network starts." = "Оставьте Nexus открытым на обоих устройствах, пока создаётся сеть Wi-Fi.";
 "Keep the Nexus folder" = "Оставить папку Nexus";
 "Keyboard" = "Клавиатура";
 "Language" = "Язык";
@@ -456,6 +461,7 @@
 "Open Nexus once before sending the iPhone's sound." = "Откройте Nexus хотя бы раз, прежде чем передавать звук iPhone.";
 "Open Nexus to choose a computer and send the files." = "Откройте Nexus, чтобы выбрать компьютер и отправить файлы.";
 "Open Nexus to choose a device and send the link." = "Откройте Nexus, чтобы выбрать устройство и отправить ссылку.";
+"Open Settings → Wi-Fi, choose this network, paste the password and return to Nexus. If the network is saved, it may connect automatically." = "Откройте «Настройки» → Wi-Fi, выберите эту сеть, вставьте пароль и вернитесь в Nexus. Если сеть сохранена, подключение может произойти автоматически.";
 "Open a page in Safari or Chrome first." = "Сначала откройте страницу в Safari или Chrome.";
 "Open a page in Safari or Chrome first. macOS asks once before Nexus may read it." = "Сначала откройте страницу в Safari или Chrome. macOS один раз спросит, можно ли Nexus её прочитать.";
 "Open links from this device" = "Открывать ссылки с этого устройства";
@@ -477,6 +483,7 @@
 "Pairing code %@" = "Код сопряжения %@";
 "Pairing was not confirmed." = "Сопряжение не подтверждено.";
 "Pairing with %@" = "Сопряжение с %@";
+"Password copied" = "Пароль скопирован";
 "Paste" = "Вставить";
 "Paste sends the current text or photo to %@. Nexus does not watch the clipboard while this app is in the background." = "«Вставить» отправляет текущий текст или фото на %@. В фоне Nexus за буфером не следит.";
 "Paste sends the current text or photo to every trusted computer. Nexus does not watch the clipboard while this app is in the background." = "«Вставить» отправляет текущий текст или фото на все доверенные компьютеры. В фоне Nexus за буфером не следит.";
@@ -619,6 +626,7 @@
 "Starting…" = "Запуск…";
 "Status" = "Состояние";
 "Stop" = "Остановить";
+"Stop Nexus Direct" = "Отключить Nexus Direct";
 "Stop Sharing" = "Перестать показывать";
 "Stop Sound" = "Выключить звук";
 "Stop sound" = "Остановить звук";
@@ -766,6 +774,7 @@
 "This iPad is playing a sound." = "Этот iPad играет звук.";
 "This iPhone" = "Этот iPhone";
 "This iPhone is playing a sound." = "Этот iPhone играет звук.";
+"This network may have no internet access. Stay connected until the transfer finishes." = "В этой сети может не быть интернета. Оставайтесь в ней до конца передачи.";
 "This notification is gone from the phone or takes no reply." = "Этого уведомления уже нет на телефоне, или на него нельзя ответить.";
 "This notification takes no reply." = "На это уведомление нельзя ответить.";
 "This phone has no camera." = "У этого телефона нет камеры.";
@@ -821,6 +830,7 @@
 "Waiting for %@ to allow the display…" = "Ждём, пока %@ разрешит монитор…";
 "Waiting for %@ to offer itself as a display…" = "Ждём, когда %@ предложит себя как монитор…";
 "Waiting for %@ to share its screen…" = "Ждём, когда %@ покажет свой экран…";
+"Waiting for Wi-Fi" = "Ждём подключения к Wi-Fi";
 "Waiting for a PC." = "Жду компьютер.";
 "Waiting for a computer that can receive this file." = "Жду компьютер, который может принять этот файл.";
 "Waiting for a computer to use as a display." = "Жду компьютер, который станет монитором.";

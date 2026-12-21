@@ -205,6 +205,7 @@ final class AppModel: ObservableObject {
     private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
     private var direct: DirectSession?
     var desktopBusy: () -> Bool = { false }
+    private var appleDirect: AppleDirect?
     private var radio: BluetoothNearby?
     private var selfId = UUID()
     private let findAlarm = FindAlarm()
@@ -428,6 +429,10 @@ final class AppModel: ObservableObject {
             radio.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
             let direct = DirectSession(core: client)
             radio.direct = direct.radio
+            direct.radio.confirmIncoming = { [weak self] id, decision in self?.confirmDirect(id, decision) ?? decision(false) }
+            direct.radio.appleApprove = { [weak self] id, decision in self?.confirmDirect(id, decision) ?? decision(false) }
+            direct.radio.appleAccepted = { [weak self] id in self?.appleDirect?.allow(id); self?.refresh() }
+            appleDirect = AppleDirect(core: client)
             radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
             direct.busy = { [weak self] in
@@ -718,6 +723,7 @@ final class AppModel: ObservableObject {
         stopRemoteAudio()
         stopLocalFind()
         SystemMicrophone.release()
+        appleDirect?.stop()
         direct?.stop()
         direct = nil
         client?.shutdown()
@@ -1040,6 +1046,20 @@ final class AppModel: ObservableObject {
     func openDevice(_ id: UUID) {
         selectArea(.devices)
         deviceDetail = id
+    }
+
+    private func confirmDirect(_ id: UUID, _ decision: @escaping (Bool) -> Void) {
+        guard let name = devices.first(where: { $0.deviceId == id && $0.trust == .trusted })?.deviceName else {
+            decision(false); return
+        }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Nexus Direct")
+        alert.informativeText = String(localized: "Allow \(name) to connect through Nexus Direct?")
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Connect"))
+        if let window = NSApp.keyWindow {
+            alert.beginSheetModal(for: window) { response in decision(response == .alertSecondButtonReturn) }
+        } else { decision(alert.runModal() == .alertSecondButtonReturn) }
     }
 
     func connectDirect(_ id: UUID) {
@@ -1578,9 +1598,24 @@ final class AppModel: ObservableObject {
     }
 
     private func requestDirect(_ id: UUID, then action: ((UUID) -> Void)? = nil) {
-        guard trusting == nil, let direct else { return }
+        guard trusting == nil, let direct, let client, let radio,
+              let device = devices.first(where: { $0.deviceId == id }) else { return }
         trusting = id
+        let apple = device.platform == .macos || device.platform == .ios
         statusMessage = String(localized: "Waiting for the other device to allow this connection.")
+        if apple {
+            radio.requestDirect(DirectRequest(core: client, peer: id, apple: true), windows: false) { [weak self] ok in
+                guard let self else { return }
+                if ok {
+                    self.appleDirect?.allow(id)
+                    self.waitForAppleDirect(id, deadline: Date().addingTimeInterval(25), then: action)
+                } else {
+                    self.trusting = nil
+                    self.statusMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+                }
+            }
+            return
+        }
         direct.request(id) { [weak self] peer in
             guard let self else { return }
             self.trusting = nil
@@ -1591,6 +1626,27 @@ final class AppModel: ObservableObject {
                 action?(peer)
             } else {
                 self.statusMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+            }
+        }
+        if device.trust == .trusted {
+            radio.requestDirect(DirectRequest(core: client, peer: id, apple: false), windows: device.platform == .windows) { _ in }
+        }
+    }
+
+    private func waitForAppleDirect(_ id: UUID, deadline: Date, then action: ((UUID) -> Void)?) {
+        guard trusting == id else { return }
+        refresh()
+        if devices.first(where: { $0.deviceId == id })?.transports.contains(.direct) == true {
+            trusting = nil
+            statusMessage = nil
+            selectedID = id
+            action?(id)
+        } else if Date() >= deadline {
+            trusting = nil
+            statusMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.waitForAppleDirect(id, deadline: deadline, then: action)
             }
         }
     }
@@ -1741,6 +1797,7 @@ final class AppModel: ObservableObject {
         // The poll runs every second. Publishing a list that did not change redraws the open page each time,
         // and on the Clipboard page every such redraw leaves a tracking record behind in SwiftUI.
         if let found = try? client.devices() {
+            appleDirect?.update(found)
             let next = retainDevices(found.map(nearbyDevice))
             if !Self.sameDevices(devices, next) {
                 devices = next
@@ -1793,7 +1850,7 @@ final class AppModel: ObservableObject {
         let ids = Set(trustedDevices.map(\.deviceId))
         var hosts: [UUID: String] = [:]
         for device in trustedDevices {
-            if let host = device.lanService?.host, !host.isEmpty {
+            if let host = device.lanService?.host, !host.isEmpty, host != "127.0.0.1" {
                 hosts[device.deviceId] = host
             }
         }
@@ -2078,6 +2135,7 @@ final class AppModel: ObservableObject {
 
     private func nearbyDevice(_ device: NexusDevice) -> NearbyDevice {
         var transports = Set<TransportKind>()
+        if appleDirect?.owns(device) == true { transports.insert(.direct) }
         let viaDirect = client?.directActive(device.id) == true
         if viaDirect { transports.insert(.direct) }
         if device.lan || viaDirect, !device.host.isEmpty, device.port != 0 {

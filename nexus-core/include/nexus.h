@@ -190,10 +190,10 @@ NexusResult nexus_connect_device(NexusCore *core, const NexusUuid *device, Nexus
 NexusResult nexus_presence_id(NexusCore *core, NexusUuid *out_id);
 /* Turns an announced id into the trusted device that sent it. Any other id is copied back unchanged. */
 NexusResult nexus_resolve_presence(NexusCore *core, const NexusUuid *seen, NexusUuid *out_id);
-/* Trusted Nexus Direct BLE exchange. host=1 for the group owner. Keep the attempt UUID local.
+/* Trusted Nexus Direct BLE exchange. Role 0 is a temporary client, 1 the group owner, 2 a client saving Wi-Fi credentials. Keep the attempt UUID local.
    Send only nonzero packets, exactly 17 bytes. Publish the host's final reply only once Wi-Fi is up.
-   Credentials are single-use, NUL-terminated ASCII. Wipe both buffers after use. */
-NexusResult nexus_direct_begin(NexusCore *core, const NexusUuid *peer, int32_t host, NexusUuid *out_attempt, uint8_t out_packet[17]);
+   Read credentials once as NUL-terminated ASCII. Wipe both buffers after use. */
+NexusResult nexus_direct_begin(NexusCore *core, const NexusUuid *peer, int32_t role, NexusUuid *out_attempt, uint8_t out_packet[17]);
 NexusResult nexus_direct_step(NexusCore *core, const NexusUuid *attempt, const uint8_t *input, size_t len, uint8_t out_packet[17]);
 NexusResult nexus_direct_credentials(NexusCore *core, const NexusUuid *attempt, uint8_t out_ssid[33], uint8_t out_password[33]);
 /* Pairing uses the normal prompt. Pump 0..128 bytes until out_peer is nonzero.

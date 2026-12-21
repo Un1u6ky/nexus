@@ -28,6 +28,9 @@ public:
 
     // payload is the presence this computer publishes; it is read again on every Info read.
     void start(std::function<std::vector<std::uint8_t>()> payload);
+    std::function<QByteArray(const QString&)> directRead;
+    std::function<bool(const QString&, const QByteArray&)> directWrite;
+    void directChannel(const QString& id, std::function<void(QString, std::string, std::string)> done);
     void ring(const std::string& deviceId, const std::vector<std::uint8_t>& packet);
     bool running() const { return registered_; }
 

@@ -42,6 +42,11 @@ data class NearbyAdvertisement(
 )
 
 class BluetoothNearby(private val context: Context) {
+    var directRead: ((String) -> ByteArray?)? = null
+    var directWrite: ((String, ByteArray) -> Boolean)? = null
+    private val directService = UUID.fromString("E7584E58-5553-426C-4500-4E6578757305")
+    private val directExchange = UUID.fromString("E7584E58-5553-426C-4500-4E6578757306")
+    private val directParts = LinkedHashMap<String, ByteArray>()
     var onNearby: ((NearbyAdvertisement) -> Unit)? = null
     var onFind: ((ByteArray) -> Unit)? = null
     var onStatus: ((String) -> Unit)? = null
@@ -189,6 +194,8 @@ class BluetoothNearby(private val context: Context) {
         listenPort = port
         publish()
     }
+
+    fun deviceForDirect(id: UUID): BluetoothDevice? = byNexus[id]
 
     fun ring(id: UUID, packet: ByteArray) {
         pending[id] = packet
@@ -628,7 +635,15 @@ class BluetoothNearby(private val context: Context) {
     private val serverCallback = object : BluetoothGattServerCallback() {
         @SuppressLint("MissingPermission")
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
-            if (status == BluetoothGatt.GATT_SUCCESS) {
+            if (status == BluetoothGatt.GATT_SUCCESS || service.uuid == directService) {
+                if (service.uuid == SERVICE && directRead != null) {
+                    val direct = BluetoothGattService(directService, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+                    direct.addCharacteristic(BluetoothGattCharacteristic(
+                        directExchange, BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_WRITE,
+                        BluetoothGattCharacteristic.PERMISSION_READ or BluetoothGattCharacteristic.PERMISSION_WRITE,
+                    ))
+                    if (server?.addService(direct) == true) return
+                }
                 serverReady = true
                 main.post { if (scanning) publish() }
             }
@@ -636,6 +651,13 @@ class BluetoothNearby(private val context: Context) {
 
         @SuppressLint("MissingPermission")
         override fun onCharacteristicReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, characteristic: BluetoothGattCharacteristic) {
+            if (characteristic.uuid == directExchange) {
+                val data = directRead?.invoke(device.address)
+                val valid = data != null && offset in 0..data.size
+                server?.sendResponse(device, requestId, if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE,
+                    offset, if (valid && data != null) data.copyOfRange(offset, data.size) else null)
+                return
+            }
             if (characteristic.uuid != INFO) {
                 server?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
                 return
@@ -655,6 +677,19 @@ class BluetoothNearby(private val context: Context) {
             offset: Int,
             value: ByteArray?,
         ) {
+            if (characteristic.uuid == directExchange) {
+                val address = device.address
+                val valid = if (value == null || value.isEmpty() || value.size > 65) false
+                else if (!preparedWrite) offset == 0 && directWrite?.invoke(address, value) == true
+                else synchronized(directParts) {
+                    val previous = directParts.remove(address) ?: byteArrayOf()
+                    if (offset != previous.size || offset + value.size > 65 || directParts.size >= 8) false
+                    else { directParts[address] = previous + value; true }
+                }
+                if (responseNeeded) server?.sendResponse(device, requestId,
+                    if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, offset, if (preparedWrite && valid) value else null)
+                return
+            }
             if (characteristic.uuid == NOTIFICATIONS) {
                 val valid = !preparedWrite && offset == 0 && value?.size == 17 && notificationDevices.containsKey(device.address)
                 if (responseNeeded) server?.sendResponse(device, requestId, if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, offset, null)
@@ -681,6 +716,13 @@ class BluetoothNearby(private val context: Context) {
 
         @SuppressLint("MissingPermission")
         override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
+            val direct = synchronized(directParts) { directParts.remove(device.address) }
+            if (direct != null) {
+                partial.forget(device.address)
+                val valid = !execute || directWrite?.invoke(device.address, direct) == true
+                server?.sendResponse(device, requestId, if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, 0, null)
+                return
+            }
             val packet = partial.execute(device.address, execute)
             server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
             if (packet != null) main.post { onFind?.invoke(packet) }
@@ -724,6 +766,7 @@ class BluetoothNearby(private val context: Context) {
             if (newState == BluetoothProfile.STATE_CONNECTED) serverLinks.add(device.address)
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 partial.forget(device.address)
+                synchronized(directParts) { directParts.remove(device.address) }
                 notificationDevices.remove(device.address)
                 notificationMtus.remove(device.address)
                 main.post { onNotificationLink?.invoke(device.address, false) }

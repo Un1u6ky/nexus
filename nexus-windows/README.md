@@ -34,7 +34,7 @@
 - **Обратная связь.** Настройки › О программе › Обратная связь: адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». Версия приложения — в Настройки › О программе. Лог находится в «О программе › Обслуживание»: «Показать лог» открывает его отдельным окном с переключателем «Подробно».
 - **Поддержать Nexus.** Настройки › О программе: кнопки Boosty и Tribute открывают страницы донатов в браузере.
 - **Обновление.** Настройки › О программе › «Проверить обновления»: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить». Установленная версия скачивает `Nexus-<v>-Setup.exe`, проверяет подпись списка и SHA-256 и запускает установщик тихо: он закрывает Nexus и возвращает его в трей, права администратора не нужны. Portable-версия скачивает новый exe рядом с собой, меняется с ним местами и перезапускается; старый файл (`.old`) удаляется при следующем запуске. Папка portable-версии должна быть доступна на запись.
-- **Nexus Direct (экспериментально).** Если общей сети с Mac нет, нажмите «Подтвердить» у нового устройства или нажмите «Nexus Direct» в карточке доверенного Mac, найденного по Bluetooth. При доступной LAN и во время прямого соединения кнопка скрыта. Доверенные устройства могут подключиться автоматически, если Wi-Fi свободен с обеих сторон. ПК создаёт временную точку доступа Wi-Fi Direct, к которой подключается Mac, и закрывает её после сеанса.
+- **Nexus Direct (экспериментально).** Для двух доверенных ПК с Windows нажмите Nexus Direct на одном и подтвердите подключение на другом. Обоим нужен свободный адаптер Wi-Fi. Для Linux начните подключение на Windows и подтвердите его на Linux. Для доверенного Android 10 или новее, iPhone или iPad нажмите Nexus Direct в карточке устройства и подтвердите подключение на мобильном устройстве. Подключение можно начать с любой стороны. На iPhone и iPad скопируйте пароль из Nexus, выберите указанную сеть в настройках Wi-Fi и вернитесь в приложение. Если общей сети с Mac нет, нажмите «Подтвердить» у нового устройства или нажмите «Nexus Direct» в карточке доверенного Mac, найденного по Bluetooth. При доступной LAN и во время прямого соединения кнопка скрыта. Доверенный Mac и ПК могут подключиться автоматически, если Wi-Fi свободен с обеих сторон. ПК создаёт временную точку доступа Wi-Fi Direct для второго устройства и закрывает её после сеанса.
 
 - **Не беспокоить.** Настройки › Quiet mode синхронизируют системный режим «Не беспокоить» с доверенными устройствами. Доступность зависит от версии системного интерфейса Windows.
 
@@ -48,7 +48,7 @@
 - Для сопряжения: Windows Hello с ПИН-кодом (Параметры › Учётные записи › Варианты входа). Без него Nexus скажет, что Hello не настроен, и новое устройство не подтвердит.
 - Для установщика: [Inno Setup 6](https://jrsoftware.org/isdl.php) (`winget install JRSoftware.InnoSetup`).
 - Для сборки драйвера виртуального монитора: Visual Studio с C++ (v143) и [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Без WDK сборка идёт дальше с предупреждением, а у Nexus нет драйвера монитора.
-- Для Nexus Direct нужны Bluetooth LE на обоих компьютерах и свободный адаптер с поддержкой точки доступа Wi-Fi Direct на ПК.
+- Для Nexus Direct с Windows нужны Bluetooth LE на обоих устройствах и свободный адаптер с поддержкой точки доступа Wi-Fi Direct на ПК.
 
 ### Сборка
 
@@ -169,7 +169,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Feedback.** Settings › About › Feedback: the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is in Settings › About. The log is in About › Maintenance: Show Log opens it in a window of its own with the Verbose switch.
 - **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
 - **Update.** Settings › About › Check for updates: Nexus goes to the internet (to `github.com`) only from this button and from Update. An installed copy downloads `Nexus-<v>-Setup.exe`, checks the list's signature and the SHA-256, and runs the installer silently: it closes Nexus and brings it back into the tray, with no administrator rights. The portable exe downloads the new exe next to itself, swaps places with it, and restarts; the old file (`.old`) is deleted at the next start. The portable exe's folder must be writable.
-- **Nexus Direct (experimental).** Without a shared network, choose Confirm for a new Mac or select Nexus Direct on the card of a trusted Mac detected over Bluetooth. The button is hidden when LAN is available or a direct connection is active. Trusted devices can connect automatically when Wi-Fi is free at both ends. The PC creates a temporary Wi-Fi Direct access point that the Mac joins and closes it after the session.
+- **Nexus Direct (experimental).** For two trusted Windows PCs, select Nexus Direct on one and approve the connection on the other. Both need a free Wi-Fi adapter. For Linux, start on Windows and confirm on Linux. For a trusted Android 10 or later device, iPhone or iPad, select Nexus Direct on its card and confirm the connection on the mobile device. Either side can start the connection. On iPhone or iPad, copy the password from Nexus, join the indicated network in Wi-Fi settings and return to the app. Without a shared network, choose Confirm for a new Mac or select Nexus Direct on the card of a trusted Mac detected over Bluetooth. The button is hidden when LAN is available or a direct connection is active. A trusted Mac and PC can connect automatically when Wi-Fi is free at both ends. The PC creates a temporary Wi-Fi Direct access point for the other device and closes it after the session.
 
 - **Do Not Disturb.** Settings › Quiet mode syncs the Windows Do Not Disturb setting with trusted devices. Availability depends on the system interface in the installed Windows version.
 
@@ -183,7 +183,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - For pairing: Windows Hello with a PIN (Settings › Accounts › Sign-in options). Without it Nexus says Hello is not set up and does not confirm a new device.
 - For the installer: [Inno Setup 6](https://jrsoftware.org/isdl.php) (`winget install JRSoftware.InnoSetup`).
 - To build the virtual display driver: Visual Studio with C++ (v143) and the [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Without the WDK the build goes on with a warning, and Nexus has no display driver.
-- Nexus Direct needs Bluetooth LE on both computers and a free Wi-Fi Direct adapter that can host a group on the PC.
+- Nexus Direct with Windows needs Bluetooth LE on both devices and a free Wi-Fi Direct adapter that can host a group on the PC.
 
 ### Build
 

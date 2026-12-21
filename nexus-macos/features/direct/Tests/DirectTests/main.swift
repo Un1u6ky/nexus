@@ -4,7 +4,25 @@ import NexusDirect
 import NexusFFI
 
 let arguments = CommandLine.arguments.dropFirst()
+if arguments == ["--apple"] {
+    try testAppleRoute()
+    print("Apple Direct transfer passed")
+    exit(0)
+}
 if arguments.isEmpty || arguments == ["--write-batches"] {
+    var phone = NexusDevice(id: UUID(), name: "Phone", platform: "ios", host: "", port: 0, fingerprint: "",
+                capabilities: [], trust: .trusted, online: true, bluetooth: true)
+    precondition(AppleDirect.eligible(phone))
+    phone.lan = true
+    phone.host = "192.168.1.2"
+    precondition(!AppleDirect.eligible(phone))
+    phone.host = "127.0.0.1"
+    precondition(AppleDirect.eligible(phone))
+    phone.trust = .blocked
+    precondition(!AppleDirect.eligible(phone))
+    phone.trust = .trusted
+    phone.platform = "android"
+    precondition(!AppleDirect.eligible(phone))
     let packet = Data((0..<129).map(UInt8.init))
     let fragments: [DirectWrite.Fragment?] = stride(from: 0, to: packet.count, by: 18).map { offset in
         (offset, Data(packet.dropFirst(offset).prefix(18)))

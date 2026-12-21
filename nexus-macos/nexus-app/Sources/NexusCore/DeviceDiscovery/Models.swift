@@ -32,7 +32,7 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
     public var online: Bool
 
     public var canTryDirect: Bool {
-        online && platform == .windows && trust != .blocked && transports.contains(.bluetooth) && lanService == nil
+        online && (platform == .windows ? trust != .blocked : trust == .trusted) && transports.contains(.bluetooth) && lanService == nil
     }
 
     public var canSendFiles: Bool {

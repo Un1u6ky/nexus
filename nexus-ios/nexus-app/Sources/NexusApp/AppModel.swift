@@ -93,6 +93,14 @@ final class AppModel: ObservableObject {
     let display = PhoneDisplay()
     private var dataDirectory = URL(fileURLWithPath: "/")
     private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
+    @Published var directConsent: DirectConsent?
+    private var directDecision: ((Bool) -> Void)?
+    @Published var applePending: UUID?
+    @Published var directNetwork: DirectNetworkPrompt?
+    @Published var hotspotPeer: UUID?
+    @Published var hotspotMessage: String?
+    private var hotspot: HotspotDirect?
+    private var appleDirect: AppleDirect?
     private var radio: BluetoothNearby?
     private var notificationBle: NotificationBleClient?
     private var selfId = UUID()
@@ -293,6 +301,23 @@ final class AppModel: ObservableObject {
             }
             radio.presence = { [weak client] in client?.presenceID() }
             radio.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
+            appleDirect = AppleDirect(core: client)
+            let hotspot = HotspotDirect(core: client)
+            hotspot.busy = { [weak self] in
+                guard let self else { return true }
+                return !self.active || self.transfersRunning || self.features.sound.playing ||
+                    self.cameraCapture != nil || self.audioCapture != nil
+            }
+            hotspot.changed = { [weak self] id, message in
+                self?.hotspotPeer = id
+                self?.hotspotMessage = message
+            }
+            self.hotspot = hotspot
+            hotspot.showNetwork = { [weak self] in self?.directNetwork = $0 }
+            hotspot.radio.confirmIncoming = { [weak self] id, decision in self?.confirmDirect(id, decision) ?? decision(false) }
+            hotspot.radio.appleApprove = { [weak self] id, decision in self?.confirmDirect(id, decision) ?? decision(false) }
+            hotspot.radio.appleAccepted = { [weak self] id in self?.appleDirect?.allow(id); self?.refresh() }
+            radio.direct = hotspot.radio
             radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
             if UIDevice.current.userInterfaceIdiom == .pad {
@@ -441,6 +466,8 @@ final class AppModel: ObservableObject {
                 self.pendingBackground = nil
                 self.wasBackground = true
                 self.leaveForeground()
+                if self.hotspot?.awaitingSettings != true { self.hotspot?.stop() }
+                self.appleDirect?.stop()
                 self.browser?.stop()
                 self.advertiser?.stop()
                 self.bridge?.suspend()
@@ -1107,6 +1134,75 @@ final class AppModel: ObservableObject {
         record("[TRANSFER] cancelled")
     }
 
+    func copyDirectPassword(_ id: UUID) -> Bool {
+        hotspot?.copyPassword(id) == true
+    }
+
+    func cancelDirectNetwork() { hotspot?.stop() }
+
+    struct DirectConsent: Identifiable {
+        let id: UUID
+        let name: String
+    }
+
+    private func confirmDirect(_ id: UUID, _ decision: @escaping (Bool) -> Void) {
+        guard active, directConsent == nil,
+              let device = trusted.first(where: { $0.deviceId == id && $0.state == .trusted }) else {
+            decision(false); return
+        }
+        directConsent = DirectConsent(id: id, name: device.deviceName)
+        directDecision = decision
+        DispatchQueue.main.asyncAfter(deadline: .now() + 22) { [weak self] in
+            if self?.directConsent?.id == id { self?.decideDirect(false) }
+        }
+    }
+
+    func decideDirect(_ approved: Bool) {
+        let decision = directDecision
+        directDecision = nil
+        directConsent = nil
+        decision?(approved)
+    }
+
+    func toggleDirect(_ id: UUID) {
+        if hotspotPeer == id { hotspot?.stop(); return }
+        guard let device = devices.first(where: { $0.deviceId == id }), device.trust == .trusted,
+              device.online, device.transports.contains(.bluetooth), device.lanService == nil,
+              applePending == nil else { return }
+        if device.platform == .ios || device.platform == .macos {
+            guard let client, let radio else { return }
+            applePending = id
+            radio.requestDirect(DirectRequest(core: client, peer: id, apple: true), windows: false) { [weak self] ok in
+                guard let self else { return }
+                if ok {
+                    self.appleDirect?.allow(id)
+                    self.waitForAppleDirect(id, deadline: Date().addingTimeInterval(25))
+                } else {
+                    self.applePending = nil
+                    self.hotspotMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+                }
+            }
+        } else {
+            hotspot?.request(id, windows: device.platform == .windows, bluetooth: radio)
+        }
+    }
+
+    private func waitForAppleDirect(_ id: UUID, deadline: Date) {
+        guard applePending == id else { return }
+        refresh()
+        if devices.first(where: { $0.deviceId == id })?.transports.contains(.direct) == true {
+            applePending = nil
+            hotspotMessage = nil
+        } else if Date() >= deadline {
+            applePending = nil
+            hotspotMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.waitForAppleDirect(id, deadline: deadline)
+            }
+        }
+    }
+
     func trustDevice(_ id: UUID) {
         guard trusting == nil else { return }
         trusting = id
@@ -1287,19 +1383,22 @@ final class AppModel: ObservableObject {
         // A refresh runs every second. Writing a list that did not change redrew the whole window each time,
         // about 35 ms on the main thread, so only a change is written.
         if let found {
+            if active { hotspot?.poll(); appleDirect?.update(found) }
             let next = retainDevices(found.map(nearbyDevice))
             if !Self.sameDevices(devices, next) {
                 devices = next
                 display.setComputers(next.filter { device in
-                    device.trust == .trusted && device.online && [.macos, .windows, .linux].contains(device.platform)
+                    device.trust == .trusted && device.online && !device.transports.contains(.direct)
+                        && [.macos, .windows, .linux].contains(device.platform)
                 }.map { (id: $0.deviceId, name: $0.deviceName, host: $0.lanService?.host ?? "") })
             }
             for device in found {
                 peerNames[device.id] = device.name
             }
             if active, let container = PhoneSoundShare.container {
+                // The extension cannot restart an app-owned loopback bridge.
                 let peers = found.filter {
-                    $0.trust == .trusted && $0.online && $0.lan && !$0.host.isEmpty && $0.port != 0
+                    $0.trust == .trusted && $0.online && $0.lan && !$0.host.isEmpty && $0.host != "127.0.0.1" && $0.port != 0
                 }.map {
                     SharedPeer(id: $0.id, name: $0.name, platform: $0.platform, host: $0.host,
                                port: $0.port, capabilities: $0.capabilities)
@@ -1824,7 +1923,9 @@ final class AppModel: ObservableObject {
 
     private func nearbyDevice(_ device: NexusDevice) -> NearbyDevice {
         var transports = Set<TransportKind>()
-        if device.lan, !device.host.isEmpty, device.port != 0 {
+        let direct = client?.directActive(device.id) == true
+        if direct || appleDirect?.owns(device) == true { transports.insert(.direct) }
+        if direct || device.lan, !device.host.isEmpty, device.port != 0 {
             transports.insert(.localNetwork)
         }
         if device.bluetooth {
@@ -1838,7 +1939,7 @@ final class AppModel: ObservableObject {
             publicKeyX963: Data(device.fingerprint.utf8),
             capabilities: device.capabilities.map { Capability(rawValue: $0) },
             transports: transports,
-            lanService: device.lan && !device.host.isEmpty ? LANService(name: device.name, type: "_nexus._tcp", domain: "local.", host: device.host, port: device.port) : nil,
+            lanService: (direct || device.lan) && !device.host.isEmpty ? LANService(name: device.name, type: "_nexus._tcp", domain: "local.", host: device.host, port: device.port) : nil,
             trust: TrustState(rawValue: device.trust.rawValue) ?? .unknown,
             online: device.online
         )

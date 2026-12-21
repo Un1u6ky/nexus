@@ -32,7 +32,7 @@
 - **Обратная связь.** Settings › Feedback (в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 - **Поддержать Nexus.** Settings › About: кнопки Boosty и Tribute открывают страницы донатов в браузере.
 - **Обновление.** Settings › About › «Проверить обновления»: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить». «Обновить» скачивает `.dmg`, проверяет подпись списка ключом выпусков и SHA-256 файла, проверяет подпись нового `Nexus.app`, совпадение идентификатора подписи и сертификата «Nexus Release» (иначе пропали бы разрешения Универсального доступа и Записи экрана), после выхода Nexus переносит старое приложение в Корзину и открывает новое. Если Nexus стоит из `.pkg` в `/Applications` от root, один раз спрашивается пароль администратора. Сборка без сертификата «Nexus Release» сама не обновляется.
-- **Nexus Direct (экспериментально).** Когда общей сети с ПК на Windows нет, нажмите «Подтвердить» у нового устройства или нажмите «Nexus Direct» в карточке доверенного ПК, найденного по Bluetooth. При доступной LAN и во время прямого соединения кнопка скрыта. Windows создаёт временную точку доступа Wi-Fi Direct, к которой подключается Mac. Если Wi-Fi свободен с обеих сторон, доверенные устройства пробуют подключиться сами. Перед сменой сети Mac спросит разрешение. После сеанса он попробует вернуться в прежнюю сеть.
+- **Nexus Direct (экспериментально).** С соседним Mac, iPhone или iPad маршрут для файлов и команд появляется автоматически при включённых Bluetooth и Wi-Fi. На доверенном устройстве Android 10 или новее откройте «Устройства › Nexus Direct» и выберите этот Mac. На Linux нажмите «Nexus Direct» в карточке этого Mac. Когда общей сети с ПК на Windows нет, нажмите «Подтвердить» у нового устройства или нажмите «Nexus Direct» в карточке доверенного ПК, найденного по Bluetooth. При доступной LAN и во время прямого соединения кнопка скрыта. Windows создаёт временную точку доступа Wi-Fi Direct, к которой подключается Mac. Если Wi-Fi свободен с обеих сторон, доверенные устройства пробуют подключиться сами. Перед сменой сети Mac спросит разрешение. После сеанса он попробует вернуться в прежнюю сеть.
 
 - **Не беспокоить.** В настройках включите синхронизацию «Не беспокоить» с доверенными устройствами. При включении Nexus сам создаёт и подписывает команды `Nexus Focus On`, `Nexus Focus Off` и `Nexus Focus Status` для чтения фактического состояния фокусирования. Подтвердите добавление подготовленных команд один раз в приложении «Команды». Если Nexus сообщает об ошибке чтения или изменения фокусирования, выберите «Настроить фокусирование автоматически». Для синхронизации с iPhone в настройках фокусирования Apple включите «На всех устройствах».
 
@@ -42,7 +42,7 @@
 - Swift из Command Line Tools (`xcode-select --install`). Полный Xcode не обязателен.
 - Rust ([rustup](https://rustup.rs)).
 - Для камеры: [OBS](https://obsproject.com) в `/Applications`.
-- Для Nexus Direct нужны Bluetooth LE на обоих компьютерах и свободный адаптер с поддержкой точки доступа Wi-Fi Direct на ПК.
+- Для Nexus Direct с Windows нужны Bluetooth LE на обоих устройствах и свободный адаптер с поддержкой точки доступа Wi-Fi Direct на ПК.
 
 ### Сборка
 
@@ -157,7 +157,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 - **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
 - **Update.** Settings › About › Check for updates: Nexus goes to the internet (to `github.com`) only from this button and from Update. Update downloads the `.dmg`, checks the list's signature with the release key and the file's SHA-256, validates the new `Nexus.app` signature and checks that the signing identifier and "Nexus Release" certificate match (otherwise the Accessibility and Screen Recording permissions would be lost), and after Nexus quits moves the old app to the Trash and opens the new one. When Nexus was installed from the `.pkg` into `/Applications` as root, the administrator password is asked once. A build without the "Nexus Release" certificate does not update itself.
-- **Nexus Direct (experimental).** Without a shared network, choose Confirm for a new Windows PC or select Nexus Direct on the card of a trusted PC detected over Bluetooth. The button is hidden when LAN is available or a direct connection is active. Windows creates a temporary Wi-Fi Direct access point that the Mac joins. Trusted devices try to connect automatically when Wi-Fi is free at both ends. The Mac asks before changing networks and tries to rejoin the previous one afterwards.
+- **Nexus Direct (experimental).** With Bluetooth and Wi-Fi on, a nearby Mac, iPhone or iPad gets a direct route for files and commands automatically. On a trusted Android 10 or later device, open Devices › Nexus Direct and select this Mac. On Linux, select Nexus Direct on this Mac’s device card. Without a shared network, choose Confirm for a new Windows PC or select Nexus Direct on the card of a trusted PC detected over Bluetooth. The button is hidden when LAN is available or a direct connection is active. Windows creates a temporary Wi-Fi Direct access point that the Mac joins. Trusted devices try to connect automatically when Wi-Fi is free at both ends. The Mac asks before changing networks and tries to rejoin the previous one afterwards.
 
 - **Do Not Disturb.** In Settings, enable Share Do Not Disturb to sync with trusted devices. When enabled, Nexus prepares and signs `Nexus Focus On`, `Nexus Focus Off`, and `Nexus Focus Status` to read the actual system Focus. Confirm adding the prepared shortcuts once in Shortcuts. If Nexus reports an error reading or changing Focus, select Set up Focus automatically. To sync with the iPhone, enable Share Across Devices in Apple Focus settings.
 
@@ -167,7 +167,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - Swift from the Command Line Tools (`xcode-select --install`). Full Xcode is optional.
 - Rust ([rustup](https://rustup.rs)).
 - For the camera: [OBS](https://obsproject.com) in `/Applications`.
-- Nexus Direct needs Bluetooth LE on both computers and a free Wi-Fi Direct adapter that can host a group on the PC.
+- Nexus Direct with Windows needs Bluetooth LE on both devices and a free Wi-Fi Direct adapter that can host a group on the PC.
 
 ### Build
 

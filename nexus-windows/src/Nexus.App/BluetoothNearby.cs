@@ -36,6 +36,7 @@ sealed class BluetoothNearby : IDisposable
     readonly Dictionary<ulong, GattCharacteristic> macFind = new();
     readonly SemaphoreSlim writeGate = new(1, 1);
     BluetoothLEAdvertisementWatcher? watcher;
+    public Nexus.Direct.DirectReceiver? DirectReceiver { get; set; }
     GattServiceProvider? provider;
     GattLocalCharacteristic? infoCharacteristic;
     GattLocalCharacteristic? findCharacteristic;
@@ -354,6 +355,12 @@ sealed class BluetoothNearby : IDisposable
             var written = await created.ServiceProvider.Service.CreateCharacteristicAsync(FindId, find);
             written.Characteristic.WriteRequested += OnFindWrite;
             findCharacteristic = written.Characteristic;
+            if (stop.IsCancellationRequested) return;
+            if (DirectReceiver is { } receiver)
+            {
+                try { await receiver.PublishAsync(created.ServiceProvider.Service); }
+                catch (Exception) { /* Keep presence and Find available on limited adapters. */ }
+            }
             if (stop.IsCancellationRequested) return;
             provider = created.ServiceProvider;
             if (Volatile.Read(ref pauseAdvertising) == 0) Advertise(true);

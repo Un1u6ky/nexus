@@ -171,6 +171,10 @@ std::optional<AttBytes> attRead(AttTransport& link, const Uuid128& characteristi
     if (negotiatedMtu) {
         *negotiatedMtu = mtu;
     }
+    return attReadValue(link, characteristic, timeoutMs, mtu);
+}
+
+std::optional<AttBytes> attReadValue(AttTransport& link, const Uuid128& characteristic, int timeoutMs, std::uint16_t mtu) {
     AttBytes request{att::kReadByTypeRequest};
     put16(request, 1);
     put16(request, 0xFFFF);

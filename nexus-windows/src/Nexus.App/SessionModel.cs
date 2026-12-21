@@ -21,6 +21,7 @@ public sealed class SessionModel : IDisposable
     NexusClient? client;
     BluetoothNearby? radio;
     Nexus.Direct.DirectService? direct;
+    public Func<string, CancellationToken, Task<bool>>? ApproveDirect { get; set; }
     DeviceDetailStore? details;
     NearbyDevice? selected;
     bool disposed;
@@ -341,6 +342,8 @@ public sealed class SessionModel : IDisposable
             LocalId = identity.Id;
             radio = new BluetoothNearby(core);
             direct = new Nexus.Direct.DirectService(core, radio.PrepareDirectAsync);
+            if (ApproveDirect is { } approve)
+                radio.DirectReceiver = new Nexus.Direct.DirectReceiver(core, approve, direct.Request);
             radio.OnDiagnostic = Note;
             radio.OnFind = ReceiveFind;
             radio.OnSignal = (id, rssi) => Signal?.Invoke(id, rssi);
@@ -754,7 +757,7 @@ public sealed class SessionModel : IDisposable
         disposed = true;
         FindTone.Stop();
         if (client is { } core && direct is { } service)
-            _ = service.StopAsync().ContinueWith(_ => { radio?.Dispose(); core.Dispose(); }, TaskScheduler.Default);
+            _ = Task.WhenAll(service.StopAsync(), radio?.DirectReceiver?.StopAsync() ?? Task.CompletedTask).ContinueWith(_ => { radio?.Dispose(); core.Dispose(); }, TaskScheduler.Default);
         else
         {
             radio?.Dispose();
@@ -1042,7 +1045,10 @@ public sealed class SessionModel : IDisposable
         {
             var selectedId = selected?.DeviceId;
             var live = client.Devices().Select(Map).OrderBy(device => device.DeviceId).ToArray();
-            direct?.Poll(live.Where(d => d.CanTryDirect).Select(d => d.DeviceId).ToArray());
+            // The original first-contact Mac pairing uses the PC as BLE central.
+            direct?.Poll(live.Where(d => d.CanTryDirect && d.Platform == DevicePlatform.Macos && d.Trust == TrustState.Unknown)
+                .Select(d => d.DeviceId).ToArray());
+
             var trusted = client.Trusted().OrderBy(record => record.Id).ToArray();
             var found = DeviceRows.Keep(WithOffline(live, trusted), keptDevices, DateTimeOffset.UtcNow);
             Track(found);

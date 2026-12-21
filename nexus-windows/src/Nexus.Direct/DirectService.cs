@@ -67,6 +67,7 @@ public sealed class DirectService(NexusClient core, Func<Guid, bool, Cancellatio
             try
             {
                 stop.Token.ThrowIfCancellationRequested();
+                using var pending = stop.Token.Register(() => core.CancelDirect(group.Attempt));
                 var peer = core.OpenDirect(group.Attempt, group.Address);
                 ready?.TrySetResult(peer);
                 try

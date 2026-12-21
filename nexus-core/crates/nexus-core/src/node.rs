@@ -152,6 +152,7 @@ struct Inner {
     pair_refused: Arc<Mutex<HashMap<Uuid, (String, Instant)>>>,
     file_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
     port: AtomicU16,
+    service_port: AtomicU16,
     listen_port: AtomicU16,
     auto_pair: AtomicBool,
     auto_files: AtomicBool,
@@ -452,6 +453,7 @@ impl NexusNode {
                 pair_refused: Arc::new(Mutex::new(HashMap::new())),
                 file_wait: Arc::new(Mutex::new(HashMap::new())),
                 port: AtomicU16::new(0),
+                service_port: AtomicU16::new(0),
                 listen_port: AtomicU16::new(config.listen_port),
                 auto_pair: AtomicBool::new(config.auto_accept_pairing),
                 auto_files: AtomicBool::new(config.auto_accept_files),
@@ -545,6 +547,7 @@ impl NexusNode {
             Ok::<u16, NexusError>(port)
         })?;
         self.inner.port.store(port, Ordering::Relaxed);
+        self.inner.service_port.store(port, Ordering::Relaxed);
         if !self.inner.config.loopback_only {
             let mut discovery = LocalNetworkDiscovery::new();
             discovery.start().map_err(|e| NexusError::Io(e.to_string()))?;
@@ -629,6 +632,7 @@ impl NexusNode {
         if port == 0 {
             return Err(NexusError::InvalidArgument("bad service port".into()));
         }
+        self.inner.service_port.store(port, Ordering::Relaxed);
         let mut discovery = self.inner.discovery.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(discovery) = discovery.as_mut() else {
             return Ok(());

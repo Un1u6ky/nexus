@@ -505,6 +505,14 @@ public final class NexusClient: @unchecked Sendable {
         nexus_direct_close(core, &peer)
     }
 
+    public func beginDirectHost(_ id: UUID) throws -> (UUID, Data) {
+        var peer = NexusUuid(bytes: id.uuid)
+        var attempt = NexusUuid()
+        var packet = [UInt8](repeating: 0, count: 17)
+        try check(nexus_direct_begin(core, &peer, 1, &attempt, &packet))
+        return (UUID(uuid: attempt.bytes), Data(packet))
+    }
+
     public func beginDirectClient(_ id: UUID) throws -> UUID {
         var peer = NexusUuid(bytes: id.uuid)
         var attempt = NexusUuid()

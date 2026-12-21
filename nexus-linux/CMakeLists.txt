@@ -52,6 +52,9 @@ nexus_feature(nexus_device_context features/device-context
 nexus_feature(nexus_clipboard_sync features/clipboard-sync
     SOURCES features/clipboard-sync/ClipboardBoard.cpp
     TESTS features/clipboard-sync/Tests/main.cpp)
+nexus_feature(nexus_direct features/direct
+    SOURCES features/direct/DirectPolicy.cpp
+    TESTS features/direct/Tests/main.cpp)
 nexus_feature(nexus_find_device features/find-device
     SOURCES features/find-device/FindTone.cpp features/find-device/Presence.cpp features/find-device/LeAtt.cpp
     TESTS features/find-device/Tests/main.cpp)
@@ -214,6 +217,8 @@ add_executable(Nexus
     features/file-transfer/FilePage.cpp
     features/device-context/DevicePage.cpp
     features/clipboard-sync/ClipboardPage.cpp
+    features/direct/Direct.cpp
+    features/direct/DirectNetwork.cpp
     features/find-device/FindPage.cpp
     features/find-device/BluetoothNearby.cpp
     nexus-app/PhoneMedia.cpp
@@ -293,6 +298,7 @@ target_link_libraries(Nexus PRIVATE
     nexus_presence
     nexus_device_context
     nexus_clipboard_sync
+    nexus_direct
     nexus_find_device
     nexus_remote_camera
     nexus_remote_audio

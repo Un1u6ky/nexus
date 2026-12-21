@@ -13,6 +13,8 @@ use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 const LIFETIME: Duration = Duration::from_secs(30);
+const SETTINGS_WAIT: Duration = Duration::from_secs(85);
+const SAVED_REPLY: u8 = 0x82;
 const OFFER: u8 = 1;
 const REPLY: u8 = 2;
 const HOST_PROOF: u8 = 3;
@@ -42,6 +44,8 @@ pub(super) struct Attempt {
     host_nonce: [u8; 16],
     client_nonce: [u8; 16],
     expected: u8,
+    saved: bool,
+    opening: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 fn packet(kind: u8, bytes: &[u8]) -> Packet {
@@ -51,25 +55,47 @@ fn packet(kind: u8, bytes: &[u8]) -> Packet {
 }
 
 impl Attempt {
+    fn lifetime(&self) -> Duration {
+        if self.saved && self.expected == ISSUED {
+            SETTINGS_WAIT
+        } else {
+            LIFETIME
+        }
+    }
+
     fn mac(&self, key: &[u8; 32], purpose: &[u8]) -> Hmac<Sha256> {
         let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC key");
-        mac.update(b"NXS-DIRECT-AP-v1");
+        // Authenticate the mode as well as both identities. Only the Wi-Fi
+        // profile can repeat. Proofs and TLS always bind both fresh nonces.
+        if self.saved {
+            mac.update(b"NXS-DIRECT-SAVED-v1");
+        } else {
+            mac.update(b"NXS-DIRECT-AP-v1");
+        }
         mac.update(self.host.as_bytes());
         mac.update(self.client.as_bytes());
-        mac.update(&self.host_nonce);
-        mac.update(&self.client_nonce);
+        if !(self.saved && (purpose == b"ssid" || purpose == b"password")) {
+            mac.update(&self.host_nonce);
+            mac.update(&self.client_nonce);
+        }
         mac.update(purpose);
         mac
     }
 
     fn advance(&mut self, key: &[u8; 32], input: &[u8]) -> Result<Packet, NexusError> {
-        if input.len() != 17 || input[0] != self.expected || matches!(self.expected, DONE | ISSUED)
+        let saved_reply = self.expected == REPLY && input.first() == Some(&SAVED_REPLY);
+        if input.len() != 17
+            || (!saved_reply && input[0] != self.expected)
+            || matches!(self.expected, DONE | ISSUED)
         {
             return Err(NexusError::Rejected);
         }
         match self.expected {
             OFFER => self.host_nonce.copy_from_slice(&input[1..]),
-            REPLY => self.client_nonce.copy_from_slice(&input[1..]),
+            REPLY => {
+                self.saved = saved_reply;
+                self.client_nonce.copy_from_slice(&input[1..]);
+            }
             kind => self
                 .mac(key, &[kind])
                 .verify_truncated_left(&input[1..])
@@ -78,7 +104,10 @@ impl Attempt {
         let next = self.expected + 1;
         self.expected = if next >= READY { DONE } else { next + 1 };
         Ok(match next {
-            REPLY => packet(REPLY, &self.client_nonce),
+            REPLY => packet(
+                if self.saved { SAVED_REPLY } else { REPLY },
+                &self.client_nonce,
+            ),
             HOST_PROOF | CLIENT_PROOF | READY => {
                 packet(next, &self.mac(key, &[next]).finalize().into_bytes())
             }
@@ -90,6 +119,19 @@ impl Attempt {
 impl NexusNode {
     /// Both ends select their trusted peer locally. The client waits for the host's first read.
     pub fn direct_begin(&self, peer: Uuid, host: bool) -> Result<(Uuid, Packet), NexusError> {
+        self.begin_group(peer, host, false)
+    }
+
+    pub fn direct_begin_saved_client(&self, peer: Uuid) -> Result<(Uuid, Packet), NexusError> {
+        self.begin_group(peer, false, true)
+    }
+
+    fn begin_group(
+        &self,
+        peer: Uuid,
+        host: bool,
+        saved: bool,
+    ) -> Result<(Uuid, Packet), NexusError> {
         let mut slot = self
             .inner
             .direct
@@ -98,7 +140,7 @@ impl NexusNode {
         if self.direct_busy()
             || slot
                 .as_ref()
-                .is_some_and(|a| a.started.elapsed() < LIFETIME)
+                .is_some_and(|a| a.started.elapsed() < a.lifetime())
         {
             return Err(NexusError::Rejected);
         }
@@ -122,6 +164,8 @@ impl NexusNode {
             client: if host { peer } else { local },
             host_nonce: if host { nonce } else { [0; 16] },
             client_nonce: if host { [0; 16] } else { nonce },
+            saved,
+            opening: None,
             expected: if host { REPLY } else { OFFER },
         });
         Ok((id, if host { packet(OFFER, &nonce) } else { [0; 17] }))
@@ -141,7 +185,7 @@ impl NexusNode {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let mut a = slot.take_if(|a| a.id == id).ok_or(NexusError::Cancelled)?;
-        if a.started.elapsed() >= LIFETIME {
+        if a.started.elapsed() >= a.lifetime() {
             return Err(NexusError::Timeout);
         }
         let trust = self
@@ -271,14 +315,23 @@ impl NexusNode {
         host: Ipv4Addr,
         port: u16,
     ) -> Result<Uuid, NexusError> {
-        let (peer, server, binding) = self.direct_with(id, false, |a, key| {
-            if a.expected != ISSUED {
+        // Keep the attempt cancellable during DHCP and the authenticated TCP open.
+        // Cancelling the slot drops its sender and wakes the pending listener.
+        let (signal, cancelled) = tokio::sync::oneshot::channel();
+        let (peer, server, binding, saved) = self.direct_with(id, true, |a, key| {
+            if a.expected != ISSUED || a.opening.is_some() {
                 return Err(NexusError::Rejected);
             }
+            a.opening = Some(signal);
             let secret = Zeroizing::new(<[u8; 32]>::from(
                 a.mac(key, b"wifi-tls").finalize().into_bytes(),
             ));
-            Ok((a.peer, a.host == self.inner.identity.device_id, secret))
+            Ok((
+                a.peer,
+                a.host == self.inner.identity.device_id,
+                secret,
+                a.saved,
+            ))
         })?;
         let valid = |ip: Ipv4Addr| ip.is_private() || (cfg!(test) && ip.is_loopback());
         if !valid(local)
@@ -286,11 +339,12 @@ impl NexusNode {
             || (server && local != host)
             || (!server && local == host && !cfg!(test))
         {
+            self.direct_cancel(id);
             return Err(NexusError::Rejected);
         }
         let inner = Arc::clone(&self.inner);
         let epoch = inner.cancel.load(super::Ordering::Relaxed);
-        self.runtime.block_on(async move {
+        let result = self.runtime.block_on(async move {
             let shared = inner.shared();
             let mut tls = TlsTransport::new(material_of(&inner.identity));
             let io = |e: nexus_transport::TransportError| NexusError::Io(e.to_string());
@@ -321,7 +375,7 @@ impl NexusNode {
                 )
                 .await?;
                 // The normal listener stays available for separate media connections.
-                let listening = inner.port.load(super::Ordering::Relaxed);
+                let listening = inner.service_port.load(super::Ordering::Relaxed);
                 link.write_frame(nexus_protocol::Frame {
                     version: nexus_protocol::VERSION,
                     message_type: 0x000F,
@@ -337,9 +391,12 @@ impl NexusNode {
                 let remote_port = u16::from_be_bytes([frame.payload[0], frame.payload[1]]);
                 Ok((link, verified, remote, remote_port))
             };
-            let (link, verified, remote, port) = tokio::time::timeout(LIFETIME, connect)
-                .await
-                .map_err(|_| NexusError::Timeout)??;
+            let timeout = if server && saved { SETTINGS_WAIT } else { LIFETIME };
+            let (link, verified, remote, port) = tokio::select! {
+                biased;
+                _ = cancelled => return Err(NexusError::Cancelled),
+                opened = tokio::time::timeout(timeout, connect) => opened.map_err(|_| NexusError::Timeout)??,
+            };
             let (tx, rx) = mpsc::unbounded_channel();
             {
                 let mut active = inner
@@ -380,7 +437,9 @@ impl NexusNode {
                 .await;
             });
             Ok(peer)
-        })
+        });
+        self.direct_cancel(id);
+        result
     }
 
     pub fn direct_cancel(&self, id: Uuid) {
@@ -433,13 +492,17 @@ mod tests {
         }
 
         fn challenge(&self) -> (Uuid, Uuid, Packet) {
+            self.challenge_mode(false)
+        }
+
+        fn challenge_mode(&self, saved: bool) -> (Uuid, Uuid, Packet) {
             let (h, offer) = self
                 .host
                 .direct_begin(self.client.identity().device_id, true)
                 .unwrap();
             let (c, empty) = self
                 .client
-                .direct_begin(self.host.identity().device_id, false)
+                .begin_group(self.host.identity().device_id, false, saved)
                 .unwrap();
             assert_eq!(empty, [0; 17]);
             let reply = self.client.direct_step(c, &offer).unwrap();
@@ -476,6 +539,65 @@ mod tests {
             previous = Some(password);
             assert!(pair.client.direct_step(c, &ready).is_err());
         }
+    }
+
+    #[test]
+    fn saved_network_reuses_only_wifi_and_allows_time_in_settings() {
+        let pair = Pair::new();
+        let mut previous = None;
+        for _ in 0..2 {
+            let (h, offer) = pair
+                .host
+                .direct_begin(pair.client.identity().device_id, true)
+                .unwrap();
+            let (c, _) = pair
+                .client
+                .direct_begin_saved_client(pair.host.identity().device_id)
+                .unwrap();
+            let reply = pair.client.direct_step(c, &offer).unwrap();
+            let proof = pair.host.direct_step(h, &reply).unwrap();
+            let answer = pair.client.direct_step(c, &proof).unwrap();
+            let ready = pair.host.direct_step(h, &answer).unwrap();
+            pair.client.direct_step(c, &ready).unwrap();
+            let wifi = pair.host.direct_credentials(h).unwrap();
+            assert!(wifi == pair.client.direct_credentials(c).unwrap());
+            pair.client
+                .inner
+                .direct
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .started -= LIFETIME;
+            let binding = pair
+                .client
+                .direct_with(c, false, |a, k| {
+                    Ok(a.mac(k, b"wifi-tls").finalize().into_bytes())
+                })
+                .unwrap();
+            if let Some((old, prev, secret)) = previous {
+                assert!(old == wifi && proof != prev && binding != secret);
+            }
+            previous = Some((wifi, proof, binding));
+            pair.host.direct_cancel(h);
+        }
+    }
+
+    #[test]
+    fn saved_mode_cannot_be_downgraded() {
+        let pair = Pair::new();
+        let (h, offer) = pair
+            .host
+            .direct_begin(pair.client.identity().device_id, true)
+            .unwrap();
+        let (c, _) = pair
+            .client
+            .direct_begin_saved_client(pair.host.identity().device_id)
+            .unwrap();
+        let mut reply = pair.client.direct_step(c, &offer).unwrap();
+        reply[0] = REPLY;
+        let proof = pair.host.direct_step(h, &reply).unwrap();
+        assert!(pair.client.direct_step(c, &proof).is_err());
     }
 
     #[test]
@@ -642,10 +764,53 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_while_waiting_for_settings_releases_the_listener() {
+        let pair = Pair::new();
+        let (h, c, proof) = pair.challenge_mode(true);
+        let response = pair.client.direct_step(c, &proof).unwrap();
+        pair.host.direct_step(h, &response).unwrap();
+        pair.host.direct_credentials(h).unwrap();
+        let ip = Ipv4Addr::LOCALHOST;
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            let listener = scope.spawn(|| pair.host.direct_open_at(h, ip, ip, 0));
+            while !pair
+                .host
+                .inner
+                .direct
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|a| a.opening.is_some())
+            {
+                if listener.is_finished() || start.elapsed() > Duration::from_secs(2) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            pair.host.direct_cancel(h);
+            assert!(matches!(
+                listener.join().unwrap(),
+                Err(NexusError::Cancelled)
+            ));
+        });
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
     fn authenticated_route_carries_files_clipboard_and_features_both_ways() {
+        verify_transfer(false);
+    }
+
+    #[test]
+    fn saved_network_carries_authenticated_traffic_after_settings() {
+        verify_transfer(true);
+    }
+
+    fn verify_transfer(saved: bool) {
         use crate::{Capability, NexusEvent};
         let pair = Pair::new();
-        let (h, c, proof) = pair.challenge();
+        let (h, c, proof) = pair.challenge_mode(saved);
         let answer = pair.client.direct_step(c, &proof).unwrap();
         let ready = pair.host.direct_step(h, &answer).unwrap();
         pair.client.direct_step(c, &ready).unwrap();
@@ -658,6 +823,18 @@ mod tests {
             ]);
             node.start().unwrap();
         }
+        if saved {
+            pair.client
+                .inner
+                .direct
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .started -= Duration::from_secs(70);
+        }
+        // The iOS Network.framework bridge advertises a different port from the core.
+        pair.client.set_service_port(49123).unwrap();
         let ip = Ipv4Addr::LOCALHOST;
         let port = std::net::TcpListener::bind((ip, 0))
             .unwrap()
@@ -679,6 +856,9 @@ mod tests {
             assert!(found
                 .iter()
                 .any(|p| p.device_id == peer && !p.lan && p.host == "127.0.0.1"));
+            if peer == pair.client.identity().device_id {
+                assert!(found.iter().any(|p| p.device_id == peer && p.port == 49123));
+            }
             let file = a.inner.config.data_dir.join("radio.txt");
             std::fs::write(&file, b"hello direct").unwrap();
             a.send_file(peer, &file).unwrap();
@@ -707,9 +887,10 @@ mod tests {
             (&pair.host, pair.client.identity().device_id),
             (&pair.client, pair.host.identity().device_id),
         ] {
-            node.wait_for(Duration::from_secs(2), |e| {
-                matches!(e, NexusEvent::DeviceLost { device_id } if *device_id == peer)
-            })
+            node.wait_for(
+                Duration::from_secs(2),
+                |e| matches!(e, NexusEvent::DeviceLost { device_id } if *device_id == peer),
+            )
             .unwrap();
             assert!(!node.direct_busy());
         }

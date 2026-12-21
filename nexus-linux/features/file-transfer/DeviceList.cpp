@@ -78,7 +78,7 @@ std::optional<SendAddress> sendTarget(const std::vector<Device>& rows, const std
 std::string deviceSummary(const Device& device) {
     std::string text = device.platform.empty() ? "unknown" : device.platform;
     if (device.lan) {
-        text += " · LAN";
+        text += device.direct ? " · Nexus Direct" : " · LAN";
     }
     if (device.bluetooth) {
         text += " · BLE";

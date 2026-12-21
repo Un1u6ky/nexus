@@ -58,17 +58,26 @@ public class DeviceRowTests
     {
         var pending = Sample(Guid.NewGuid(), null, TrustState.Unknown);
         Assert.True(pending.CanTryDirect);
+        Assert.True(Sample(Guid.NewGuid(), null, platform: DevicePlatform.Linux).CanTryDirect);
+        Assert.True(Sample(Guid.NewGuid(), null, platform: DevicePlatform.Windows).CanTryDirect);
+        Assert.False(Sample(Guid.NewGuid(), null, TrustState.Unknown, platform: DevicePlatform.Windows).CanTryDirect);
+        Assert.False(Sample(Guid.NewGuid(), "192.168.1.1", platform: DevicePlatform.Windows).CanTryDirect);
+        Assert.True(Sample(Guid.NewGuid(), null, platform: DevicePlatform.Ios).CanTryDirect);
+        Assert.False(Sample(Guid.NewGuid(), null, TrustState.Unknown, platform: DevicePlatform.Ios).CanTryDirect);
+        Assert.True(Sample(Guid.NewGuid(), null, platform: DevicePlatform.Android).CanTryDirect);
+        Assert.False(Sample(Guid.NewGuid(), null, TrustState.Unknown, platform: DevicePlatform.Android).CanTryDirect);
+        Assert.False(Sample(Guid.NewGuid(), "192.168.1.1", platform: DevicePlatform.Android).CanTryDirect);
         Assert.False(pending.CanSendFiles);
         Assert.True(Sample(Guid.NewGuid(), null).CanSendFiles);
         Assert.False(Sample(Guid.NewGuid(), null, TrustState.Blocked).CanTryDirect);
         Assert.False(Sample(Guid.NewGuid(), "192.168.1.1").CanTryDirect);
     }
 
-    static NearbyDevice Sample(Guid id, string? host, TrustState trust = TrustState.Trusted, string name = "Mac") => new()
+    static NearbyDevice Sample(Guid id, string? host, TrustState trust = TrustState.Trusted, string name = "Mac", DevicePlatform platform = DevicePlatform.Macos) => new()
     {
         DeviceId = id,
         DeviceName = name,
-        Platform = DevicePlatform.Macos,
+        Platform = platform,
         ProtocolVersion = 1,
         PublicKeyX963 = Array.Empty<byte>(),
         Capabilities = new[] { Capability.FileTransfer },

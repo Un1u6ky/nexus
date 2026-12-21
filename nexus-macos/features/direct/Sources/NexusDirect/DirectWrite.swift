@@ -1,10 +1,10 @@
 import Foundation
 
 // An exchange packet can carry one kind byte and up to 128 bytes of pairing data.
-package enum DirectWrite {
-    package typealias Fragment = (offset: Int, bytes: Data)
+public enum DirectWrite {
+    public typealias Fragment = (offset: Int, bytes: Data)
 
-    package static func assemble(_ fragments: [Fragment?]) -> Data? {
+    public static func assemble(_ fragments: [Fragment?]) -> Data? {
         guard (1...129).contains(fragments.count) else { return nil }
         let writes = fragments.compactMap { $0 }
         guard writes.count == fragments.count else { return nil }

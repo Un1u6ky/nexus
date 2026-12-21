@@ -21,6 +21,7 @@ data class NexusDevice(
     val online: Boolean,
     val bluetooth: Boolean,
     val lan: Boolean,
+    val direct: Boolean = false,
 ) {
     val canSendFiles: Boolean
         get() {

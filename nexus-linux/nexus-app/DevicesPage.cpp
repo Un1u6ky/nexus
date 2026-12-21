@@ -3,6 +3,8 @@
 #include "DeviceFacts.hpp"
 #include "DevicePage.hpp"
 #include "FindPage.hpp"
+#include "Direct.hpp"
+#include "DirectPolicy.hpp"
 #include "L.hpp"
 #include "PresenceCenter.hpp"
 #include "Session.hpp"
@@ -455,7 +457,7 @@ private:
 QString statusLine(const Device& device, const QString& presence = {}) {
     QStringList parts;
     parts << L::t(device.online ? "Online" : "Not online");
-    if (device.online && device.lan) parts << "LAN";
+    if (device.online && device.lan) parts << (device.direct ? L::t("Nexus Direct") : QString("LAN"));
     if (device.online && device.bluetooth) parts << "BLE";
     if (device.online && !presence.isEmpty()) parts << L::t(presence);
     return parts.join(" · ");
@@ -537,6 +539,7 @@ DevicesPage::DevicesPage(Session* session, PresenceCenter* presence, DevicePage*
         deviceKey_ = "\x01";
         renderDevice();
     });
+    connect(find_, &FindPage::directChanged, this, &DevicesPage::render);
     connect(presence_, &PresenceCenter::changed, this, &DevicesPage::render);
     connect(details_, &DevicePage::detailsChanged, this, &DevicesPage::render);
 }
@@ -750,7 +753,8 @@ void DevicesPage::renderDevice() {
     const QString name = QString::fromStdString(device.name);
     const QString status = statusLine(device, presence_->label(open_));
     using Kind = DevicePermissions::Kind;
-    QString key = open_ + name + status + (ringing_ == open_ ? "r" : "") + findError_;
+    auto* directLink = find_->direct();
+    QString key = open_ + name + status + (directLink ? directLink->peer() : QString()) + (ringing_ == open_ ? "r" : "") + findError_;
     if (detail != known.end()) {
         key += QString::fromStdString(detail->second.model + detail->second.systemName + detail->second.state) + QString::number(detail->second.percent);
     }
@@ -801,6 +805,20 @@ void DevicesPage::renderDevice() {
         header->addWidget(new ChargeLabel(detail->second.percent, detail->second.state, !phone, host), 0, Qt::AlignVCenter);
     }
     device_->addLayout(header);
+    if (directLink && (directLink->peer() == open_ ||
+        (device.online && direct::canHost(device.platform, device.trust, device.bluetooth, device.lan)))) {
+        const bool selected = directLink->peer() == open_;
+        auto* action = button(selected ? "Stop Nexus Direct" : "Nexus Direct");
+        action->setEnabled(selected || directLink->peer().isEmpty());
+        connect(action, &QPushButton::clicked, this, [directLink, selected, id = open_] {
+            if (selected) directLink->stop();
+            else directLink->start(id);
+        });
+        device_->addWidget(action);
+        if (!selected) {
+            device_->addWidget(noteLabel("NetworkManager may share this PC’s internet connection over the temporary Wi-Fi network."));
+        }
+    }
     device_->addSpacing(4);
 
     auto* tiles = new QHBoxLayout;
