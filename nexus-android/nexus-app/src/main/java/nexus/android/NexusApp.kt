@@ -6,10 +6,37 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.outlined.ViewSidebar
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.Monitor
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material3.Surface
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
@@ -18,6 +45,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -63,6 +91,7 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +107,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.FoldingFeature
 import java.util.UUID
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -134,11 +165,7 @@ private val Section.icon: ImageVector
         Section.Remote -> Icons.Filled.SettingsRemote
     }
 
-private enum class DeviceAction(val section: Section, val label: String, val icon: ImageVector) {
-    Files(Section.Share, "Files", Icons.Filled.AttachFile),
-    Remote(Section.Remote, "Remote", Icons.Filled.SettingsRemote),
-    Media(Section.Media, "Media", Icons.Filled.Videocam),
-}
+private data class DeviceAction(val area: String, val label: String, val icon: ImageVector)
 
 /** Pages that open from Devices with a back arrow. The names stay English: they are keys. */
 private val devicePages = setOf("Add device", "Device", "Device info", "Find device", "Blocked devices")
@@ -163,7 +190,25 @@ fun NexusApp(model: AppModel) {
         soundRecipient = model.mediaDevice?.toString()
         consent.launch(PhoneSoundShare.consent(context))
     }
+    val config = LocalConfiguration.current
+    val activity = context as? Activity
+    val folds = remember(activity) { activity?.let { WindowInfoTracker.getOrCreate(it).windowLayoutInfo(it) } }
+    val layout = folds?.collectAsState(initial = null)?.value
+    val hinge = remember(context) { context.packageManager.hasSystemFeature("android.hardware.sensor.hinge_angle") }
+    val foldable = hinge || layout?.displayFeatures?.any { it is FoldingFeature } == true
+    val tablet = tabletWindow(config.screenWidthDp, config.screenHeightDp, foldable)
+    val landscape = config.screenWidthDp > config.screenHeightDp
+    LaunchedEffect(tablet) {
+        if (tablet) model.enableTabletClient()
+    }
+    LaunchedEffect(tablet, model.area) {
+        if (!tablet) {
+            val area = TabletSection.compactArea(model.area)
+            if (area != model.area) model.select(if (model.pageVisibility.allows(area)) area else "Confirm devices")
+        }
+    }
     val tab = Section.of(model.area)
+    val tabletTab = TabletSection.of(model.area)
     val info = model.area in devicePages
     val back = { model.select("Confirm devices") }
     var inboxOpen by remember { mutableStateOf(false) }
@@ -190,7 +235,7 @@ fun NexusApp(model: AppModel) {
                     modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
                     topBar = {
                         // A compact bar with a big title: the tab content starts right under the status bar.
-                        TopAppBar(
+                        if (!tablet) TopAppBar(
                             // A page opened from Devices has a back arrow beside its title: a smaller title fits on one line.
                             title = {
                                 Text(
@@ -213,15 +258,7 @@ fun NexusApp(model: AppModel) {
                             },
                             actions = {
                                 // What computers sent collects behind the bell on every tab; a dot says something is new.
-                                IconButton(onClick = { inboxOpen = true }) {
-                                    if (model.hub.unread() > 0) {
-                                        BadgedBox(badge = { Badge() }) {
-                                            Icon(Icons.Outlined.Notifications, contentDescription = L.t("Notifications"))
-                                        }
-                                    } else {
-                                        Icon(Icons.Outlined.Notifications, contentDescription = L.t("Notifications"))
-                                    }
-                                }
+                                InboxButton(model.hub.unread() > 0) { inboxOpen = true }
                                 IconButton(onClick = { model.settingsOpen = true }) {
                                     Icon(Icons.Outlined.Settings, contentDescription = L.t("Settings"))
                                 }
@@ -230,7 +267,7 @@ fun NexusApp(model: AppModel) {
                         )
                     },
                     bottomBar = {
-                        NavigationBar {
+                        if (!tablet) NavigationBar {
                             Section.entries.filter(model.pageVisibility::shows).forEach { item ->
                                 NavigationBarItem(
                                     selected = tab == item,
@@ -243,54 +280,61 @@ fun NexusApp(model: AppModel) {
                         }
                     },
                 ) { padding ->
-                    Box(Modifier.padding(padding).fillMaxSize()) {
-                        AnimatedContent(
-                            targetState = if (tab == Section.Share) "Share" else model.area,
-                            transitionSpec = { fadeIn() togetherWith fadeOut() },
-                            label = "tab",
-                        ) { shown ->
-                            when (shown) {
-                                "Share" -> SharePage(
-                                    model, onSend = { picker.launch(arrayOf("*/*")) },
-                                    onSendPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-                                    onAllRecent = { recentOpen = true },
-                                )
-                                "Confirm devices" -> nexus.android.files.DevicesScreen(
-                                    devices = model.nearby,
-                                    trusted = model.trusted,
-                                    status = model.status,
-                                    // "Online" already says a device is there; only Locked, Idle, or In background add something.
-                                    presence = { id -> model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label) },
-                                    displayPlatform = { id -> model.deviceCard(id)?.platform },
-                                    onAdd = { model.select("Add device") },
-                                    onOpen = model::openDevice,
-                                    onBlocked = { model.select("Blocked devices") },
-                                    battery = { id -> model.deviceCard(id)?.details?.let { BatteryBadge(it) } },
-                                    top = {
-                                        findPlayingItem(model.findPlaying, model::stopLocalFind)
-                                        thisPhoneItem(model.deviceName, model.localFacts)
-                                    },
-                                )
-                                "Device" -> model.openedDevice?.let { id -> DeviceArea(model, id) }
-                                "Add device" -> nexus.android.files.AddDeviceScreen(
-                                    devices = model.nearby,
-                                    trusting = model.trusting,
-                                    onTrust = model::trust,
-                                    onBlock = model::block,
-                                )
-                                "Find device" -> FindPage(model.findPeers, model::playFind, model::stopRemoteFind)
-                                "Blocked devices" -> BlockedScreen(model.trusted, model::removeTrust)
-                                "Remote camera", "Remote audio" -> MediaPage(model, onPhoneSound = startSound)
-                                "Device control" -> RemotePage(model)
-                                "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
-                                else -> Unit
+                    Row(Modifier.padding(padding).fillMaxSize()) {
+                        if (tablet) TabletSidebar(model, tabletTab)
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                            val splitDevices = tabletSplitDevices(maxWidth.value.toInt(), landscape)
+                            Column(Modifier.fillMaxSize()) {
+                                if (tablet) {
+                                    TabletHeader(
+                                        title = if (info && model.area != "Device") L.t(if (model.area == "Blocked devices") "Blocked" else model.area) else L.t(tabletTab.label),
+                                        back = back.takeIf { info && (model.area != "Device" || !splitDevices) },
+                                        unread = model.hub.unread() > 0,
+                                        onInbox = { inboxOpen = true },
+                                    )
+                                }
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    AnimatedContent(
+                                        targetState = when {
+                                            tab == Section.Share -> "Share"
+                                            tablet && model.area == "Device" -> "Confirm devices"
+                                            tablet && tabletTab != TabletSection.Devices && tabletTab != TabletSection.Remote -> tabletTab.label
+                                            else -> model.area
+                                        },
+                                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                        label = "tab",
+                                    ) { shown ->
+                                        when (shown) {
+                                            "Share" -> SharePage(
+                                                model, onSend = { picker.launch(arrayOf("*/*")) },
+                                                onSendPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                                                onAllRecent = { recentOpen = true }, tablet = tablet,
+                                            )
+                                            "Confirm devices" -> if (tablet) TabletDevices(model, landscape) else DeviceList(model, tablet = false)
+                                            "Device" -> model.openedDevice?.let { id -> DeviceArea(model, id, tablet = false) }
+                                            "Add device" -> nexus.android.files.AddDeviceScreen(
+                                                devices = model.nearby,
+                                                trusting = model.trusting,
+                                                onTrust = model::trust,
+                                                onBlock = model::block,
+                                            )
+                                            "Find device" -> FindPage(model.findPeers, model::playFind, model::stopRemoteFind)
+                                            "Blocked devices" -> BlockedScreen(model.trusted, model::removeTrust)
+                                            "Screen", "Phone", "Media" -> TabletWorkspace(model, TabletSection.entries.first { it.label == shown }, startSound)
+                                            "Remote camera", "Remote audio", "Sound", "Virtual display", "Remote desktop" -> MediaPage(model, onPhoneSound = startSound)
+                                            "Device control" -> RemotePage(model)
+                                            "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
+                                            else -> Unit
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
             if (model.settingsOpen) {
-                SettingsSheet(model, onChooseFolder = { folder.launch(model.downloadsLocation()) })
+                SettingsSheet(model, onChooseFolder = { folder.launch(model.downloadsLocation()) }, tablet = tablet)
             }
             if (inboxOpen) {
                 InboxSheet(model) { inboxOpen = false }
@@ -303,9 +347,205 @@ fun NexusApp(model: AppModel) {
     }
 }
 
+
+private val TabletSection.icon: ImageVector
+    get() = when (this) {
+        TabletSection.Devices -> Icons.Filled.Devices
+        TabletSection.Share -> Section.Share.icon
+        TabletSection.Screen -> Icons.Filled.Monitor
+        TabletSection.Phone -> Icons.Filled.PhoneAndroid
+        TabletSection.Media -> Section.Media.icon
+        TabletSection.Remote -> Section.Remote.icon
+    }
+
+@Composable
+private fun InboxButton(unread: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        if (unread) {
+            BadgedBox(badge = { Badge() }) { Icon(Icons.Outlined.Notifications, L.t("Notifications")) }
+        } else {
+            Icon(Icons.Outlined.Notifications, L.t("Notifications"))
+        }
+    }
+}
+
+@Composable
+private fun TabletHeader(title: String, back: (() -> Unit)?, unread: Boolean, onInbox: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (back != null) IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, L.t("Back")) }
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        InboxButton(unread, onInbox)
+    }
+}
+
+@Composable
+private fun TabletSidebar(model: AppModel, current: TabletSection) {
+    val width = LocalConfiguration.current.screenWidthDp
+    var collapsed by rememberSaveable { mutableStateOf(width < 600) }
+    val sidebarWidth by animateDpAsState(
+        targetValue = tabletSidebarWidth(width, collapsed).dp,
+        animationSpec = tween(durationMillis = 250),
+        label = "sidebar width",
+    )
+    val selectedPages = remember { mutableMapOf<TabletSection, String>() }
+    LaunchedEffect(model.area) { if (model.area in current.pages) selectedPages[current] = model.area }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.extraLarge,
+        modifier = Modifier.fillMaxHeight().padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
+            .width(sidebarWidth),
+    ) {
+        Column(Modifier.padding(6.dp)) {
+            Box(Modifier.fillMaxWidth().height(54.dp).padding(bottom = 6.dp)) {
+                SidebarLabel(!collapsed, Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 48.dp)) {
+                    Text("Nexus", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.align(Alignment.CenterEnd)) {
+                    Icon(Icons.Outlined.ViewSidebar, L.t(if (collapsed) "Expand sidebar" else "Collapse sidebar"))
+                }
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TabletSection.entries.forEach { section ->
+                    val pages = section.visiblePages(model.pageVisibility)
+                    if (pages.isNotEmpty()) {
+                        TabletSidebarItem(section.label, section.icon, collapsed, current == section) {
+                            model.select(selectedPages[section]?.takeIf { it in pages } ?: pages.first())
+                        }
+                    }
+                }
+            }
+            TabletSidebarItem("Settings", Icons.Outlined.Settings, collapsed, false) { model.settingsOpen = true }
+        }
+    }
+}
+
+@Composable
+private fun TabletSidebarItem(label: String, icon: ImageVector, collapsed: Boolean, selected: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        color = if (selected) scheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().selectable(selected, onClick = onClick, role = Role.Tab),
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, if (collapsed) L.t(label) else null, modifier = Modifier.size(24.dp))
+            }
+            SidebarLabel(!collapsed) {
+                Text(L.t(label), modifier = Modifier.padding(end = 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SidebarLabel(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(160, delayMillis = 65)) + expandHorizontally(tween(250), expandFrom = Alignment.Start),
+        exit = fadeOut(tween(120)) + shrinkHorizontally(tween(250), shrinkTowards = Alignment.Start),
+    ) { content() }
+}
+
+@Composable
+private fun DeviceList(model: AppModel, tablet: Boolean, selected: UUID? = null, listState: LazyListState = rememberLazyListState()) {
+    nexus.android.files.DevicesScreen(
+        devices = model.nearby,
+        trusted = model.trusted,
+        status = model.status,
+        presence = { id -> model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label) },
+        displayPlatform = { id -> model.deviceCard(id)?.platform },
+        onAdd = { model.select("Add device") },
+        onOpen = model::openDevice,
+        onBlocked = { model.select("Blocked devices") },
+        battery = { id -> model.deviceCard(id)?.details?.let { BatteryBadge(it) } },
+        selectedDevice = selected,
+        listState = listState,
+        top = {
+            findPlayingItem(model.findPlaying, model::stopLocalFind)
+            thisPhoneItem(model.deviceName, model.localFacts, tablet)
+        },
+    )
+}
+
+@Composable
+private fun TabletDevices(model: AppModel, landscape: Boolean) {
+    val listState = rememberLazyListState()
+    val selected = model.openedDevice?.takeIf { model.area == "Device" && model.trusted.any { record -> record.id == it && record.trust == TRUST_TRUSTED } }
+    LaunchedEffect(model.area, selected) {
+        if (model.area == "Device" && selected == null) model.select("Confirm devices")
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val workspaceWidth = maxWidth.value.toInt()
+        if (selected == null) {
+            DeviceList(model, tablet = true, listState = listState)
+        } else if (tabletSplitDevices(workspaceWidth, landscape)) {
+            Row(Modifier.fillMaxSize()) {
+                Box(Modifier.width(tabletDeviceListWidth(workspaceWidth).dp).fillMaxHeight()) {
+                    DeviceList(model, tablet = true, selected = selected, listState = listState)
+                }
+                VerticalDivider()
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    key(selected) { DeviceArea(model, selected, tablet = true) }
+                }
+            }
+        } else {
+            key(selected) { DeviceArea(model, selected, tablet = true) }
+        }
+    }
+}
+
+private fun tabletPageLabel(page: String) = when (page) {
+    "Virtual display" -> "Display"
+    "Remote camera" -> "Camera"
+    "Remote audio" -> "Microphone"
+    else -> page
+}
+
+@Composable
+private fun TabletWorkspace(model: AppModel, section: TabletSection, startSound: () -> Unit) {
+    val pages = section.visiblePages(model.pageVisibility)
+    if (pages.isEmpty()) return
+    key(section, pages) {
+        val selected = pages.indexOf(model.area).coerceAtLeast(0)
+        val pager = rememberPagerState(initialPage = selected) { pages.size }
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(pager, selected) {
+            if (pager.settledPage != selected) pager.scrollToPage(selected)
+            snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+                if (TabletSection.of(model.area) == section) model.select(pages[page])
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            if (pages.size > 1) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                pages.forEachIndexed { index, page ->
+                    SegmentedButton(selected = pager.targetPage == index, onClick = { scope.launch { pager.animateScrollToPage(index) } },
+                        shape = SegmentedButtonDefaults.itemShape(index, pages.size), icon = {}) { Text(L.t(tabletPageLabel(page)), maxLines = 1) }
+                }
+            }
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { index ->
+                when (val page = pages[index]) {
+                    "Remote desktop", "Virtual display" -> Page { item { DisplayCard(model.display, virtual = page == "Virtual display") } }
+                    "Notifications" -> TabletNotifications(model.hub)
+                    "Calls" -> TabletCalls(model.hub)
+                    "Phone data" -> TabletPhoneData(model.hub)
+                    else -> MediaPage(model, startSound, tabletPage = page)
+                }
+            }
+        }
+    }
+}
+
 /** Devices › a device: its own page, with Find going through this phone's Bluetooth and network. */
 @Composable
-private fun DeviceArea(model: AppModel, id: UUID) {
+private fun DeviceArea(model: AppModel, id: UUID, tablet: Boolean) {
     val live = model.nearby.firstOrNull { it.id == id }
     val record = model.trusted.firstOrNull { it.id == id }
     val presence = model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label)
@@ -313,15 +553,23 @@ private fun DeviceArea(model: AppModel, id: UUID) {
     val card = model.deviceCard(id)
     val presentedPlatform = card?.platform ?: platform
     val status = listOfNotNull(
-        live?.let { nexus.android.files.deviceLine(it, presentedPlatform) } ?: L.t(nexus.android.files.platformLabel(presentedPlatform)),
+        live?.let { nexus.android.files.deviceLine(it, presentedPlatform) } ?: listOf(L.t(nexus.android.files.platformLabel(presentedPlatform)), L.t("Offline")).joinToString(" · "),
         presence,
     ).joinToString(" · ")
     val computer = !platform.equals("ios", true) && !platform.equals("android", true)
     val visibility = model.pageVisibility
     val actions = buildList {
-        if (visibility.shows(WindowFeature.Files)) add(DeviceAction.Files)
-        if (computer && visibility.shows(Section.Remote)) add(DeviceAction.Remote)
-        if (computer && visibility.shows(Section.Media)) add(DeviceAction.Media)
+        if (visibility.shows(WindowFeature.Files)) add(DeviceAction("File transfer", "Files", Icons.Filled.AttachFile))
+        if (tablet) {
+            val middle = if (computer) TabletSection.Screen else TabletSection.Phone
+            middle.visiblePages(visibility).firstOrNull()?.let { add(DeviceAction(it, middle.label, middle.icon)) }
+            val media = TabletSection.Media.visiblePages(visibility)
+            val mediaPage = if (computer) media.firstOrNull() else "Sound".takeIf { it in media }
+            mediaPage?.let { add(DeviceAction(it, "Media", TabletSection.Media.icon)) }
+        } else if (computer) {
+            if (visibility.shows(Section.Remote)) add(DeviceAction(Section.Remote.area, "Remote", Section.Remote.icon))
+            if (visibility.shows(Section.Media)) add(DeviceAction(Section.Media.area, "Media", Section.Media.icon))
+        }
     }
     DevicePage(
         name = live?.name ?: record?.name.orEmpty(),
@@ -334,7 +582,7 @@ private fun DeviceArea(model: AppModel, id: UUID) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     actions.forEach { action ->
                         FilledTonalButton(
-                            onClick = { model.select(action.section.area, fromDevice = id) },
+                            onClick = { model.select(action.area, fromDevice = id) },
                             modifier = Modifier.weight(1f).heightIn(min = 64.dp),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(6.dp),
                         ) {
@@ -348,10 +596,14 @@ private fun DeviceArea(model: AppModel, id: UUID) {
             }
         },
         permissions = {
-            Group(if (computer) 2 else 1) { index ->
-                val kind = if (index == 0) FeatureHub.DevicePermission.Clipboard else FeatureHub.DevicePermission.Links
-                val title = if (index == 0) L.t("Shared clipboard") else L.t("Receive links and text from this device")
-                ToggleRow(title, null, model.hub.allows(kind, id)) { model.hub.setPermission(kind, id, it) }
+            val permissions = buildList {
+                add(FeatureHub.DevicePermission.Clipboard to "Shared clipboard")
+                if (!computer && tablet) add(FeatureHub.DevicePermission.Notifications to "Notifications from this device")
+                if (computer || tablet) add(FeatureHub.DevicePermission.Links to "Receive links and text from this device")
+            }
+            Group(permissions.size) { index ->
+                val (kind, title) = permissions[index]
+                ToggleRow(L.t(title), null, model.hub.allows(kind, id)) { model.hub.setPermission(kind, id, it) }
             }
         },
         onRemove = {
@@ -366,17 +618,17 @@ private fun DeviceArea(model: AppModel, id: UUID) {
 }
 
 @Composable
-private fun SharePage(model: AppModel, onSend: () -> Unit, onSendPhotos: () -> Unit, onAllRecent: () -> Unit) {
+private fun SharePage(model: AppModel, onSend: () -> Unit, onSendPhotos: () -> Unit, onAllRecent: () -> Unit, tablet: Boolean = false) {
     // AnimatedContent can keep this page composed briefly while the section leaves.
     val pages = model.pageVisibility.sharePages
     if (pages.isEmpty()) return
     key(pages) {
-        SharePager(model, pages, onSend, onSendPhotos, onAllRecent)
+        SharePager(model, pages, onSend, onSendPhotos, onAllRecent, tablet)
     }
 }
 
 @Composable
-private fun SharePager(model: AppModel, pages: List<WindowFeature>, onSend: () -> Unit, onSendPhotos: () -> Unit, onAllRecent: () -> Unit) {
+private fun SharePager(model: AppModel, pages: List<WindowFeature>, onSend: () -> Unit, onSendPhotos: () -> Unit, onAllRecent: () -> Unit, tablet: Boolean) {
     val area = model.area
     val shown = pages.indexOfFirst { it.shareArea == area }
     val pager = rememberPagerState(initialPage = shown.coerceAtLeast(0)) { pages.size }
@@ -402,7 +654,7 @@ private fun SharePager(model: AppModel, pages: List<WindowFeature>, onSend: () -
                         onClick = { scope.launch { pager.animateScrollToPage(index) } },
                         shape = SegmentedButtonDefaults.itemShape(index, pages.size),
                         icon = {},
-                    ) { Text(L.t(feature.label), maxLines = 1) }
+                    ) { Text(L.t(if (tablet && feature == WindowFeature.Links) "Handoff" else feature.label), maxLines = 1) }
                 }
             }
         }
@@ -433,7 +685,7 @@ private fun SharePager(model: AppModel, pages: List<WindowFeature>, onSend: () -
                     onDelete = model.hub::deleteHandoff,
                     onClear = model.hub::clearHandoffHistory,
                 )
-                else -> FilesPage(model, onSend, onSendPhotos, onAllRecent)
+                else -> FilesPage(model, onSend, onSendPhotos, onAllRecent, tablet)
             }
         }
     }
@@ -445,23 +697,66 @@ private fun FilesPage(
     onSend: () -> Unit,
     onSendPhotos: () -> Unit,
     onAllRecent: () -> Unit,
+    tablet: Boolean,
 ) {
-    FileTransferScreen(
-        devices = model.nearby,
-        selectedId = model.selectedId,
-        onSelect = { model.selectedId = it },
-        transfers = model.transfers.values.toList(),
-        recent = model.recent,
-        status = model.status,
-        startupError = model.startupError,
-        bluetoothNote = model.bluetoothNote,
-        onSend = onSend,
-        onSendPhotos = onSendPhotos,
-        onCancel = model::cancel,
-        onDismiss = model::dismiss,
-        onOpen = model::openSaved,
-        onAllRecent = onAllRecent,
-    )
+    val activity = LocalContext.current as? Activity
+    // A tablet can become a narrow window while dragging from another app in split-screen mode.
+    val dropEnabled = tablet || (model.hub.tabletClient && activity?.isInMultiWindowMode == true)
+    val recipient by rememberUpdatedState(model.nearby.firstOrNull { it.id == model.selectedId && it.trust == TRUST_TRUSTED && it.canSendFiles }?.id)
+    var dragging by remember { mutableStateOf(false) }
+    val target = remember(activity, model) {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) { dragging = true }
+            override fun onExited(event: DragAndDropEvent) { dragging = false }
+            override fun onEnded(event: DragAndDropEvent) { dragging = false }
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                dragging = false
+                val id = recipient ?: return false
+                val drag = event.toAndroidDragEvent()
+                val clip = drag.clipData ?: return false
+                val files = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }.filter { it.scheme == "content" || it.scheme == "file" }
+                if (files.isEmpty()) return false
+                val permissions = runCatching { activity?.requestDragAndDropPermissions(drag) }.getOrNull()
+                model.sendDropped(files, id) { activity?.runOnUiThread { permissions?.release() } }
+                return true
+            }
+        }
+    }
+    val dropModifier = if (dropEnabled && recipient != null) Modifier.dragAndDropTarget(
+        shouldStartDragAndDrop = { recipient != null }, target = target,
+    ) else Modifier
+    Box(Modifier.fillMaxSize().then(dropModifier)) {
+        FileTransferScreen(
+            devices = model.nearby,
+            selectedId = model.selectedId,
+            onSelect = { model.selectedId = it },
+            transfers = model.transfers.values.toList(),
+            recent = model.recent,
+            status = model.status,
+            startupError = model.startupError,
+            bluetoothNote = model.bluetoothNote,
+            onSend = onSend,
+            onSendPhotos = onSendPhotos,
+            onCancel = model::cancel,
+            onDismiss = model::dismiss,
+            onOpen = model::openSaved,
+            onAllRecent = onAllRecent,
+            tablet = tablet,
+            dropPanel = if (dropEnabled) {
+                {
+                    Surface(
+                        color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Box(Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(12.dp), contentAlignment = Alignment.Center) {
+                            Text(L.t("Drop files here"), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                }
+            } else null,
+        )
+    }
 }
 
 @Composable
@@ -486,12 +781,12 @@ private fun RemotePage(model: AppModel) {
 }
 
 @Composable
-private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit) {
+private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit, tabletPage: String? = null) {
     val device = model.mediaDevice
     val hub = model.hub
     val visibility = model.pageVisibility
-    val camera = visibility.shows(WindowFeature.Camera)
-    val microphone = visibility.shows(WindowFeature.Microphone)
+    val camera = tabletPage?.let { it == "Remote camera" } ?: visibility.shows(WindowFeature.Camera)
+    val microphone = tabletPage?.let { it == "Remote audio" } ?: visibility.shows(WindowFeature.Microphone)
     val captureMatches = device == null || device == model.captureDevice
     val soundMatches = device == null || device == hub.soundSourceId
     val readySoundPeers = hub.soundPeers()
@@ -518,7 +813,7 @@ private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit) {
                 model.micLevel,
             ) { if (device == null || device == model.captureDevice) model.stopMicrophone() }
         }
-        if (visibility.shows(WindowFeature.Sound)) {
+        if (tabletPage?.let { it == "Sound" } ?: visibility.shows(WindowFeature.Sound)) {
             item { SectionTitle(L.t("Sound")) }
             item {
                 ComputerSoundCard(soundMatches && hub.soundPlaying, hub.soundSource, hub.soundDetail.takeIf { soundMatches }) {
@@ -544,7 +839,7 @@ private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit) {
                 )
             }
         }
-        if (visibility.shows(WindowFeature.Display)) {
+        if (tabletPage == null && visibility.shows(WindowFeature.Display)) {
             item { SectionTitle(L.t("Display")) }
             item { DisplayCard(model.display, device) }
         }
@@ -652,9 +947,7 @@ private fun InboxSheet(model: AppModel, onDismiss: () -> Unit) {
     LaunchedEffect(model.hub.inbox) { model.hub.seenAll() }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(bottom = 24.dp),
+            Modifier.fillMaxWidth().padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(L.t("Notifications"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 24.dp))
@@ -688,7 +981,7 @@ private fun RecentSheet(model: AppModel, onDismiss: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
+private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit, tablet: Boolean) {
     val context = LocalContext.current
     val hub = model.hub
     // The page inside Settings, or null for the list. The names are keys.
@@ -727,7 +1020,7 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
                     Text(L.t(shown), style = MaterialTheme.typography.headlineSmall)
                 }
                 when (shown) {
-                    "Sections in the Nexus window" -> WindowCustomization(model)
+                    "Sections in the Nexus window" -> WindowCustomization(model, tablet)
                     "Feedback" -> FeedbackSettings()
                     "About" -> AboutSettings()
                     else -> LogSettings(model.logs)
@@ -735,7 +1028,7 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
                 return@Column
             }
             Text(L.t("Settings"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 8.dp))
-            SectionTitle(L.t("This phone"))
+            SectionTitle(L.t(if (tablet) "This tablet" else "This phone"))
             Group(1) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -840,17 +1133,30 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
 }
 
 @Composable
-private fun WindowCustomization(model: AppModel) {
+private fun WindowCustomization(model: AppModel, tablet: Boolean) {
     val visibility = model.pageVisibility
     Note(L.t("Choose the pages and features shown in the Nexus window."))
+    if (tablet) listOf(TabletSection.Screen, TabletSection.Phone).forEach { section ->
+        Group(section.pages.size + 1) { index ->
+            if (index == 0) ToggleRow(L.t(section.label), null, visibility.tabletEnabled(section), icon = section.icon) {
+                model.customize(model.pageVisibility.withTabletSection(section, it))
+            } else {
+                val page = section.pages[index - 1]
+                ToggleRow(L.t(tabletPageLabel(page)), null, visibility.tabletEnabled(page), enabled = visibility.tabletEnabled(section)) {
+                    model.customize(model.pageVisibility.withTabletPage(page, it))
+                }
+            }
+        }
+    }
     Section.entries.filter { it != Section.Devices }.forEach { section ->
-        Group(section.features.size + 1) { index ->
+        val features = if (tablet && section == Section.Media) section.features.filter { it != WindowFeature.Display } else section.features
+        Group(features.size + 1) { index ->
             if (index == 0) {
                 ToggleRow(L.t(section.label), null, visibility.enabled(section), icon = section.icon) {
                     model.customize(model.pageVisibility.withSection(section, it))
                 }
             } else {
-                val feature = section.features[index - 1]
+                val feature = features[index - 1]
                 ToggleRow(L.t(feature.label), null, visibility.enabled(feature), enabled = visibility.enabled(section)) {
                     model.customize(model.pageVisibility.withFeature(feature, it))
                 }

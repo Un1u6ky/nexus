@@ -661,7 +661,8 @@ struct ContentView: View {
                 name: device.deviceName,
                 host: device.lanService?.host ?? "",
                 online: device.online,
-                phone: device.platform == .ios || device.platform == .android
+                phone: device.platform == .ios || device.platform == .android,
+                tablet: (device.platform == .ios || device.platform == .android) && device.capabilities.contains(Capability(rawValue: "phone-client"))
             )
         }
     }

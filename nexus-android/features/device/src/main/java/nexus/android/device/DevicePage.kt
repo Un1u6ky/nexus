@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Battery5Bar
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Power
+import androidx.compose.material.icons.filled.TabletAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -158,12 +159,12 @@ private fun FactRow(label: String, value: String) {
 }
 
 /** This phone at the top of Devices: its model and system, with its battery. */
-fun LazyListScope.thisPhoneItem(name: String, facts: DeviceFacts) {
-    item { SectionTitle(L.t("This phone")) }
+fun LazyListScope.thisPhoneItem(name: String, facts: DeviceFacts, tablet: Boolean = false) {
+    item { SectionTitle(L.t(if (tablet) "This tablet" else "This phone")) }
     item {
         Card {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                IconBadge(glyph("android", facts.system, facts.model))
+                IconBadge(if (tablet) Icons.Filled.TabletAndroid else glyph("android", facts.system, facts.model))
                 Column(Modifier.weight(1f)) {
                     Text(name.ifBlank { facts.model }, style = MaterialTheme.typography.titleMedium)
                     Text(

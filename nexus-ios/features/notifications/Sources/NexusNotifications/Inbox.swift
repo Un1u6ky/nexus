@@ -86,6 +86,7 @@ final class InboxStore: ObservableObject {
 
     /// How many items nobody looked at yet. The Devices tab shows it.
     var unread: Int { items.filter(\.unread).count }
+    var unreadFromComputers: Int { items.filter { !$0.isNotification && $0.unread }.count }
 
     func items(from peer: UUID) -> [InboxItem] {
         items.filter { $0.peerId == peer }
@@ -148,6 +149,16 @@ final class InboxStore: ObservableObject {
     func seenAll() {
         guard items.contains(where: \.unread) else { return }
         for index in items.indices { items[index].unread = false }
+    }
+
+    func seenFromComputers() {
+        for index in items.indices where !items[index].isNotification && items[index].unread {
+            items[index].unread = false
+        }
+    }
+
+    func clearFromComputers() {
+        items.removeAll { !$0.isNotification }
     }
 
     func seenNotifications() {
@@ -251,13 +262,18 @@ struct InboxView: View {
     var act: (InboxItem) -> Void
     var reply: ((InboxItem, String) -> Bool)? = nil
     var notificationsOnly = false
+    var computersOnly = false
     var hasNotificationPhones = false
     var isVisible = true
     @State private var replying: InboxItem?
     @State private var replyText = ""
     @State private var replyFailed = false
 
-    private var items: [InboxItem] { notificationsOnly ? store.items.filter(\.isNotification) : store.items }
+    private var items: [InboxItem] {
+        if notificationsOnly { return store.items.filter(\.isNotification) }
+        if computersOnly { return store.items.filter { !$0.isNotification } }
+        return store.items
+    }
 
     var body: some View {
         List {
@@ -361,7 +377,11 @@ struct InboxView: View {
         .toolbar {
             if !items.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Clear") { if notificationsOnly { store.clearNotifications() } else { store.clearAll() } }
+                    Button("Clear") {
+                        if notificationsOnly { store.clearNotifications() }
+                        else if computersOnly { store.clearFromComputers() }
+                        else { store.clearAll() }
+                    }
                 }
             }
         }
@@ -408,7 +428,9 @@ struct InboxView: View {
 
     private func markSeen() {
         guard isVisible else { return }
-        if notificationsOnly { store.seenNotifications() } else { store.seenAll() }
+        if notificationsOnly { store.seenNotifications() }
+        else if computersOnly { store.seenFromComputers() }
+        else { store.seenAll() }
     }
 
     private func actionTitle(_ item: InboxItem) -> String? {

@@ -127,6 +127,13 @@ class DisplayPacketTest {
     }
 
     @Test
+    fun monitorFitsHardwareDecoderWithoutChangingAspect() {
+        assertEquals(1808 to 1088, DisplayPlan.compatibleSize(2000, 1200) { w, h -> w <= 1920 && h <= 1088 })
+        assertEquals(2000 to 1200, DisplayPlan.compatibleSize(2000, 1200) { _, _ -> true })
+        assertNull(DisplayPlan.compatibleSize(2000, 1200) { _, _ -> false })
+    }
+
+    @Test
     fun targetsAreIpv4Addresses() {
         val id = UUID.randomUUID()
         assertEquals(listOf(id to "192.168.2.36", id to "100.64.0.2"), DisplayPlan.targets(listOf(id to "192.168.2.36, fe80::1, 100.64.0.2")))

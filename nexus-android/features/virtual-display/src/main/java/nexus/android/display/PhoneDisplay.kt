@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /** A computer that offers itself as a display: it pressed Add Display and answered the probe. */
-data class DisplayPeer(val id: UUID, val name: String, val host: String)
+data class DisplayPeer(val id: UUID, val name: String, val host: String, val virtual: Boolean = true)
 
 /** A trusted computer that is online, with the addresses the file session knows (comma-separated). */
 data class DisplayComputer(val id: UUID, val name: String, val hosts: String)
@@ -49,6 +49,8 @@ class PhoneDisplay {
     /** True once the decoder drew a real picture; the screen stays black until then. */
     var pictureShown by mutableStateOf(false)
         private set
+    var frameSize by mutableStateOf(0 to 0)
+        private set
     /** English, drawn through L: "Waiting…" carries the computer's name in `statusName`. */
     var status by mutableStateOf("")
         private set
@@ -57,7 +59,7 @@ class PhoneDisplay {
 
     private val main = Handler(Looper.getMainLooper())
     private var computers = listOf<DisplayComputer>()
-    private val answers = ConcurrentHashMap<UUID, Pair<String, Long>>()
+    private val answers = ConcurrentHashMap<UUID, Pair<DisplayPeer, Long>>()
     private var expected = mapOf<String, UUID>()
     private var looking = 0
     private var probeSocket: DatagramSocket? = null
@@ -98,19 +100,21 @@ class PhoneDisplay {
         disconnect()
         val made = DisplayViewer(presence() ?: UUID.randomUUID(), peer.id, key)
         made.onConnected = {
-            connected = true
-            // A computer that sends no second keyframe still shows its picture, a little later.
-            main.postDelayed({ if (viewer === made) pictureShown = true }, 3000)
-            status = "Connected."
+            if (viewer === made) {
+                connected = true
+                status = "Connected."
+            }
         }
-        made.onDeclined = { close("The computer declined the display.") }
-        made.onStopped = { close("The computer removed the display.") }
-        made.onFps = { framesPerSecond = it }
-        made.onPicture = { if (viewer === made) pictureShown = true }
-        val (w, h) = DisplayPlan.size(width, height)
-        // Opening resolves the address and binds a socket: not on the main thread.
+        made.onDeclined = { if (viewer === made) close(if (peer.virtual) "The computer declined the display." else "The computer declined screen sharing.") }
+        made.onStopped = { if (viewer === made) close(if (peer.virtual) "The computer removed the display." else "The computer stopped sharing its screen.") }
+        made.onFps = { if (viewer === made) framesPerSecond = it }
+        made.onPicture = { if (viewer === made) { pictureShown = true; status = "Connected." } }
+        made.onDecoderError = { if (viewer === made) status = it }
+        made.onSize = { width, height -> if (viewer === made) frameSize = width to height }
+        // Querying decoder capabilities, resolving the address and binding a socket stay off the main thread.
         probeSender.execute {
-            val opened = runCatching { made.open(peer.host, Nxrd.PORT, w, h) }.isSuccess
+            val (w, h) = if (peer.virtual) DisplayDecoders.virtualSize(width, height) else DisplayPlan.size(width, height)
+            val opened = runCatching { made.open(peer.host, Nxrd.PORT, w, h, peer.virtual) }.isSuccess
             main.post {
                 if (!opened && viewer === made) close("Nexus could not open the display connection.")
             }
@@ -118,8 +122,9 @@ class PhoneDisplay {
         viewer = made
         connected = false
         pictureShown = false
+        frameSize = 0 to 0
         framesPerSecond = 0
-        status = "Waiting for %@ to allow the display…"
+        status = if (peer.virtual) "Waiting for %@ to allow the display…" else "Waiting for %@ to allow screen sharing…"
         statusName = peer.name
         showing = peer
     }
@@ -136,6 +141,7 @@ class PhoneDisplay {
         showing = null
         connected = false
         pictureShown = false
+        frameSize = 0 to 0
         framesPerSecond = 0
         status = reason
         statusName = ""
@@ -188,7 +194,10 @@ class PhoneDisplay {
     private fun answered(id: UUID, host: String, mode: String) {
         // Only the computer that was asked at this address may answer for it.
         if (expected[host] != id) return
-        if (mode == "display") answers[id] = host to SystemClock.elapsedRealtime() else answers.remove(id)
+        val computer = computers.firstOrNull { it.id == id } ?: return
+        if (mode == "display" || mode.isEmpty()) {
+            answers[id] = DisplayPeer(id, computer.name, host, virtual = mode == "display") to SystemClock.elapsedRealtime()
+        } else answers.remove(id)
         publish()
     }
 
@@ -196,7 +205,7 @@ class PhoneDisplay {
         val now = SystemClock.elapsedRealtime()
         answers.entries.removeIf { now - it.value.second > LIFETIME_MILLIS }
         val next = computers.mapNotNull { computer ->
-            answers[computer.id]?.let { DisplayPeer(computer.id, computer.name, it.first) }
+            answers[computer.id]?.first?.copy(name = computer.name)
         }.sortedBy { it.name.lowercase() }
         if (next != peers) peers = next
     }

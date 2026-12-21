@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.MotionEvent
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.graphics.Rect
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
@@ -20,6 +23,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -68,8 +72,8 @@ import nexus.android.ui.IconBadge
 
 /** The Second display card of the Media tab: the computers that offer a monitor, each with Use as Display. */
 @Composable
-fun DisplayCard(display: PhoneDisplay, device: java.util.UUID? = null) {
-    val peers = display.peers.filter { device == null || it.id == device }
+fun DisplayCard(display: PhoneDisplay, device: java.util.UUID? = null, virtual: Boolean = true) {
+    val peers = display.peers.filter { it.virtual == virtual && (device == null || it.id == device) }
     val context = LocalContext.current
     DisposableEffect(display) {
         display.startLooking()
@@ -79,10 +83,10 @@ fun DisplayCard(display: PhoneDisplay, device: java.util.UUID? = null) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBadge(Icons.Filled.Monitor, active = display.showing != null, size = 48)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(L.t("Second display"), style = MaterialTheme.typography.titleMedium)
+                Text(L.t(if (virtual) "Second display" else "Remote desktop"), style = MaterialTheme.typography.titleMedium)
                 if (peers.isEmpty()) {
                     Text(
-                        L.t("Press Add Display in Nexus on a Mac, Windows, or Linux computer, and it shows up here."),
+                        L.t(if (virtual) "Press Add Display in Nexus on a Mac, Windows, or Linux computer, and it shows up here." else "Start screen sharing in Nexus on a trusted computer to connect here."),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -95,7 +99,7 @@ fun DisplayCard(display: PhoneDisplay, device: java.util.UUID? = null) {
                 Button(onClick = {
                     val (width, height) = screenPixels(context)
                     display.use(peer, width, height)
-                }) { Text(L.t("Use as Display")) }
+                }) { Text(L.t(if (virtual) "Use as Display" else "Connect")) }
             }
         }
         if (display.showing == null && display.status.isNotEmpty()) {
@@ -187,24 +191,30 @@ fun DisplayFullScreen(display: PhoneDisplay) {
         val direction = LocalLayoutDirection.current
         val side = with(density) { maxOf(cutout.getLeft(this, direction), cutout.getRight(this, direction)).toDp() }
         Box(Modifier.fillMaxSize().padding(horizontal = side)) {
-            AndroidView(
-                factory = { context -> DisplaySurface(context, viewer) { barShown = !barShown } },
-                update = { it.attach(viewer) },
-                modifier = Modifier.fillMaxSize(),
-            )
-            PointerOverlay(viewer)
-            // Until the first picture the surface holds whatever the decoder left in it, green on some phones.
-            if (!display.pictureShown) Box(Modifier.fillMaxSize().background(Color.Black))
+            val frame = display.frameSize
+            val canvas = if (peer.virtual || frame.first <= 0 || frame.second <= 0) Modifier.fillMaxSize()
+                else Modifier.aspectRatio(frame.first.toFloat() / frame.second)
+            Box(canvas.align(Alignment.Center)) {
+                AndroidView(
+                    factory = { context -> DisplaySurface(context, viewer) { barShown = !barShown } },
+                    update = { it.attach(viewer) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                PointerOverlay(viewer)
+                // Until the first picture the surface holds whatever the decoder left in it, green on some phones.
+                if (!display.pictureShown) Box(Modifier.fillMaxSize().background(Color.Black))
+            }
         }
-        if (!display.connected) {
+        if (!display.connected || !display.pictureShown) {
             Column(
                 Modifier.align(Alignment.Center).padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 CircularProgressIndicator(color = Color.White)
-                Text(L.f(display.status, display.statusName), color = Color.White)
-                OutlinedButton(onClick = display::disconnect) { Text(L.t("Cancel"), color = Color.White) }
+                val message = if (display.connected && display.status == "Connected.") "Waiting for picture…" else display.status
+                Text(L.f(message, display.statusName), color = Color.White)
+                OutlinedButton(onClick = display::disconnect) { Text(L.t(if (display.connected) "Disconnect" else "Cancel"), color = Color.White) }
             }
         }
         AnimatedVisibility(
@@ -278,12 +288,69 @@ private class DisplaySurface(context: Context, viewer: DisplayViewer, private va
         }
     }
 
+    private val heldKeys = mutableSetOf<Int>()
+    private var pointerButtons = 0
+    private var pointerX = 0f
+    private var pointerY = 0f
+
     init {
+        isFocusable = true
+        isFocusableInTouchMode = true
         holder.addCallback(this)
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val code = DisplayKeyboard.macCode(keyCode) ?: return super.onKeyDown(keyCode, event)
+        heldKeys.add(code)
+        viewer.key(code, true, DisplayKeyboard.modifiers(event.metaState))
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        val code = DisplayKeyboard.macCode(keyCode) ?: return super.onKeyUp(keyCode, event)
+        heldKeys.remove(code)
+        viewer.key(code, false, DisplayKeyboard.modifiers(event.metaState))
+        return true
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        if (!gainFocus) releaseInput()
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+    }
+
+    private fun releaseInput() {
+        heldKeys.forEach { viewer.key(it, false) }
+        heldKeys.clear()
+        updateButtons(0, pointerX, pointerY)
+    }
+
+    private fun updateButtons(buttons: Int, x: Float, y: Float) {
+        for ((mask, button) in listOf(MotionEvent.BUTTON_PRIMARY to 0, MotionEvent.BUTTON_SECONDARY to 1, MotionEvent.BUTTON_TERTIARY to 2)) {
+            if ((buttons and mask) != (pointerButtons and mask)) viewer.button(button, buttons and mask != 0, x, y, width.toFloat(), height.toFloat())
+        }
+        pointerButtons = buttons
+        pointerX = x
+        pointerY = y
+    }
+
+    private fun pointer(event: MotionEvent): Boolean {
+        requestFocus()
+        viewer.move(event.x, event.y, width.toFloat(), height.toFloat())
+        updateButtons(if (event.actionMasked == MotionEvent.ACTION_CANCEL) 0 else event.buttonState, event.x, event.y)
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+            val delta = (event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 120).toInt().coerceIn(-32000, 32000)
+            if (delta != 0) viewer.scroll(delta.toShort())
+        }
+        return true
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean =
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) pointer(event) else super.onGenericMotionEvent(event)
+
+
     fun attach(next: DisplayViewer) {
         if (next === viewer) return
+        releaseInput()
         viewer.surface = null
         viewer = next
         if (holder.surface?.isValid == true) next.surface = holder.surface
@@ -291,6 +358,7 @@ private class DisplaySurface(context: Context, viewer: DisplayViewer, private va
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         viewer.surface = holder.surface
+        requestFocus()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -299,11 +367,14 @@ private class DisplaySurface(context: Context, viewer: DisplayViewer, private va
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        releaseInput()
         viewer.surface = null
     }
 
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return pointer(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) requestFocus()
         val lifting = event.actionMasked == MotionEvent.ACTION_POINTER_UP
         var count = 0
         var sumX = 0f

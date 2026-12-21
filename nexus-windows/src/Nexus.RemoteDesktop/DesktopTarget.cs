@@ -7,11 +7,15 @@ public sealed class DesktopComputer
     public string Host { get; init; } = "";
     public bool Online { get; init; }
     public bool Phone { get; init; }
+    public bool Tablet { get; init; }
 }
 
 public static class DesktopTarget
 {
     public const ushort Port = 47623;
+
+    public static bool AdmitsWithoutPrompt(bool known, bool mobile, bool tablet, bool virtualDisplay) =>
+        virtualDisplay ? known || mobile : tablet || (!mobile && known);
 
     /// The file session already ranks a local address ahead of a mesh address.
     /// mDNS is only the fallback when that session has not named a host yet.

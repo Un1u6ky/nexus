@@ -359,6 +359,10 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertEqual(TabletLayout.sidebarWidth(compact: false), 226)
         XCTAssertFalse(TabletLayout.usesColumns(workspaceWidth: 719))
         XCTAssertTrue(TabletLayout.usesColumns(workspaceWidth: 720))
+        XCTAssertFalse(TabletLayout.usesDeviceColumns(workspaceWidth: 758, landscape: false))
+        XCTAssertFalse(TabletLayout.usesDeviceColumns(workspaceWidth: 1000, landscape: false))
+        XCTAssertTrue(TabletLayout.usesDeviceColumns(workspaceWidth: 958, landscape: true))
+        XCTAssertFalse(TabletLayout.usesDeviceColumns(workspaceWidth: 700, landscape: true))
     }
 
     func testSharedRequestsHaveOneVisibleWindow() {

@@ -366,6 +366,15 @@ public class PacketTests
     }
 
     [Fact]
+    public void TrustedTabletJoinsExistingScreenWithoutPrompt()
+    {
+        Assert.True(DesktopTarget.AdmitsWithoutPrompt(false, true, true, false));
+        Assert.False(DesktopTarget.AdmitsWithoutPrompt(true, true, false, false));
+        Assert.True(DesktopTarget.AdmitsWithoutPrompt(false, true, false, true));
+        Assert.False(DesktopTarget.AdmitsWithoutPrompt(false, false, false, false));
+    }
+
+    [Fact]
     public void TheSessionAddressOpensTheDesktop()
     {
         Assert.Equal("100.64.1.8", DesktopTarget.Choose("100.64.1.8", "", true, true));

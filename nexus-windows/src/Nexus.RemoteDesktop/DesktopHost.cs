@@ -35,6 +35,7 @@ public sealed class DesktopHost : IDisposable
     Thread? sendThread;
     List<DesktopPeer> peers = new();
     HashSet<Guid> phones = new();
+    HashSet<Guid> tablets = new();
     byte[]? localPublic;
     byte[]? sessionKey;
     /// The core's key for one session with a trusted device and a context, or null when it is not trusted.
@@ -179,11 +180,12 @@ public sealed class DesktopHost : IDisposable
     }
 
     /// Trusted mobile devices may join a new virtual monitor without a screen-sharing prompt.
-    public void SetPhones(IEnumerable<Guid> ids)
+    public void SetPhones(IEnumerable<Guid> ids, IEnumerable<Guid> tabletIds)
     {
         lock (gate)
         {
             phones = ids.ToHashSet();
+            tablets = tabletIds.Where(phones.Contains).ToHashSet();
         }
     }
 
@@ -769,10 +771,9 @@ public sealed class DesktopHost : IDisposable
         {
             challenges.Remove(slot);
             var mobile = phones.Contains(challenge.Device);
-            // A remembered automatic virtual-display approval is not consent to view the existing screen.
-            var known = DisplayRequested is not null
-                ? allowed.Known(challenge.Device) || mobile
-                : !mobile && allowed.Known(challenge.Device);
+            // A proven trusted tablet may join an already shared desktop; ordinary phones automatically join virtual displays only.
+            var known = DesktopTarget.AdmitsWithoutPrompt(allowed.Known(challenge.Device), mobile,
+                tablets.Contains(challenge.Device), DisplayRequested is not null);
             if (destination is not null && SameEndPoint(destination, remote) && viewer == challenge.Device)
             {
                 // The same viewer again, for example after its accept was lost: it moves to the new key.

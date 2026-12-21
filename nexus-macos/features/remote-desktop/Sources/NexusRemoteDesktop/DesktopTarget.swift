@@ -6,18 +6,25 @@ public struct DesktopComputer: Equatable {
     public var host: String
     public var online: Bool
     public var phone: Bool
+    public var tablet: Bool
 
-    public init(id: UUID, name: String, host: String, online: Bool, phone: Bool) {
+    public init(id: UUID, name: String, host: String, online: Bool, phone: Bool, tablet: Bool = false) {
         self.id = id
         self.name = name
         self.host = host
         self.online = online
         self.phone = phone
+        self.tablet = tablet
     }
 }
 
 public enum DesktopTarget {
     public static let port: UInt16 = 47623
+
+    static func admitsWithoutPrompt(known: Bool, mobile: Bool, tablet: Bool, virtual: Bool) -> Bool {
+        if virtual { return known || mobile }
+        return tablet || (!mobile && known)
+    }
 
     /// The file session already ranks a local address ahead of a mesh address.
     /// mDNS is only the fallback when that session has not named a host yet.

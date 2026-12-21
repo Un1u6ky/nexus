@@ -128,7 +128,7 @@ struct RootView: View {
 
     private var tabs: some View {
         TabView(selection: tab) {
-            page(String(localized: "Devices")) { devicesPage }
+            page(String(localized: "Devices")) { devicesPage() }
                 .tabItem { Label("Devices", systemImage: "checkmark.shield") }
                 .tag(AppTab.devices)
             if model.pageVisibility.shows(.share) {
@@ -165,7 +165,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $inboxOpen) {
             NavigationStack {
-                InboxView(store: model.features.inbox, act: actFromInbox)
+                InboxView(store: model.features.inbox, act: actFromInbox, computersOnly: isPad)
                     .navigationTitle("Notifications")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -244,13 +244,14 @@ struct RootView: View {
     private var tabletNavigation: some View {
         GeometryReader { geometry in
             let compact = TabletLayout.compactSidebar(windowWidth: geometry.size.width, collapsed: sidebarCollapsed)
+            let landscape = geometry.size.width > geometry.size.height
             HStack(spacing: 0) {
                 tabletSidebar(compact: compact, canExpand: !TabletLayout.compactSidebar(windowWidth: geometry.size.width, collapsed: false))
                     .frame(width: TabletLayout.sidebarWidth(compact: compact))
                     .padding(.leading, 10)
                     .padding(.vertical, 8)
                 page(String(localized: String.LocalizationValue(tabletPage.section.rawValue))) {
-                    tabletWorkspace
+                    tabletWorkspace(landscape: landscape)
                 }
                 .id(tabletPage.section)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -260,7 +261,7 @@ struct RootView: View {
         }
     }
 
-    private var tabletWorkspace: some View {
+    private func tabletWorkspace(landscape: Bool) -> some View {
         let pages = model.pageVisibility.tabletPages(in: tabletPage.section)
         return GeometryReader { geometry in
             VStack(spacing: 0) {
@@ -286,12 +287,12 @@ struct RootView: View {
                 if pages.count > 1 {
                     TabView(selection: Binding(get: { tabletPage }, set: { selectTabletPage($0) })) {
                         ForEach(pages) { page in
-                            tabletContent(page).tag(page)
+                            tabletContent(page, landscape: landscape).tag(page)
                         }
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
                 } else {
-                    tabletContent(tabletPage).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    tabletContent(tabletPage, landscape: landscape).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
@@ -299,9 +300,9 @@ struct RootView: View {
     }
 
     @ViewBuilder
-    private func tabletContent(_ page: TabletPage) -> some View {
+    private func tabletContent(_ page: TabletPage, landscape: Bool) -> some View {
         switch page {
-        case .devices: devicesPage
+        case .devices: devicesPage(landscape: landscape)
         case .files: filesPage()
         case .clipboard: clipboardPage.modifier(TabletWorkspace(maxWidth: 760))
         case .handoff: shareContent(.links)
@@ -350,6 +351,8 @@ struct RootView: View {
                 if !compact {
                     Text(verbatim: "Nexus")
                         .font(.title2.bold())
+                        .lineLimit(1)
+                        .transition(.opacity)
                     Spacer(minLength: 0)
                 }
                 Button {
@@ -403,6 +406,7 @@ struct RootView: View {
                     Text(title)
                         .font(.body.weight(selected ? .semibold : .regular))
                         .lineLimit(1)
+                        .transition(.opacity)
                     Spacer(minLength: 0)
                 }
             }
@@ -460,7 +464,7 @@ struct RootView: View {
                         } label: {
                             Image(systemName: "bell")
                                 .overlay(alignment: .topTrailing) {
-                                    if model.features.inbox.unread > 0 {
+                                    if (isPad ? model.features.inbox.unreadFromComputers : model.features.inbox.unread) > 0 {
                                         Circle()
                                             .fill(.red)
                                             .frame(width: 8, height: 8)
@@ -482,7 +486,7 @@ struct RootView: View {
         }
     }
 
-    private var devicesPage: some View {
+    private func devicesPage(landscape: Bool = false) -> some View {
         DevicesPage(
             devices: model.devices,
             trusted: model.trusted,
@@ -505,6 +509,7 @@ struct RootView: View {
             canShare: { id in model.deviceRows.first { $0.id == id }?.shares ?? false },
             play: model.playFind,
             stopSound: model.stopRemoteFind,
+            landscape: landscape,
             actions: deviceActions,
             permissions: devicePermissions
         )
@@ -972,20 +977,24 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
     var canShare: (UUID) -> Bool = { _ in false }
     var play: (UUID) -> Void = { _ in }
     var stopSound: (UUID) -> Void = { _ in }
+    var landscape = false
     var actions: (TrustedDeviceRecord) -> Actions
     var permissions: (TrustedDeviceRecord) -> Permissions
 
     @State private var selectedInlineDevice: UUID?
+    private var selectedRecord: TrustedDeviceRecord? {
+        confirmedRecords.first { $0.deviceId == selectedInlineDevice }
+    }
     private var inlineDevice: TrustedDeviceRecord? {
-        confirmedRecords.first { $0.deviceId == selectedInlineDevice } ?? confirmedRecords.first
+        selectedRecord ?? confirmedRecords.first
     }
 
     var body: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             GeometryReader { geometry in
-                if TabletLayout.usesColumns(workspaceWidth: geometry.size.width) {
+                if TabletLayout.usesDeviceColumns(workspaceWidth: geometry.size.width, landscape: landscape) {
                     HStack(spacing: 0) {
-                        deviceList(inline: true)
+                        deviceList(inline: true, tablet: true)
                             .frame(width: min(360, geometry.size.width * 0.42))
                         Divider()
                         if let record = inlineDevice {
@@ -996,16 +1005,33 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
+                } else if let record = selectedRecord {
+                    detailPage(record, embedded: true)
+                        .id(record.deviceId)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button {
+                                    selectedInlineDevice = nil
+                                } label: {
+                                    Label("Devices", systemImage: "chevron.left")
+                                }
+                            }
+                        }
                 } else {
-                    deviceList(inline: false)
+                    deviceList(inline: false, tablet: true)
+                }
+            }
+            .onChange(of: confirmedRecords.map(\.deviceId)) { _, ids in
+                if let selectedInlineDevice, !ids.contains(selectedInlineDevice) {
+                    self.selectedInlineDevice = nil
                 }
             }
         } else {
-            deviceList(inline: false)
+            deviceList(inline: false, tablet: false)
         }
     }
 
-    private func deviceList(inline: Bool) -> some View {
+    private func deviceList(inline: Bool, tablet: Bool) -> some View {
         List {
             Section {
                 EmptyView()
@@ -1047,13 +1073,13 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(confirmedRecords) { record in
-                        if inline {
+                        if tablet {
                             Button { selectedInlineDevice = record.deviceId } label: {
                                 confirmedRow(record)
                             }
                             .buttonStyle(.plain)
-                            .listRowBackground(inlineDevice?.deviceId == record.deviceId ? Color.accentColor.opacity(0.12) : nil)
-                            .accessibilityAddTraits(inlineDevice?.deviceId == record.deviceId ? .isSelected : [])
+                            .listRowBackground(inline && inlineDevice?.deviceId == record.deviceId ? Color.accentColor.opacity(0.12) : nil)
+                            .accessibilityAddTraits(inline && inlineDevice?.deviceId == record.deviceId ? .isSelected : [])
                         } else {
                             NavigationLink {
                                 detailPage(record)

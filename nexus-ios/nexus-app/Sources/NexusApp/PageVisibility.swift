@@ -258,6 +258,10 @@ enum TabletLayout {
     static func sidebarWidth(compact: Bool) -> CGFloat { compact ? 66 : 226 }
 
     static func usesColumns(workspaceWidth: CGFloat) -> Bool { workspaceWidth >= 720 }
+
+    static func usesDeviceColumns(workspaceWidth: CGFloat, landscape: Bool) -> Bool {
+        landscape && usesColumns(workspaceWidth: workspaceWidth)
+    }
 }
 
 /// Incoming requests belong to one visible window, with explicit actions able to choose which window.

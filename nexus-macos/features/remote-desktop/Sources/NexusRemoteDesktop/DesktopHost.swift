@@ -66,6 +66,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var knownPeers: [DesktopPeer] = []
     /// Trusted mobile devices may join a new virtual monitor without a screen-sharing prompt.
     private var trustedPhones: Set<UUID> = []
+    private var trustedTablets: Set<UUID> = []
     private var localPublic: Data?
     private var sessionKey: Data?
     /// The core's key for one session with a trusted device and a context, or nil when it is not trusted.
@@ -93,9 +94,10 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.unlock()
     }
 
-    func setPhones(_ ids: Set<UUID>) {
+    func setPhones(_ ids: Set<UUID>, tablets: Set<UUID>) {
         lock.lock()
         trustedPhones = ids
+        trustedTablets = tablets.intersection(ids)
         lock.unlock()
     }
 
@@ -892,9 +894,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             return
         }
         let mobile = trustedPhones.contains(challenge.device)
-        // Older builds also remembered automatic virtual-display approvals. Never use those as consent
-        // to view an existing screen from a mobile device.
-        let known = displayProvider != nil ? (allowed.known(challenge.device) || mobile) : (!mobile && allowed.known(challenge.device))
+        // A proven trusted tablet may join an already shared desktop. Ordinary phones only join virtual displays automatically.
+        let known = DesktopTarget.admitsWithoutPrompt(known: allowed.known(challenge.device), mobile: mobile,
+                                                      tablet: trustedTablets.contains(challenge.device), virtual: displayProvider != nil)
         if destination != nil, !known {
             lock.unlock()
             socket.send(DesktopPacket(kind: .reject, session: challenge.session), to: address)

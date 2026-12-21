@@ -84,6 +84,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var area by mutableStateOf("Confirm devices")
         private set
     private val preferences = app.getSharedPreferences("nexus", Context.MODE_PRIVATE)
+    private var tabletClient = preferences.getBoolean("tabletClient", false)
+    internal fun enableTabletClient() {
+        if (tabletClient) return
+        tabletClient = true
+        preferences.edit().putBoolean("tabletClient", true).apply()
+        hub.tabletClient = true
+        client?.let { core -> runCatching { core.setCapabilities(capabilityNames()) } }
+    }
+
+    private fun capabilityNames() = (listOf("file-transfer", "clipboard", "device-context", "battery", "find-device") +
+        FeatureHub.capabilities + if (tabletClient) listOf("phone-client") else emptyList()).joinToString(",")
+
     internal var pageVisibility by mutableStateOf(PageVisibility(preferences.getStringSet("hiddenPages", null).orEmpty().toSet()))
         private set
 
@@ -91,7 +103,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         pageVisibility = visibility
         preferences.edit().putStringSet("hiddenPages", visibility.hidden).apply()
         if (!visibility.allows(area)) {
-            select(visibility.entry(Section.of(area)) ?: Section.Devices.area)
+            select(TabletSection.of(area).visiblePages(visibility).firstOrNull() ?: visibility.entry(Section.of(area)) ?: Section.Devices.area)
         }
     }
     /** The confirmed device whose own page is open, under the area "Device". */
@@ -266,6 +278,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (started) return
         started = true
         val context = getApplication<Application>()
+        val configuration = context.resources.configuration
+        if (tabletWindow(configuration.screenWidthDp, configuration.screenHeightDp,
+                context.packageManager.hasSystemFeature("android.hardware.sensor.hinge_angle"))) enableTabletClient()
         val data = File(context.filesDir, "Nexus").apply { mkdirs() }
         val save = File(context.filesDir, "Downloads").apply { mkdirs() }
         savePath = save.absolutePath
@@ -285,7 +300,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             core.onEvent = { apply(it) }
             core.onMedia = { applyMedia(it) }
             core.open(data.absolutePath, phoneName(context), save.absolutePath)
-            core.setCapabilities((listOf("file-transfer", "clipboard", "device-context", "battery", "find-device") + FeatureHub.capabilities).joinToString(","))
+            hub.tabletClient = tabletClient
+            core.setCapabilities(capabilityNames())
             core.start()
             client = core
             hub.client = core
@@ -502,6 +518,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 Section.Share.area -> selectedId = fromDevice
                 Section.Remote.area -> hub.remoteSelection = fromDevice
             }
+            if (TabletSection.of(area) == TabletSection.Phone) hub.phoneWorkspace.phone = fromDevice
         }
         if (Section.of(area) == Section.Media && (fromDevice != null || Section.of(this.area) != Section.Media)) {
             mediaDevice = fromDevice
@@ -657,6 +674,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         sendUris(uris, id)
     }
 
+    internal fun sendDropped(uris: List<Uri>, id: UUID, onCopied: () -> Unit) {
+        if (devices.none { it.id == id && it.trust == TRUST_TRUSTED && it.canSendFiles }) {
+            onCopied()
+            return
+        }
+        sendUris(uris.filter { SharedFiles.accepts(it.scheme) }, id, onCopied)
+    }
+
     fun receiveShare(shared: List<Uri>) {
         val uris = shared.filter { SharedFiles.accepts(it.scheme) }
         if (uris.size < shared.size) status = "Nexus sends only files that other apps share with it."
@@ -727,6 +752,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val clip = clipboard?.primaryClip
         if (clip == null || clip.itemCount == 0) {
             status = "Copy text or a photo first, then paste."
+            return
+        }
+        if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) {
+            status = "Private clipboard content is not shared."
             return
         }
         val item = clip.getItemAt(0)
@@ -1498,14 +1527,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * used to run on the main thread, which froze the window for a large file, and every send of one name used
      * the same cache file: a second send overwrote the copy the first was still reading, which then ended early.
      */
-    private fun sendUris(uris: List<Uri>, id: UUID) {
-        if (uris.isEmpty()) return
-        val device = devices.firstOrNull { it.id == id } ?: return
-        if (!device.canSendFiles) {
-            status = "That computer cannot receive files."
+    private fun sendUris(uris: List<Uri>, id: UUID, onCopied: () -> Unit = {}) {
+        val device = devices.firstOrNull { it.id == id }
+        val core = client
+        if (uris.isEmpty() || device == null || core == null || !device.canSendFiles) {
+            if (device != null && !device.canSendFiles) status = "That computer cannot receive files."
+            onCopied()
             return
         }
-        val core = client ?: return
         status = null
         val token = sendToken
         val count = uris.size
@@ -1518,8 +1547,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val folder = File(getApplication<Application>().cacheDir, "send/${UUID.randomUUID()}")
         io.execute {
             try {
-                if (token != sendToken) return@execute
-                val files = uris.mapNotNull { copyUri(it, folder) }
+                val files = try {
+                    if (token != sendToken) return@execute
+                    uris.mapNotNull { copyUri(it, folder) }
+                } finally { onCopied() }
                 if (files.isEmpty()) {
                     main.post { status = "That file could not be read." }
                     return@execute

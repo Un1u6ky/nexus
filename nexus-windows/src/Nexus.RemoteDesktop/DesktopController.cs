@@ -117,7 +117,7 @@ public sealed class DesktopController : IDisposable
         var found = DesktopProbeMessage.Merge(discovered, probed);
         var merged = DesktopTarget.Visible(found, computers).Where(peer => peer.Mode == wanted).ToList();
         host?.SetPeers(Named(merged));
-        host?.SetPhones(computers.Where(computer => computer.Phone).Select(computer => computer.Id));
+        host?.SetPhones(computers.Where(computer => computer.Phone).Select(computer => computer.Id), computers.Where(computer => computer.Tablet).Select(computer => computer.Id));
         if (SamePeers(Peers, merged))
         {
             return;
@@ -259,7 +259,7 @@ public sealed class DesktopController : IDisposable
                 session = new DesktopHost { LocalId = id, Presence = Presence, ResolvePresence = Resolve };
                 session.SetIdentity(localPublic, agree);
                 session.SetPeers(Named(Peers));
-                session.SetPhones(computers.Where(computer => computer.Phone).Select(computer => computer.Id));
+                session.SetPhones(computers.Where(computer => computer.Phone).Select(computer => computer.Id), computers.Where(computer => computer.Tablet).Select(computer => computer.Id));
                 session.Hello += peerName => Hello?.Invoke(peerName);
                 var port = session.Start(FramesPerSecond, display, size.Width, size.Height);
                 var current = false;
@@ -344,7 +344,7 @@ public sealed class DesktopController : IDisposable
                 session = new DesktopHost { DisplayRequested = provider, LocalId = id, Presence = Presence, ResolvePresence = Resolve };
                 session.SetIdentity(localPublic, agree);
                 session.SetPeers(Named(Peers));
-                session.SetPhones(computers.Where(computer => computer.Phone).Select(computer => computer.Id));
+                session.SetPhones(computers.Where(computer => computer.Phone).Select(computer => computer.Id), computers.Where(computer => computer.Tablet).Select(computer => computer.Id));
                 var current = session;
                 session.Hello += peerName => Hello?.Invoke(peerName);
                 session.ViewerAccepted += peerName =>

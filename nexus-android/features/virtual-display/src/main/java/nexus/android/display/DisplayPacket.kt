@@ -9,7 +9,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 // NXRD as the Mac, Windows, and Linux viewers speak it: the 28-byte header, the two parity packets of each group,
-// the frame assembler, and the sealed session. The phone is only ever a viewer, of a virtual display.
+// the frame assembler, and the sealed session. The mobile device is a viewer of a desktop or virtual display.
 
 object Nxrd {
     val MAGIC = "NXRD".toByteArray(Charsets.US_ASCII)
@@ -32,6 +32,7 @@ object Nxrd {
     const val REQUEST_KEYFRAME = 2
     const val MOUSE_MOVE = 3
     const val MOUSE_BUTTON = 4
+    const val KEY = 5
     const val HELLO = 6
     const val ACCEPT = 7
     const val REJECT = 8
@@ -489,6 +490,18 @@ object DisplayPlan {
         val scale = minOf(1.0, 3840.0 / long, 2160.0 / short)
         // Multiples of 8: a phone's hardware HEVC decoder (Snapdragon 720G, for one) refuses other widths.
         return max(640, Math.round(long * scale).toInt() and 7.inv()) to max(480, Math.round(short * scale).toInt() and 7.inv())
+    }
+
+    /** Preserves the panel proportions while fitting a decoder's reported frame-size limits. */
+    fun compatibleSize(width: Int, height: Int, supports: (Int, Int) -> Boolean): Pair<Int, Int>? {
+        val (w, h) = size(width, height)
+        return sequenceOf(w to h, 2560 to 1440, 1920 to 1088, 1600 to 900, 1280 to 720, 960 to 540, 640 to 480)
+            .map { (limitW, limitH) ->
+                val scale = minOf(1.0, limitW.toDouble() / w, limitH.toDouble() / h)
+                max(640, (w * scale).toInt() and 7.inv()) to max(480, (h * scale).toInt() and 7.inv())
+            }
+            .distinct()
+            .firstOrNull { (candidateW, candidateH) -> supports(candidateW, candidateH) }
     }
 
     /** Each IPv4 address the file session knows for a trusted computer. */

@@ -111,6 +111,7 @@
 "Call %@" = "Позвонить: %@";
 "Call Again" = "Позвонить снова";
 "Call from the phone" = "Звонок с телефона";
+"Call on Phone" = "Позвонить с телефона";
 "Call request sent to the phone." = "Запрос на звонок отправлен на телефон.";
 "Calls" = "Звонки";
 "Calls & Messages" = "Звонки и сообщения";
@@ -232,6 +233,7 @@
 "Drop files to send them to %@" = "Перетащите файлы, чтобы отправить их на %@";
 "Edit…" = "Изменить…";
 "Email" = "Почта";
+"Enable notification sharing in Nexus on your phone." = "Включите передачу уведомлений в Nexus на телефоне.";
 "English" = "English";
 "Events from discovery, pairing, and transfers show up here." = "Здесь появляются события поиска, сопряжения и передач.";
 "Events from discovery, pairing, and transfers." = "События поиска, сопряжения и передач.";
@@ -543,6 +545,7 @@
 "Removes Nexus Microphone, the OBS plug-in, launch at login, the data, and the app from this Mac." = "Удаляет с этого Mac Nexus Microphone, плагин OBS, автозапуск, данные и само приложение.";
 "Reply" = "Ответить";
 "Reply sent." = "Ответ отправлен.";
+"Requested files will arrive in the save folder." = "Запрошенные файлы поступят в папку сохранения.";
 "Resolution" = "Разрешение";
 "Restart Nexus" = "Перезапустить Nexus";
 "Retry" = "Повторить";
@@ -655,6 +658,7 @@
 "The camera is in use." = "Камера занята.";
 "The camera rejected this frame size." = "Камера не приняла этот размер кадра.";
 "The clipboard could not be sent." = "Буфер не отправлен.";
+"The computer declined screen sharing." = "Компьютер отклонил демонстрацию экрана.";
 "The computer declined the display." = "Компьютер отказал в мониторе.";
 "The computer did not take the sound." = "Компьютер не принял звук.";
 "The computer removed the display." = "Компьютер убрал монитор.";
@@ -768,6 +772,7 @@
 "This phone no longer shares its notifications." = "Этот телефон больше не делится уведомлениями.";
 "This screen" = "Этот экран";
 "This screen fills with the other computer's new display. Press Control-Option-Shift-D to leave." = "Этот экран целиком займёт новый монитор другого компьютера. Выйти — Control-Option-Shift-D.";
+"This tablet" = "Этот планшет";
 "This version of macOS cannot add a virtual display." = "Эта версия macOS не умеет добавлять виртуальный монитор.";
 "Three fingers hide this bar." = "Три пальца прячут эту полоску.";
 "Three fingers show Disconnect." = "Тремя пальцами — «Отключить».";

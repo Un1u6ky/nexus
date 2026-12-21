@@ -5,7 +5,10 @@ in place of the iPhone's). localize.py writes nexus-android/core/src/main/assets
 RU_ANDROID = {
     # Tabs, pages, and common words
     "Trackpad is unavailable on this computer.": "Сенсорная панель недоступна на этом компьютере.",
+    "This device could not decode the shared screen.": "Не удалось настроить декодер экрана на этом устройстве.",
+    "Waiting for picture…": "Ожидаем изображение…",
     "Back": "Назад",
+    "Private clipboard content is not shared.": "Конфиденциальное содержимое буфера не передаётся.",
     "More": "Ещё",
     "Dismiss": "Скрыть",
     "Background": "Фоновая работа",

@@ -119,6 +119,11 @@ check(DesktopTarget.choose(sessionHost: "100.64.1.8", mdnsHost: "192.168.1.20", 
 check(DesktopTarget.choose(sessionHost: "100.64.1.8", mdnsHost: "", online: true, computer: false) == nil, "a phone is not a desktop target")
 check(DesktopTarget.port == 47623, "the desktop listens on the fixed port")
 
+check(DesktopTarget.admitsWithoutPrompt(known: false, mobile: true, tablet: true, virtual: false), "a trusted tablet joins a shared desktop")
+check(!DesktopTarget.admitsWithoutPrompt(known: true, mobile: true, tablet: false, virtual: false), "an ordinary phone still needs desktop consent")
+check(DesktopTarget.admitsWithoutPrompt(known: false, mobile: true, tablet: false, virtual: true), "a trusted phone joins a virtual display")
+check(!DesktopTarget.admitsWithoutPrompt(known: false, mobile: false, tablet: false, virtual: false), "an unapproved computer still needs consent")
+
 let office = UUID()
 let paired = DesktopComputer(id: office, name: "Office", host: "192.168.1.10", online: true, phone: false)
 check(DesktopTarget.visible(discovered: [], computers: [paired]).isEmpty, "a paired computer stays hidden until it shares")

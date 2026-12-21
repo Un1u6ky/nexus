@@ -85,6 +85,7 @@ class FeatureHub(
     enum class DevicePermission(val key: String) {
         Clipboard("devicePermissions.clipboard"),
         Links("devicePermissions.links"),
+        Notifications("devicePermissions.notifications"),
     }
 
     private var deniedPermissions by mutableStateOf(
@@ -100,10 +101,64 @@ class FeatureHub(
         if (next == denied) return
         deniedPermissions = deniedPermissions + (kind to next)
         prefs.edit().putStringSet(kind.key, next).apply()
+        if (kind == DevicePermission.Notifications && !allowed) phoneWorkspace.clearNotices(id)
     }
 
     fun resetPermissions(id: UUID) {
         DevicePermission.entries.forEach { setPermission(it, id, allowed = true) }
+        phoneWorkspace.removePeer(id)
+    }
+
+    internal var tabletClient = false
+    internal val phoneWorkspace = PhoneWorkspace()
+    internal var notificationBanners by mutableStateOf(prefs.getBoolean("notificationBanners", true))
+        private set
+    internal var copyNotificationCodes by mutableStateOf(prefs.getBoolean("copyNotificationCodes", true))
+        private set
+
+    internal fun setNotificationBanners(on: Boolean) {
+        notificationBanners = on
+        prefs.edit().putBoolean("notificationBanners", on).apply()
+    }
+
+    internal fun setCopyNotificationCodes(on: Boolean) {
+        copyNotificationCodes = on
+        prefs.edit().putBoolean("copyNotificationCodes", on).apply()
+    }
+
+    internal fun copyCode(code: String) {
+        val clipboard = app.getSystemService(ClipboardManager::class.java) ?: return
+        val clip = ClipData.newPlainText("Nexus code", code)
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        runCatching { clipboard.setPrimaryClip(clip) }
+        main.postDelayed({
+            // Android restricts reading the clipboard off screen. Never clear a different clip.
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 28 && clipboard.primaryClipDescription?.label == "Nexus code" &&
+                    clipboard.primaryClip?.getItemAt(0)?.text == code) clipboard.clearPrimaryClip()
+            }
+        }, 120_000)
+    }
+
+    internal fun mobilePeers(feature: String): List<NexusDevice> = devices().filter {
+        it.trust == TRUST_TRUSTED && it.online && it.host.isNotEmpty() && it.port != 0 &&
+            it.platform.lowercase() in setOf("ios", "android") && feature in it.capabilities
+    }
+
+    internal fun sendPhone(json: String, id: UUID): Boolean {
+        val feature = FeatureWire.envelope(json)?.feature ?: return false
+        if (!tabletClient || mobilePeers(feature).none { it.id == id }) return false
+        deliver(json, id)
+        return true
+    }
+
+    internal fun callPhone(id: UUID, number: String, name: String? = null): Boolean {
+        val clean = nexus.android.core.Calls.clean(number) ?: return false
+        val json = FeatureWire.body(FeatureName.CALLS, "dial").put("number", clean)
+        if (name != null) json.put("name", name)
+        if (!sendPhone(json.toString(), id)) return false
+        phoneWorkspace.recordCall(id, clean, name)
+        return true
     }
 
     private val handoffFile = File(app.filesDir, "Nexus/handoff-history.json")
@@ -205,12 +260,15 @@ class FeatureHub(
         it.trust == TRUST_TRUSTED && it.online && it.capabilities.contains(feature) && (!mobile || phoneClient)
     }
 
-    fun handoffPeers(): List<HandoffPeer> = computers(FeatureName.HANDOFF).map { HandoffPeer(it.id, it.name) }
+    fun handoffPeers(): List<HandoffPeer> = (computers(FeatureName.HANDOFF) +
+        if (tabletClient) mobilePeers(FeatureName.HANDOFF) else emptyList()).distinctBy { it.id }.map { HandoffPeer(it.id, it.name) }
 
     fun remotePeers(): List<RemotePeer> = computers(FeatureName.DEVICE_CONTROL).map { RemotePeer(it.id, it.name, FeatureName.REMOTE_INPUT in it.capabilities) }
 
-    fun soundPeers(): List<SoundPeer> =
-        computers(FeatureName.MEDIA_STREAMING).filter { it.host.isNotEmpty() && it.port != 0 }.map { SoundPeer(it.id, it.name) }
+    private fun soundCandidates() = (computers(FeatureName.MEDIA_STREAMING) +
+        if (tabletClient) mobilePeers(FeatureName.MEDIA_STREAMING) else emptyList()).distinctBy { it.id }.filter { it.host.isNotEmpty() && it.port != 0 }
+
+    fun soundPeers(): List<SoundPeer> = soundCandidates().map { SoundPeer(it.id, it.name) }
 
     private fun name(id: UUID): String = devices().firstOrNull { it.id == id }?.name ?: L.t("Computer")
 
@@ -270,6 +328,7 @@ class FeatureHub(
     fun pasteDraft() {
         val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return
         if (clip.itemCount == 0) return
+        if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return
         val text = clip.getItemAt(0).coerceToText(app)?.toString().orEmpty()
         if (text.isNotBlank()) handoffDraft = text
     }
@@ -577,7 +636,7 @@ class FeatureHub(
     fun startPhoneSound(resultCode: Int, data: Intent, device: UUID? = null) {
         if (Build.VERSION.SDK_INT < 29 || phoneSending) return
         val core = client ?: return
-        val peers = computers(FeatureName.MEDIA_STREAMING).filter { it.host.isNotEmpty() && it.port != 0 }
+        val peers = soundCandidates()
         val target = if (device != null) peers.firstOrNull { it.id == device }
             else peers.firstOrNull { it.id == soundTarget } ?: peers.firstOrNull()
         if (target == null) {
@@ -685,13 +744,43 @@ class FeatureHub(
                 "command", "state-request" -> deliver(FeatureWire.error(feature, null, "An Android phone is the remote. It is not controlled from a computer."), from)
             }
             FeatureName.PRESENCE -> if (presence.receive(json, from)) presenceTick++
-            FeatureName.PHOTOS -> photos.handle(json, kind, from, sharePhotos)
+            FeatureName.PHOTOS -> if (kind in setOf("list", "thumbs", "fetch")) photos.handle(json, kind, from, sharePhotos)
+                else if (tabletClient && mobilePeers(feature).any { it.id == from }) phoneWorkspace.receiveData(from, feature, json)
             FeatureName.CONTACTS -> if (kind == "list") contacts.handle(json, from, shareContacts)
+                else if (tabletClient && mobilePeers(feature).any { it.id == from }) phoneWorkspace.receiveData(from, feature, json)
             FeatureName.CALENDAR -> if (kind == "list") calendar.handle(json, from, shareCalendar)
+                else if (tabletClient && mobilePeers(feature).any { it.id == from }) phoneWorkspace.receiveData(from, feature, json)
             FeatureName.QUIET_MODE -> quietReceived(json, kind, from)
             // Android sends its notifications; it does not show a computer's. A computer may answer one.
             FeatureName.NOTIFICATIONS -> if (kind == "reply") notificationReply(json, from)
+                else if (devices().any { it.id == from && it.trust == TRUST_TRUSTED && it.platform.equals("android", true) }) receivePhoneNotification(from, sender, json)
             else -> Unit
+        }
+    }
+
+    private fun receivePhoneNotification(from: UUID, sender: String, json: String) {
+        if (!tabletClient || !allows(DevicePermission.Notifications, from)) return
+        val body = FeatureWire.parse(json) ?: return
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return
+        val tag = "phone-notification/$from/${body.optString("id")}"
+        if (body.optString("kind") == "dismiss") manager.cancel(tag, 0)
+        phoneWorkspace.receiveNotification(from, sender, json)?.let { notice ->
+            if (copyNotificationCodes) notice.code?.let(::copyCode)
+            if (!notificationBanners) return@let
+            val channel = "nexus-phone-notifications"
+            manager.createNotificationChannel(NotificationChannel(channel, L.t("Notifications"), NotificationManager.IMPORTANCE_HIGH))
+            val intent = Intent(app, MainActivity::class.java).setAction(MainActivity.OPEN_PHONE_NOTIFICATIONS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val open = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val notification = Notification.Builder(app, channel)
+                .setSmallIcon(R.drawable.ic_stat_nexus)
+                .setContentTitle(notice.code?.let { L.f("Code %@", it) } ?: notice.title)
+                .setContentText(notice.body)
+                .setSubText(notice.sender + " · " + notice.app)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            runCatching { manager.notify(tag, 0, notification) }
         }
     }
 

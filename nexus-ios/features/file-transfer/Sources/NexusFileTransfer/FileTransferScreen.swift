@@ -38,9 +38,10 @@ struct FileTransferView: View {
                 GeometryReader { geometry in
                     if TabletLayout.usesColumns(workspaceWidth: geometry.size.width) {
                         HStack(spacing: 0) {
-                            VStack(spacing: 0) {
-                                List { sendPanel }
+                            VStack(spacing: 12) {
+                                tabletSendPanel
                                 tabletDropPanel
+                                Spacer(minLength: 0)
                             }
                             .frame(width: min(390, geometry.size.width * 0.44))
                             Divider()
@@ -49,9 +50,10 @@ struct FileTransferView: View {
                             }
                         }
                     } else {
-                        VStack(spacing: 0) {
-                            singleColumn
+                        VStack(spacing: 12) {
+                            tabletSendPanel
                             tabletDropPanel
+                            List { historyPanel }
                         }
                     }
                 }
@@ -117,6 +119,45 @@ struct FileTransferView: View {
         if let device = chosen {
             sendSection(device)
         }
+    }
+
+    private var tabletSendPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let error = startupError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+            } else {
+                Text("Send to")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 14)
+                if let device = chosen {
+                    recipientMenu(device)
+                        .padding(16)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+                    if device.canSendFiles {
+                        sendButtons
+                    } else {
+                        Label(device.online ? String(localized: "This computer is not ready for a file yet.") : String(localized: "Offline. Files can be sent when it is back on the network."), systemImage: device.online ? "hourglass" : "wifi.slash")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label("No device yet", systemImage: "antenna.radiowaves.left.and.right")
+                    } description: {
+                        Text("Devices with Nexus on this network show up here.")
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let statusMessage {
+                Label(statusMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
     }
 
     // Keep the native drop view outside the scrolling List. Both the wide and compact
@@ -286,32 +327,36 @@ struct FileTransferView: View {
         .buttonStyle(.plain)
     }
 
+    private var sendButtons: some View {
+        HStack(spacing: 10) {
+            Button { guarded(.files) } label: {
+                // Icon and text drawn side by side: a Label in a list row can show its title only.
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.fill")
+                        .accessibilityHidden(true)
+                    Text("Files")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            Button { guarded(.photos) } label: {
+                // Icon and text drawn side by side: a Label in a list row can show its title only.
+                HStack(spacing: 8) {
+                    Image(systemName: "photo.on.rectangle")
+                        .accessibilityHidden(true)
+                    Text("Photos")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+        }
+        .controlSize(.large)
+    }
+
     private func sendSection(_ device: NearbyDevice) -> some View {
         Section {
             if device.canSendFiles {
-                HStack(spacing: 10) {
-                    Button { guarded(.files) } label: {
-                        // Icon and text drawn side by side: a Label in a list row can show its title only.
-                        HStack(spacing: 8) {
-                            Image(systemName: "folder.fill")
-                                .accessibilityHidden(true)
-                            Text("Files")
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button { guarded(.photos) } label: {
-                        // Icon and text drawn side by side: a Label in a list row can show its title only.
-                        HStack(spacing: 8) {
-                            Image(systemName: "photo.on.rectangle")
-                                .accessibilityHidden(true)
-                            Text("Photos")
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .controlSize(.large)
+                sendButtons
                 // Straight under the device card, on the page itself rather than a card of their own.
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))

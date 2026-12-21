@@ -5,6 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,6 +68,8 @@ import nexus.android.core.TRUST_BLOCKED
 import nexus.android.core.TRUST_TRUSTED
 import nexus.android.core.TrustedDevice
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Photo
@@ -153,6 +158,8 @@ fun FileTransferScreen(
     onDismiss: (UUID) -> Unit,
     onOpen: (UUID) -> Unit = {},
     onAllRecent: () -> Unit = {},
+    tablet: Boolean = false,
+    dropPanel: (@Composable () -> Unit)? = null,
 ) {
     val targets = sendTargets(devices)
     val chosen = targets.firstOrNull { it.id == selectedId } ?: targets.firstOrNull()
@@ -170,8 +177,7 @@ fun FileTransferScreen(
             dismissButton = { TextButton(onClick = { asking = null }) { Text(L.t("Cancel")) } },
         )
     }
-    // One scrolling list: the device, the buttons, the transfers, then recent ones. New transfers push the page down.
-    Page {
+    val sendPanel: LazyListScope.() -> Unit = {
         if (startupError != null) item { Banner(startupError, error = true) }
         if (bluetoothNote != null) item { Banner(bluetoothNote, error = true) }
         item { Banner(status) }
@@ -216,6 +222,9 @@ fun FileTransferScreen(
                 }
             }
         }
+        if (chosen?.trust == TRUST_TRUSTED && chosen.canSendFiles && dropPanel != null) item { dropPanel() }
+    }
+    val historyPanel: LazyListScope.() -> Unit = {
         if (transfers.isNotEmpty()) {
             item { SectionTitle(L.t("Transfers")) }
             items(transfers, key = { it.id }) { row ->
@@ -255,6 +264,21 @@ fun FileTransferScreen(
             item { Note(L.t("Files sent and received show up here.")) }
         } else {
             item { RecentTransfers(recent.take(TransferHistory.SHOWN)) }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (tablet && maxWidth >= 680.dp) {
+            val sendWidth = minOf(360.dp, maxWidth * 0.42f)
+            Row(Modifier.fillMaxSize()) {
+                Page(Modifier.width(sendWidth).fillMaxHeight(), content = sendPanel)
+                VerticalDivider()
+                Page(Modifier.weight(1f).fillMaxHeight(), content = historyPanel)
+            }
+        } else {
+            Page {
+                sendPanel()
+                historyPanel()
+            }
         }
     }
 }
@@ -531,13 +555,15 @@ fun DevicesScreen(
     onBlocked: () -> Unit = {},
     /** The battery at the end of a confirmed device's row, drawn by the window from the device's details. */
     battery: @Composable (UUID) -> Unit = {},
+    selectedDevice: UUID? = null,
+    listState: LazyListState = rememberLazyListState(),
     top: LazyListScope.() -> Unit = {},
 ) {
     val waiting = devices.filter { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
     val confirmed = trusted.filter { it.trust == TRUST_TRUSTED }
     val blocked = trusted.count { it.trust == TRUST_BLOCKED }
     val online = devices.associateBy { it.id }
-    Page {
+    Page(state = listState) {
         item { Note(L.t("Connect and manage your devices.")) }
         item { Banner(status) }
         top()
@@ -551,28 +577,30 @@ fun DevicesScreen(
                     val live = online[device.id]
                     val platform = displayPlatform(device.id) ?: presentationPlatform(device.platform, live?.capabilities.orEmpty())
                     val line = listOfNotNull(
-                        live?.let { deviceLine(it, platform) } ?: L.t(platformLabel(platform)),
+                        live?.let { deviceLine(it, platform) } ?: listOf(L.t(platformLabel(platform)), L.t("Offline")).joinToString(" · "),
                         presence(device.id),
                     ).joinToString(" · ")
                     // A device opens its own page with its details, Find device, Remove, and Block.
-                    ItemRow(
-                        title = device.name,
-                        detail = line,
-                        icon = platformIcon(platform),
-                        active = live?.online == true,
-                        online = live?.online == true,
-                        onClick = { onOpen(device.id) },
-                        trailing = {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                battery(device.id)
-                                Icon(
-                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                    )
+                    Surface(color = if (device.id == selectedDevice) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent) {
+                        ItemRow(
+                            title = device.name,
+                            detail = line,
+                            icon = platformIcon(platform),
+                            active = live?.online == true,
+                            online = live?.online == true,
+                            onClick = { onOpen(device.id) },
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    battery(device.id)
+                                    if (selectedDevice == null) Icon(
+                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                        )
+                    }
                 }
             }
             item { Note(L.t("Tap a device to see its details, actions, and permissions.")) }

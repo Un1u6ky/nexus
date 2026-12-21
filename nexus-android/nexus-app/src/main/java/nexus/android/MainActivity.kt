@@ -26,6 +26,10 @@ import nexus.android.handoff.HandoffIncoming
 private val launchSplash = LaunchSplash()
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val OPEN_PHONE_NOTIFICATIONS = "nexus.android.OPEN_PHONE_NOTIFICATIONS"
+    }
+
     private val model by lazy { nexus }
     private var asked = false
 
@@ -95,6 +99,11 @@ class MainActivity : ComponentActivity() {
 
     private fun share(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == OPEN_PHONE_NOTIFICATIONS) {
+            model.select("Notifications")
+            setIntent(Intent(this, MainActivity::class.java))
+            return
+        }
         val text = HandoffIncoming.shared(intent)
         if (text != null && IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) == null) {
             model.receiveText(text)

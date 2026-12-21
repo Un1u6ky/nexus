@@ -145,7 +145,7 @@ public final class DesktopController: ObservableObject {
         let merged = DesktopTarget.visible(discovered: found, computers: computers).filter { $0.mode == wanted }
         peers = merged
         host?.setPeers(merged + Self.phoneNames(computers))
-        host?.setPhones(Set(computers.filter(\.phone).map(\.id)))
+        host?.setPhones(Set(computers.filter(\.phone).map(\.id)), tablets: Set(computers.filter(\.tablet).map(\.id)))
         guard let id = viewingPeer, viewing else { return }
         if merged.contains(where: { $0.id == id }) {
             viewingMissingSince = nil
@@ -259,7 +259,7 @@ public final class DesktopController: ObservableObject {
                 session.outputHeight = size.height
             }
             session.setPeers(peers + Self.phoneNames(computers))
-            session.setPhones(Set(computers.filter(\.phone).map(\.id)))
+            session.setPhones(Set(computers.filter(\.phone).map(\.id)), tablets: Set(computers.filter(\.tablet).map(\.id)))
             if let ids = trustedIDs { session.keepTrusted(ids) }
             session.onHello = { [weak self] name in
                 guard let self, self.incoming == nil else { return }
@@ -311,7 +311,7 @@ public final class DesktopController: ObservableObject {
             session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
             session.setPeers(peers + Self.phoneNames(computers))
-            session.setPhones(Set(computers.filter(\.phone).map(\.id)))
+            session.setPhones(Set(computers.filter(\.phone).map(\.id)), tablets: Set(computers.filter(\.tablet).map(\.id)))
             if let ids = trustedIDs { session.keepTrusted(ids) }
             let provider = displayProvider
             session.displayProvider = { width, height, rate in

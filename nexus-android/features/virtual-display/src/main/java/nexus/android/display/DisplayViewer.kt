@@ -2,6 +2,8 @@ package nexus.android.display
 
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.media.MediaCodecInfo
+import android.util.Log
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -46,6 +48,8 @@ class DisplayViewer(
     var onFps: ((Int) -> Unit)? = null
     /** The decoder put its first picture on the surface: what was there before (green on some phones) is gone. */
     var onPicture: (() -> Unit)? = null
+    var onSize: ((Int, Int) -> Unit)? = null
+    var onDecoderError: ((String) -> Unit)? = null
 
     /** The surface the picture goes to; null while the screen has none. */
     @Volatile var surface: Surface? = null
@@ -82,7 +86,7 @@ class DisplayViewer(
     @Volatile private var keyframeAskedAt = 0L
     /** A frame was lost on the way: the decoder skips pictures until the next keyframe. */
     @Volatile private var afterLoss = false
-    private var firstPicture = false
+    private var firstPicture = true
     /** Keyframes queued since the decoder was made. The first one comes out blank on some phones. */
     private var keyframesQueued = 0
 
@@ -95,7 +99,7 @@ class DisplayViewer(
 
     /** Asks `host` for a monitor of `width` × `height` pixels and starts the threads. */
     @Synchronized
-    fun open(hostName: String, port: Int, width: Int, height: Int) {
+    fun open(hostName: String, port: Int, width: Int, height: Int, virtual: Boolean = true) {
         // Closed before it opened (the person pressed Cancel at once): nothing to start.
         if (closed) return
         val made = DatagramSocket(null as java.net.SocketAddress?).apply {
@@ -106,7 +110,7 @@ class DisplayViewer(
         }
         val target = InetSocketAddress(InetAddress.getByName(hostName), port)
         val nonce = Handshake.nonce()
-        val hello = DesktopPacket(Nxrd.HELLO, Nxrd.FLAG_VIRTUAL_DISPLAY, width = width, height = height, payload = Handshake.hello(localId, nonce))
+        val hello = DesktopPacket(Nxrd.HELLO, if (virtual) Nxrd.FLAG_VIRTUAL_DISPLAY else 0, width = if (virtual) width else 0, height = if (virtual) height else 0, payload = Handshake.hello(localId, nonce))
         synchronized(lock) {
             helloNonce = nonce
             helloPacket = hello
@@ -142,6 +146,12 @@ class DisplayViewer(
     fun button(button: Int, down: Boolean, x: Float, y: Float, viewWidth: Float, viewHeight: Float) {
         val (px, py) = DisplayPlan.framePosition(x, y, viewWidth, viewHeight, frameWidth, frameHeight)
         sendSealed(DesktopPacket(Nxrd.MOUSE_BUTTON, frameId = nextSequence(), width = px, height = py, payload = byteArrayOf(button.toByte(), if (down) 1 else 0)))
+    }
+
+    fun key(code: Int, down: Boolean, modifiers: Int = 0) {
+        sendSealed(DesktopPacket(Nxrd.KEY, frameId = nextSequence(), payload = byteArrayOf(
+            (code shr 8).toByte(), code.toByte(), if (down) 1 else 0, modifiers.toByte(),
+        )))
     }
 
     fun scroll(delta: Short) {
@@ -283,8 +293,15 @@ class DisplayViewer(
             requestKeyframe(force = false)
         }
         frame ?: return
+        val oldWidth = frameWidth
+        val oldHeight = frameHeight
         if (frame.width != 0) frameWidth = frame.width
         if (frame.height != 0) frameHeight = frame.height
+        if (frameWidth != oldWidth || frameHeight != oldHeight) {
+            val width = frameWidth
+            val height = frameHeight
+            main.post { onSize?.invoke(width, height) }
+        }
         if (lossSince != 0L) {
             // The first whole frame after a loss: the network is back, so the keyframe now has a chance to arrive.
             lossSince = 0L
@@ -368,8 +385,10 @@ class DisplayViewer(
         try {
             while (running) {
                 followSurface()
-                // The host takes one keyframe request a second: ask again until the second keyframe is here.
-                if (codec != null && keyframesQueued == 1 && now() - keyframeAskedAt >= 400) requestKeyframe(force = true)
+                // Rotation can consume the first keyframe before a surface exists; a still desktop sends no pictures on its own.
+                if (codecSurface?.isValid == true && (codec == null || waitingForKeyframe || firstPicture) && now() - keyframeAskedAt >= 1000) {
+                    requestKeyframe(force = true)
+                }
                 val frame = frames.poll(4, TimeUnit.MILLISECONDS)
                 if (frame != null) feed(frame)
                 drain(info)
@@ -383,10 +402,13 @@ class DisplayViewer(
     private fun followSurface() {
         val target = surface
         if (target === codecSurface) return
+        firstPicture = true
+        keyframesQueued = 0
         val current = codec
         if (current != null && target != null && Build.VERSION.SDK_INT >= 23) {
             if (runCatching { current.setOutputSurface(target) }.isSuccess) {
                 codecSurface = target
+                waitingForKeyframe = true
                 // The new surface is empty, and a still screen sends nothing: without a fresh picture it stays
                 // black (the window turns to landscape right after the first frames) until the pointer moves.
                 requestKeyframe(force = true)
@@ -408,7 +430,7 @@ class DisplayViewer(
             afterLoss = false
             waitingForKeyframe = true
         }
-        val target = codecSurface ?: return
+        val target = codecSurface?.takeIf { it.isValid } ?: return
         if (waitingForKeyframe && !unit.irap) {
             requestKeyframe(force = false)
             return
@@ -481,36 +503,53 @@ class DisplayViewer(
     }
 
     private fun configure(sets: List<ByteArray>, width: Int, height: Int, target: Surface) {
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width.coerceAtLeast(640), height.coerceAtLeast(480))
+        val w = width.coerceAtLeast(640)
+        val h = height.coerceAtLeast(480)
+        val candidates = DisplayDecoders.available().filter { DisplayDecoders.supports(it, w, h) }
+        for (candidate in candidates) {
+            // Some vendor decoders reject low-latency or operating-rate hints even when the frame size is supported.
+            if (DisplayDecoders.hardware(candidate) && startDecoder(candidate, sets, w, h, target, optimized = true)) return
+            if (startDecoder(candidate, sets, w, h, target, optimized = false)) return
+        }
+        Log.w("NexusDisplay", "No HEVC decoder could start for ${w}x$h")
+        main.post { onDecoderError?.invoke("This device could not decode the shared screen.") }
+    }
+
+    private fun startDecoder(info: MediaCodecInfo, sets: List<ByteArray>, width: Int, height: Int, target: Surface, optimized: Boolean): Boolean {
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height)
         format.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(Hevc.codecData(sets)))
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 shl 20)
-        if (Build.VERSION.SDK_INT >= 30) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-        format.setInteger(MediaFormat.KEY_PRIORITY, 0)
-        // Without a rate the decoder clocks itself for 30 frames a second and holds each picture about 40 ms.
-        // Short.MAX_VALUE, as some players use, makes a Snapdragon 720G refuse to start: ask for 120.
-        format.setInteger(MediaFormat.KEY_FRAME_RATE, 60)
-        if (Build.VERSION.SDK_INT >= 23) format.setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
-        // Vendor decoders hold a picture back for reordering unless told the stream has none (no B-frames here).
-        // Each one reads its own key and leaves the others alone: Qualcomm, MediaTek, Exynos, Kirin, Amlogic.
-        format.setInteger("vendor.qti-ext-dec-picture-order.enable", 1)
-        format.setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
-        format.setInteger("vdec-lowlatency", 1)
-        format.setInteger("vendor.rtc-ext-dec-low-latency.enable", 1)
-        format.setInteger("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req", 1)
-        format.setInteger("vendor.low-latency.enable", 1)
-        val made = runCatching { MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC) }.getOrNull() ?: return
+        if (optimized) {
+            val rate = DisplayDecoders.maxRate(info, width, height)
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, minOf(60, rate))
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, rate)
+            format.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            if (Build.VERSION.SDK_INT >= 30) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            // Each vendor reads its own no-reordering hint and leaves the others alone.
+            format.setInteger("vendor.qti-ext-dec-picture-order.enable", 1)
+            format.setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
+            format.setInteger("vdec-lowlatency", 1)
+            format.setInteger("vendor.rtc-ext-dec-low-latency.enable", 1)
+            format.setInteger("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req", 1)
+            format.setInteger("vendor.low-latency.enable", 1)
+        }
+        var made: MediaCodec? = null
         try {
+            made = MediaCodec.createByCodecName(info.name)
             made.configure(format, target, null, 0)
             made.start()
-        } catch (_: Exception) {
-            runCatching { made.release() }
-            return
+        } catch (error: Exception) {
+            Log.w("NexusDisplay", "${info.name} failed at ${width}x$height (optimized=$optimized)", error)
+            runCatching { made?.release() }
+            return false
         }
+        Log.i("NexusDisplay", "Using ${info.name} for ${width}x$height (optimized=$optimized)")
         codec = made
         codecSets = sets
         firstPicture = true
         keyframesQueued = 0
         waitingForKeyframe = true
+        return true
     }
 
     private fun release() {

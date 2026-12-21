@@ -30,6 +30,7 @@ public sealed partial class MainWindow
                 Host = device.Lan?.Host ?? "",
                 Online = device.Online,
                 Phone = IsPhone(device.Platform),
+                Tablet = IsPhone(device.Platform) && device.Capabilities.Contains(new Capability("phone-client")),
             })
             .ToArray();
         desktop.SetComputers(computers);
