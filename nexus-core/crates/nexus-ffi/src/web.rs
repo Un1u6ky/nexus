@@ -270,7 +270,7 @@ pub unsafe extern "C" fn nexus_web_microphone(core: *mut NexusCore, timestamp_us
         if core.is_null() || data.is_null() || len == 0 {
             return fail(NexusError::InvalidArgument("null microphone block".into()));
         }
-        if len > 64 * 1024 || len % 2 != 0 {
+        if len > 64 * 1024 || !len.is_multiple_of(2) {
             return fail(NexusError::InvalidArgument("The microphone block is empty or larger than 64 KB.".into()));
         }
         let core = &*core;
@@ -326,7 +326,7 @@ pub unsafe extern "C" fn nexus_web_sound_audio(core: *mut NexusCore, timestamp_u
         if core.is_null() || data.is_null() || len == 0 {
             return fail(NexusError::InvalidArgument("null sound block".into()));
         }
-        if len > 1024 * 1024 || len % 2 != 0 {
+        if len > 1024 * 1024 || !len.is_multiple_of(2) {
             return fail(NexusError::InvalidArgument("The sound block is not Int16 PCM or is larger than 1 MB.".into()));
         }
         let bytes = std::slice::from_raw_parts(data, len);
@@ -387,24 +387,6 @@ pub unsafe extern "C" fn nexus_web_report_error(core: *mut NexusCore, code: *con
         server.report_error(code, message);
         ok()
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{event_kind, NEXUS_EVENT_WEB_INPUT, NEXUS_EVENT_WEB_MEDIA, NEXUS_EVENT_WEB_SCREEN, NEXUS_EVENT_WEB_SOUND};
-
-    #[test]
-    fn web_event_kinds_use_the_declared_numbers() {
-        assert_eq!(NEXUS_EVENT_WEB_SCREEN, 22);
-        assert_eq!(NEXUS_EVENT_WEB_INPUT, 23);
-        assert_eq!(NEXUS_EVENT_WEB_MEDIA, 25);
-        assert_eq!(NEXUS_EVENT_WEB_SOUND, 26);
-        assert_eq!(event_kind(&NexusEvent::WebScreen { json: "{}".into() }), NEXUS_EVENT_WEB_SCREEN);
-        assert_eq!(event_kind(&NexusEvent::WebInput { json: "{}".into() }), NEXUS_EVENT_WEB_INPUT);
-        assert_eq!(event_kind(&NexusEvent::WebMedia { json: "{}".into() }), NEXUS_EVENT_WEB_MEDIA);
-        assert_eq!(event_kind(&NexusEvent::WebSound { action: "start".into() }), NEXUS_EVENT_WEB_SOUND);
-    }
 }
 
 /// Starts Nexus Web only when the person left it on. The desktop app calls this once after launch.
@@ -545,4 +527,22 @@ pub unsafe extern "C" fn nexus_web_revoke(core: *mut NexusCore, device: *const N
             Err(error) => fail(error),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{event_kind, NEXUS_EVENT_WEB_INPUT, NEXUS_EVENT_WEB_MEDIA, NEXUS_EVENT_WEB_SCREEN, NEXUS_EVENT_WEB_SOUND};
+
+    #[test]
+    fn web_event_kinds_use_the_declared_numbers() {
+        assert_eq!(NEXUS_EVENT_WEB_SCREEN, 22);
+        assert_eq!(NEXUS_EVENT_WEB_INPUT, 23);
+        assert_eq!(NEXUS_EVENT_WEB_MEDIA, 25);
+        assert_eq!(NEXUS_EVENT_WEB_SOUND, 26);
+        assert_eq!(event_kind(&NexusEvent::WebScreen { json: "{}".into() }), NEXUS_EVENT_WEB_SCREEN);
+        assert_eq!(event_kind(&NexusEvent::WebInput { json: "{}".into() }), NEXUS_EVENT_WEB_INPUT);
+        assert_eq!(event_kind(&NexusEvent::WebMedia { json: "{}".into() }), NEXUS_EVENT_WEB_MEDIA);
+        assert_eq!(event_kind(&NexusEvent::WebSound { action: "start".into() }), NEXUS_EVENT_WEB_SOUND);
+    }
 }

@@ -246,7 +246,7 @@ impl WebEventSink {
                         }
                     }
                 }
-                let slices: Vec<&[u8]> = units.into_iter().filter(|unit| !matches!(nal_kind(unit), 7 | 8 | 9)).collect();
+                let slices: Vec<&[u8]> = units.into_iter().filter(|unit| !matches!(nal_kind(unit), 7..=9)).collect();
                 if slices.is_empty() {
                     return;
                 }
@@ -262,8 +262,6 @@ impl WebEventSink {
         let _ = self.state.events.send(message);
     }
 }
-
-/// Splits H.264 Annex-B and builds avcC/AVCC through the shared helpers in `crate::h264`.
 
 fn server_event(event: &NexusEvent) -> Option<ServerEvent> {
     match event {
@@ -735,7 +733,7 @@ impl WebServer {
                 self.state.screen.publish_config(config);
             }
         }
-        let slices: Vec<&[u8]> = units.into_iter().filter(|unit| !matches!(nal_kind(unit), 7 | 8 | 9)).collect();
+        let slices: Vec<&[u8]> = units.into_iter().filter(|unit| !matches!(nal_kind(unit), 7..=9)).collect();
         if slices.is_empty() {
             return Ok(());
         }
@@ -749,7 +747,7 @@ impl WebServer {
 
     /// Copies one system sound block (Int16 stereo 48 kHz) into the queues of browsers listening to it.
     pub fn sound_audio(&self, timestamp_us: u64, data: &[u8]) -> Result<(), WebError> {
-        if data.is_empty() || data.len() % 2 != 0 {
+        if data.is_empty() || !data.len().is_multiple_of(2) {
             return Err(WebError::InvalidArgument("The sound block is empty or not Int16 PCM.".into()));
         }
         if data.len() > 1024 * 1024 {
@@ -1443,10 +1441,10 @@ async fn finish_upload(State(state): State<Arc<AppState>>, headers: HeaderMap, P
         let host_name = meta.name.clone();
         let upload_folder = folder.clone();
         let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
-            let outcome = (|| -> Result<(), String> {
+            let outcome = {
                 let target = unique_path(&save_dir, &host_name);
                 move_file(&staged, &target).map_err(|error| error.to_string())
-            })();
+            };
             let _ = std::fs::remove_dir_all(&upload_folder);
             outcome
         }).await;
@@ -2139,9 +2137,7 @@ async fn media_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: W
             }
             _ = session.notify.notified() => {
                 let (items, lagged) = session.drain();
-                if lagged {
-                    if socket.send(Message::Text(json!({"type": "media", "state": "ready", "sampleRate": 48000, "channels": 1}).to_string().into())).await.is_err() { break; }
-                }
+                if lagged && socket.send(Message::Text(json!({"type": "media", "state": "ready", "sampleRate": 48000, "channels": 1}).to_string().into())).await.is_err() { break; }
                 let mut failed = false;
                 for item in items {
                     let message = match (item.text, item.binary) {
@@ -2281,10 +2277,8 @@ async fn screen_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: 
                                         }
                                     }
                                 }
-                                "release" => {
-                                    if input_started && input_allowed {
-                                        state.send_input_event(r#"{"kind":"control","action":"release"}"#);
-                                    }
+                                "release" if input_started && input_allowed => {
+                                    state.send_input_event(r#"{"kind":"control","action":"release"}"#);
                                 }
                                 _ => {}
                             }
@@ -2816,7 +2810,7 @@ fn system_host_aliases(canonical: &str) -> Vec<String> {
 fn unique_hostname(name: &str, ca_fingerprint: &str) -> String {
     let mut slug = name.chars().filter_map(|character| {
         let character = character.to_ascii_lowercase();
-        if character.is_ascii_alphanumeric() { Some(character) } else if character == '-' { Some(character) } else { None }
+        if character.is_ascii_alphanumeric() || character == '-' { Some(character) } else { None }
     }).collect::<String>();
     slug = slug.trim_matches('-').chars().take(24).collect();
     if slug.is_empty() {
@@ -3434,15 +3428,16 @@ mod tests {
                 .header(header::ORIGIN, base.as_str())
                 .json(&json!({"action": "set-volume", "value": 2.0})).send().await.unwrap();
             assert_eq!(bad_volume.status(), StatusCode::BAD_REQUEST);
-            let sent_commands = commands.lock().unwrap();
-            assert_eq!(sent_commands.len(), 2);
-            assert_eq!(sent_commands[0].0, "device-control");
-            let lock: Value = serde_json::from_str(&sent_commands[0].1).unwrap();
-            assert_eq!(lock["action"], "lock");
-            assert_eq!(lock["kind"], "command");
-            let volume: Value = serde_json::from_str(&sent_commands[1].1).unwrap();
-            assert_eq!(volume["value"], 0.5);
-            drop(sent_commands);
+            {
+                let sent_commands = commands.lock().unwrap();
+                assert_eq!(sent_commands.len(), 2);
+                assert_eq!(sent_commands[0].0, "device-control");
+                let lock: Value = serde_json::from_str(&sent_commands[0].1).unwrap();
+                assert_eq!(lock["action"], "lock");
+                assert_eq!(lock["kind"], "command");
+                let volume: Value = serde_json::from_str(&sent_commands[1].1).unwrap();
+                assert_eq!(volume["value"], 0.5);
+            }
             server.set_permission(id, "files", true).unwrap();
             // A file goes up in slices; asking again continues at the saved offset.
             let created = client.post(format!("{base}/api/v1/uploads"))

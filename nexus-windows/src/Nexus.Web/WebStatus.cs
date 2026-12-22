@@ -74,7 +74,7 @@ public static class WebPermissionsExtensions
         _ => "Device name and capabilities",
     };
 
-    public static bool Allows(this WebPermissions permissions, WebPermission permission) => permission switch
+    public static bool Allows(this WebPermission permission, WebPermissions permissions) => permission switch
     {
         WebPermission.DeviceInfo => permissions.DeviceInfo,
         WebPermission.Files => permissions.Files,
