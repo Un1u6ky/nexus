@@ -3505,8 +3505,10 @@ mod tests {
             let download = client.get(format!("{base}/api/v1/files/received/{download_id}")).send().await.unwrap();
             assert_eq!(download.status(), StatusCode::OK);
             assert_eq!(download.text().await.unwrap(), "hello file");
+            let outside_path = dir.join("outside.txt");
+            std::fs::write(&outside_path, b"outside").unwrap();
             let outside_id = Uuid::new_v4();
-            sink.publish(&NexusEvent::TransferCompleted { transfer_id: outside_id, sha256: "ab".into(), paths: vec!["/etc/hosts".into()] });
+            sink.publish(&NexusEvent::TransferCompleted { transfer_id: outside_id, sha256: "ab".into(), paths: vec![outside_path.to_string_lossy().to_string()] });
             let outside = client.get(format!("{base}/api/v1/files/received/{outside_id}")).send().await.unwrap();
             assert_eq!(outside.status(), StatusCode::FORBIDDEN);
             let unknown = client.get(format!("{base}/api/v1/files/received/{}", Uuid::new_v4())).send().await.unwrap();

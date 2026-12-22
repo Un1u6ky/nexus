@@ -67,7 +67,7 @@ public sealed class WebModelTests
 
         public void SetPermission(Guid deviceId, string name, bool allowed)
         {
-            Calls.Add($"permission:{name}:{allowed}");
+            Calls.Add($"permission:{name}:{(allowed ? "true" : "false")}");
             var index = Array.FindIndex(State.Browsers, browser => browser.DeviceId == deviceId);
             if (index < 0 || !Enum.TryParse<WebPermission>(name.Replace("-", ""), true, out var permission))
             {
