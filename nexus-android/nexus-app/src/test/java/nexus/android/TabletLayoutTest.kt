@@ -14,8 +14,9 @@ class TabletLayoutTest {
         assertFalse(tabletWindow(400, 700, false))
     }
 
-    @Test fun tabletWorkspaceHasSixSectionsAndCompactDestinations() {
+    @Test fun tabletWorkspaceHasSixSectionsInIPadOrderAndCompactDestinations() {
         assertEquals(6, TabletSection.entries.size)
+        assertEquals(listOf("Share", "Screen", "Phone", "Media", "Remote"), TabletSection.entries.drop(1).map { it.label })
         assertEquals(listOf("Remote desktop", "Virtual display"), TabletSection.Screen.visiblePages(PageVisibility()))
         assertEquals(listOf("Notifications", "Calls", "Phone data"), TabletSection.Phone.visiblePages(PageVisibility()))
         assertEquals("Confirm devices", TabletSection.compactArea("Phone data"))

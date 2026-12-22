@@ -321,7 +321,11 @@ struct RootView: View {
         case .handoff: shareContent(.links)
         case .desktop: tabletDisplayPage(virtual: false)
         case .display: tabletDisplayPage(virtual: true)
-        case .controls: remotePage(showControls: true, showTrackpad: true)
+        case .controls:
+            remotePage(
+                showControls: model.pageVisibility.tabletPageEnabled(.controls),
+                showTrackpad: model.pageVisibility.featureEnabled(.trackpad)
+            )
         case .notifications:
             InboxView(store: model.features.inbox, act: actFromInbox, reply: model.features.replyToNotification,
                       notificationsOnly: true, hasNotificationPhones: model.features.mobilePeers(FeatureName.notifications).contains { $0.platform == .android },
@@ -1026,38 +1030,19 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
     private var selectedRecord: TrustedDeviceRecord? {
         confirmedRecords.first { $0.deviceId == selectedInlineDevice }
     }
-    private var inlineDevice: TrustedDeviceRecord? {
-        selectedRecord ?? confirmedRecords.first
-    }
 
     var body: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             GeometryReader { geometry in
-                if TabletLayout.usesDeviceColumns(workspaceWidth: geometry.size.width, landscape: landscape) {
+                if TabletLayout.usesDeviceColumns(workspaceWidth: geometry.size.width, landscape: landscape), let record = selectedRecord {
                     HStack(spacing: 0) {
                         deviceList(inline: true, tablet: true)
                             .frame(width: min(360, geometry.size.width * 0.42))
                         Divider()
-                        if let record = inlineDevice {
-                            detailPage(record, embedded: true)
-                                .id(record.deviceId)
-                        } else {
-                            ContentUnavailableView("No paired device is nearby.", systemImage: "desktopcomputer")
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
+                        detailWithBack(record)
                     }
                 } else if let record = selectedRecord {
-                    detailPage(record, embedded: true)
-                        .id(record.deviceId)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button {
-                                    selectedInlineDevice = nil
-                                } label: {
-                                    Label("Devices", systemImage: "chevron.left")
-                                }
-                            }
-                        }
+                    detailWithBack(record)
                 } else {
                     deviceList(inline: false, tablet: true)
                 }
@@ -1070,6 +1055,20 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
         } else {
             deviceList(inline: false, tablet: false)
         }
+    }
+
+    private func detailWithBack(_ record: TrustedDeviceRecord) -> some View {
+        detailPage(record, embedded: true)
+            .id(record.deviceId)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        selectedInlineDevice = nil
+                    } label: {
+                        Label("Devices", systemImage: "chevron.left")
+                    }
+                }
+            }
     }
 
     private func deviceList(inline: Bool, tablet: Bool) -> some View {
@@ -1119,8 +1118,8 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
                                 confirmedRow(record)
                             }
                             .buttonStyle(.plain)
-                            .listRowBackground(inline && inlineDevice?.deviceId == record.deviceId ? Color.accentColor.opacity(0.12) : nil)
-                            .accessibilityAddTraits(inline && inlineDevice?.deviceId == record.deviceId ? .isSelected : [])
+                            .listRowBackground(inline && selectedRecord?.deviceId == record.deviceId ? Color.accentColor.opacity(0.12) : nil)
+                            .accessibilityAddTraits(inline && selectedRecord?.deviceId == record.deviceId ? .isSelected : [])
                         } else {
                             NavigationLink {
                                 detailPage(record)
@@ -1542,13 +1541,28 @@ private struct PageCustomizationView: View {
                             set: { enabled in model.customizePages { $0.setTabletSection(section, enabled: enabled) } }
                         ))
                         .fontWeight(.semibold)
-                        ForEach(section.pages) { page in
-                            Toggle(LocalizedStringKey(page.title), isOn: Binding(
-                                get: { model.pageVisibility.tabletPageEnabled(page) },
-                                set: { enabled in model.customizePages { $0.setTabletPage(page, enabled: enabled) } }
+                        if section == .remote {
+                            Toggle(LocalizedStringKey(AppFeature.remoteControl.rawValue), isOn: Binding(
+                                get: { model.pageVisibility.tabletPageEnabled(.controls) },
+                                set: { enabled in model.customizePages { $0.setTabletPage(.controls, enabled: enabled) } }
                             ))
                             .padding(.leading, 14)
                             .disabled(!model.pageVisibility.tabletSectionEnabled(section))
+                            Toggle(LocalizedStringKey(AppFeature.trackpad.rawValue), isOn: Binding(
+                                get: { model.pageVisibility.featureEnabled(.trackpad) },
+                                set: { enabled in model.customizePages { $0.setFeature(.trackpad, enabled: enabled) } }
+                            ))
+                            .padding(.leading, 14)
+                            .disabled(!model.pageVisibility.tabletSectionEnabled(section))
+                        } else {
+                            ForEach(section.pages) { page in
+                                Toggle(LocalizedStringKey(page.title), isOn: Binding(
+                                    get: { model.pageVisibility.tabletPageEnabled(page) },
+                                    set: { enabled in model.customizePages { $0.setTabletPage(page, enabled: enabled) } }
+                                ))
+                                .padding(.leading, 14)
+                                .disabled(!model.pageVisibility.tabletSectionEnabled(section))
+                            }
                         }
                     }
                 }

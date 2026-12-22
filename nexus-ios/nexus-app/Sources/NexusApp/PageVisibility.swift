@@ -221,7 +221,13 @@ struct PageVisibility {
 
     func tabletPages(in section: TabletSection) -> [TabletPage] {
         guard tabletSectionEnabled(section) else { return [] }
-        return section.pages.filter(tabletPageEnabled)
+        let pages = section.pages.filter(tabletPageEnabled)
+        // Remote has one workspace for two independent features: its computer-controls page may be hidden
+        // while the trackpad remains available there.
+        if section == .remote, featureEnabled(.trackpad), !pages.contains(.controls) {
+            return [.controls]
+        }
+        return pages
     }
 
     func showsTablet(_ section: TabletSection) -> Bool { !tabletPages(in: section).isEmpty }
@@ -232,6 +238,7 @@ struct PageVisibility {
         set("tablet.section." + section.rawValue, enabled: enabled)
         if enabled, !showsTablet(section) {
             for page in section.pages { setTabletPage(page, enabled: true) }
+            if section == .remote { setFeature(.trackpad, enabled: true) }
         }
     }
 

@@ -370,6 +370,15 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertEqual(visibility.tabletPages(in: .screen), [.display])
         visibility.save(to: defaults)
         XCTAssertFalse(PageVisibility(defaults: defaults).showsTablet(.desktop))
+
+        visibility.setTabletPage(.controls, enabled: false)
+        XCTAssertFalse(visibility.tabletPageEnabled(.controls))
+        XCTAssertTrue(visibility.showsTablet(.controls), "The trackpad keeps the Remote workspace available")
+        visibility.setFeature(.trackpad, enabled: false)
+        XCTAssertFalse(visibility.showsTablet(.remote))
+        visibility.setTabletSection(.remote, enabled: true)
+        XCTAssertTrue(visibility.tabletPageEnabled(.controls))
+        XCTAssertTrue(visibility.featureEnabled(.trackpad))
     }
 
     func testTabletMessageRecipientsAcceptNumbersAndEmails() {

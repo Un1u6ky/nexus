@@ -283,13 +283,12 @@ fun NexusApp(model: AppModel) {
                 ) { padding ->
                     Row(Modifier.padding(padding).fillMaxSize()) {
                         if (tablet) TabletSidebar(model, tabletTab)
-                        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-                            val splitDevices = tabletSplitDevices(maxWidth.value.toInt(), landscape)
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
                             Column(Modifier.fillMaxSize()) {
                                 if (tablet) {
                                     TabletHeader(
                                         title = if (info && model.area != "Device") L.t(if (model.area == "Blocked devices") "Blocked" else model.area) else L.t(tabletTab.label),
-                                        back = back.takeIf { info && (model.area != "Device" || !splitDevices) },
+                                        back = back.takeIf { info },
                                         unread = model.hub.unread() > 0,
                                         onInbox = { inboxOpen = true },
                                     )
@@ -357,6 +356,14 @@ private val TabletSection.icon: ImageVector
         TabletSection.Phone -> Icons.Filled.PhoneAndroid
         TabletSection.Media -> Section.Media.icon
         TabletSection.Remote -> Section.Remote.icon
+    }
+
+private val TabletSection.customizationSection: Section?
+    get() = when (this) {
+        TabletSection.Share -> Section.Share
+        TabletSection.Media -> Section.Media
+        TabletSection.Remote -> Section.Remote
+        else -> null
     }
 
 @Composable
@@ -1155,32 +1162,48 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit, tablet: B
 
 @Composable
 private fun WindowCustomization(model: AppModel, tablet: Boolean) {
-    val visibility = model.pageVisibility
     Note(L.t("Choose the pages and features shown in the Nexus window."))
-    if (tablet) listOf(TabletSection.Screen, TabletSection.Phone).forEach { section ->
-        Group(section.pages.size + 1) { index ->
-            if (index == 0) ToggleRow(L.t(section.label), null, visibility.tabletEnabled(section), icon = section.icon) {
-                model.customize(model.pageVisibility.withTabletSection(section, it))
-            } else {
-                val page = section.pages[index - 1]
-                ToggleRow(L.t(tabletPageLabel(page)), null, visibility.tabletEnabled(page), enabled = visibility.tabletEnabled(section)) {
-                    model.customize(model.pageVisibility.withTabletPage(page, it))
-                }
+    if (tablet) {
+        // Keep the same section order as the sidebar and the iPad settings.
+        TabletSection.entries.filter { it != TabletSection.Devices }.forEach { section ->
+            section.customizationSection?.let { WindowSectionCustomization(model, it, tablet = true) }
+                ?: TabletWindowSectionCustomization(model, section)
+        }
+    } else {
+        Section.entries.filter { it != Section.Devices }.forEach { section ->
+            WindowSectionCustomization(model, section, tablet = false)
+        }
+    }
+}
+
+@Composable
+private fun TabletWindowSectionCustomization(model: AppModel, section: TabletSection) {
+    val visibility = model.pageVisibility
+    Group(section.pages.size + 1) { index ->
+        if (index == 0) ToggleRow(L.t(section.label), null, visibility.tabletEnabled(section), icon = section.icon) {
+            model.customize(model.pageVisibility.withTabletSection(section, it))
+        } else {
+            val page = section.pages[index - 1]
+            ToggleRow(L.t(tabletPageLabel(page)), null, visibility.tabletEnabled(page), enabled = visibility.tabletEnabled(section)) {
+                model.customize(model.pageVisibility.withTabletPage(page, it))
             }
         }
     }
-    Section.entries.filter { it != Section.Devices }.forEach { section ->
-        val features = if (tablet && section == Section.Media) section.features.filter { it != WindowFeature.Display } else section.features
-        Group(features.size + 1) { index ->
-            if (index == 0) {
-                ToggleRow(L.t(section.label), null, visibility.enabled(section), icon = section.icon) {
-                    model.customize(model.pageVisibility.withSection(section, it))
-                }
-            } else {
-                val feature = features[index - 1]
-                ToggleRow(L.t(feature.label), null, visibility.enabled(feature), enabled = visibility.enabled(section)) {
-                    model.customize(model.pageVisibility.withFeature(feature, it))
-                }
+}
+
+@Composable
+private fun WindowSectionCustomization(model: AppModel, section: Section, tablet: Boolean) {
+    val visibility = model.pageVisibility
+    val features = if (tablet && section == Section.Media) section.features.filter { it != WindowFeature.Display } else section.features
+    Group(features.size + 1) { index ->
+        if (index == 0) {
+            ToggleRow(L.t(section.label), null, visibility.enabled(section), icon = section.icon) {
+                model.customize(model.pageVisibility.withSection(section, it))
+            }
+        } else {
+            val feature = features[index - 1]
+            ToggleRow(L.t(feature.label), null, visibility.enabled(feature), enabled = visibility.enabled(section)) {
+                model.customize(model.pageVisibility.withFeature(feature, it))
             }
         }
     }
