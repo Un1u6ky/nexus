@@ -1,0 +1,615 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.UI.Dispatching;
+using Nexus.RemoteAudio;
+using Nexus.RemoteCamera;
+using Nexus.RemoteDesktop;
+
+namespace Nexus.App;
+
+/// Runs what a browser asks the PC to do through Nexus Web: screen capture and H.264, remote input,
+/// the browser camera and microphone as Nexus Camera/Microphone, and this PC's sound to browsers.
+public sealed class WebRuntime : IDisposable
+{
+    readonly SessionModel model;
+    readonly FeatureHub hub;
+    readonly DispatcherQueue dispatcher;
+    readonly WebInput input = new();
+    readonly object screenGate = new();
+    DesktopCapture? capture;
+    Thread? screenThread;
+    volatile bool screenRunning;
+    int screenWidth = 1920;
+    int screenHeight = 1080;
+    int screenFps = 60;
+    long lastAdapt = Environment.TickCount64;
+    MicrophonePlayback? webMicrophone;
+    CameraSurface? webCamera;
+    int cameraWidth = 1920;
+    int cameraHeight = 1080;
+    bool webMicrophoneOn;
+    bool webCameraOn;
+    bool soundOn;
+    bool disposed;
+
+    public WebRuntime(SessionModel model, FeatureHub hub, DispatcherQueue dispatcher)
+    {
+        this.model = model;
+        this.hub = hub;
+        this.dispatcher = dispatcher;
+        model.WebEvent = HandleEvent;
+        model.Media += OnMedia;
+    }
+
+    void HandleEvent(NexusEvent ev)
+    {
+        switch (ev)
+        {
+            case NexusEvent.WebInput inputEvent:
+                _ = Task.Run(() => input.Handle(inputEvent.Json));
+                break;
+            case NexusEvent.WebScreen screen:
+                dispatcher.TryEnqueue(() => HandleScreen(screen.Json));
+                break;
+            case NexusEvent.WebMedia media:
+                dispatcher.TryEnqueue(() => HandleMedia(media.Json));
+                break;
+            case NexusEvent.WebSound sound:
+                dispatcher.TryEnqueue(() => HandleSound(sound.Action));
+                break;
+        }
+    }
+
+    void HandleScreen(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            var action = root.TryGetProperty("action", out var value) ? value.GetString() : null;
+            switch (action)
+            {
+                case "start":
+                    StartScreen(Quality(root, "width", 1920), Quality(root, "height", 1080), Quality(root, "fps", 60));
+                    break;
+                case "stop":
+                    StopScreen();
+                    break;
+                case "keyframe":
+                case "refresh":
+                    lock (screenGate)
+                    {
+                        capture?.RequestKeyframe();
+                    }
+                    break;
+                case "quality":
+                    StartScreen(Quality(root, "width", screenWidth), Quality(root, "height", screenHeight), Quality(root, "fps", screenFps));
+                    break;
+                case "stats":
+                    Adapt(root);
+                    break;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    static int Quality(JsonElement root, string name, int fallback) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : fallback;
+
+    static (int Width, int Height, int Fps) Step(int width, int height, int fps)
+    {
+        var size = width >= 3000 || height >= 2000 ? (3840, 2160)
+            : width >= 2000 || height >= 1300 ? (2560, 1440)
+            : width >= 1700 || height >= 1000 ? (1920, 1080)
+            : (1280, 720);
+        var rate = fps >= 90 ? 120 : fps >= 45 ? 60 : 30;
+        return (size.Item1, size.Item2, rate);
+    }
+
+    static (int Width, int Height, int Fps) Lower(int width, int height, int fps) => fps >= 120 ? (width, height, 60)
+        : fps >= 60 && width >= 3840 ? (2560, 1440, 60)
+        : fps >= 60 && width >= 2560 ? (1920, 1080, 60)
+        : fps >= 60 && width >= 1920 ? (1280, 720, 60)
+        : fps >= 60 ? (width, height, 30)
+        : width >= 1920 ? (1280, 720, 30)
+        : (width, height, 30);
+
+    void Adapt(JsonElement root)
+    {
+        var dropped = Quality(root, "dropped", 0);
+        var latency = root.TryGetProperty("latencyMs", out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : 0;
+        var queue = Quality(root, "queue", 0);
+        if (dropped <= 2 && latency <= 250 && queue <= 2)
+        {
+            return;
+        }
+        var now = Environment.TickCount64;
+        if (now - lastAdapt < 4000)
+        {
+            return;
+        }
+        lastAdapt = now;
+        var next = Lower(screenWidth, screenHeight, screenFps);
+        if (next != (screenWidth, screenHeight, screenFps))
+        {
+            StartScreen(next.Width, next.Height, next.Fps);
+        }
+    }
+
+    void StartScreen(int width, int height, int fps)
+    {
+        var size = Step(width, height, fps);
+        StopScreen();
+        screenWidth = size.Width;
+        screenHeight = size.Height;
+        screenFps = size.Fps;
+        DesktopCapture created;
+        try
+        {
+            // Always the real main display: a virtual monitor would show an empty desktop.
+            created = new DesktopCapture(screenFps, null, screenWidth, screenHeight, h264: true);
+        }
+        catch (Exception error)
+        {
+            model.WebReportError("no_screen_recording", error.Message);
+            return;
+        }
+        lock (screenGate)
+        {
+            capture = created;
+            screenRunning = true;
+            screenThread = new Thread(() =>
+            {
+                while (screenRunning && !disposed)
+                {
+                    try
+                    {
+                        created.Grab(true);
+                        var frame = created.EncodeNext();
+                        if (frame is not null)
+                        {
+                            var timestamp = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000;
+                            model.WebScreenFrame(frame.Payload, timestamp, frame.Keyframe, (ushort)screenWidth, (ushort)screenHeight, (ushort)screenFps);
+                        }
+                        else
+                        {
+                            Thread.Sleep(1);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        Thread.Sleep(5);
+                    }
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "nexus-web-screen",
+            };
+            screenThread.Start();
+        }
+    }
+
+    void StopScreen()
+    {
+        Thread? thread;
+        DesktopCapture? old;
+        lock (screenGate)
+        {
+            screenRunning = false;
+            thread = screenThread;
+            old = capture;
+            screenThread = null;
+            capture = null;
+        }
+        if (thread is not null && thread != Thread.CurrentThread)
+        {
+            thread.Join(500);
+        }
+        old?.Dispose();
+    }
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int index);
+
+    static bool TryFlag(JsonElement root, string name, out bool value)
+    {
+        if (root.TryGetProperty(name, out var element) && element.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            value = element.GetBoolean();
+            return true;
+        }
+        value = false;
+        return false;
+    }
+
+    void HandleMedia(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            var camera = TryFlag(root, "camera", out var cameraValue) && cameraValue;
+            var microphone = TryFlag(root, "microphone", out var microphoneValue) && microphoneValue;
+            if (camera && webCamera is null)
+            {
+                webCamera = new CameraSurface();
+                webCamera.SetPreview(false);
+            }
+            if (!camera && webCamera is not null)
+            {
+                webCamera.Dispose();
+                webCamera = null;
+            }
+            webCameraOn = camera;
+            if (microphone && webMicrophone is null)
+            {
+                webMicrophone = new MicrophonePlayback();
+                _ = webMicrophone.StartAsync();
+            }
+            if (!microphone && webMicrophone is not null)
+            {
+                webMicrophone.Reset();
+                webMicrophone.Dispose();
+                webMicrophone = null;
+            }
+            webMicrophoneOn = microphone;
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    void OnMedia(NexusMedia media)
+    {
+        switch (media)
+        {
+            case NexusMedia.Video video when webCameraOn:
+                webCamera?.Submit(video.Bytes, video.Keyframe, cameraWidth, cameraHeight, video.TimestampUs);
+                break;
+            case NexusMedia.Audio audio when webMicrophoneOn:
+                webMicrophone?.Push(audio.Bytes);
+                break;
+        }
+    }
+
+    void HandleSound(string action)
+    {
+        if (action == "start")
+        {
+            if (soundOn)
+            {
+                return;
+            }
+            soundOn = true;
+            hub.Streaming.StartWebSound((time, data, length) =>
+            {
+                var copy = new byte[length];
+                Buffer.BlockCopy(data, 0, copy, 0, length);
+                model.WebSoundAudio(time, copy);
+            }, failed => model.WebReportError("core", failed));
+        }
+        else
+        {
+            soundOn = false;
+            hub.Streaming.StopWebSound();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+        disposed = true;
+        model.Media -= OnMedia;
+        model.WebEvent = null;
+        StopScreen();
+        input.Dispose();
+        webCamera?.Dispose();
+        webCamera = null;
+        webMicrophone?.Dispose();
+        webMicrophone = null;
+        if (soundOn)
+        {
+            soundOn = false;
+            hub.Streaming.StopWebSound();
+        }
+    }
+}
+
+/// Validates browser input and inserts it with SendInput. Held buttons and keys are released after two
+/// seconds without events, on stop, and when the app closes.
+sealed class WebInput : IDisposable
+{
+    readonly object gate = new();
+    readonly HashSet<int> buttons = [];
+    readonly HashSet<ushort> keys = [];
+    readonly Timer timer;
+    bool active;
+    double x = 0.5;
+    double y = 0.5;
+
+    public WebInput()
+    {
+        timer = new Timer(_ => ReleaseAll(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    public void Handle(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("kind", out var kindElement))
+            {
+                return;
+            }
+            var kind = kindElement.GetString();
+            if (kind == "control")
+            {
+                var action = root.TryGetProperty("action", out var value) ? value.GetString() : null;
+                lock (gate)
+                {
+                    if (action == "start")
+                    {
+                        active = true;
+                    }
+                    else if (action == "stop")
+                    {
+                        ReleaseAllLocked();
+                        active = false;
+                        timer.Change(Timeout.Infinite, Timeout.Infinite);
+                    }
+                    else if (action == "release")
+                    {
+                        ReleaseAllLocked();
+                    }
+                }
+                return;
+            }
+            lock (gate)
+            {
+                if (!active)
+                {
+                    return;
+                }
+                if (kind == "pointer")
+                {
+                    Pointer(root);
+                }
+                else if (kind == "key")
+                {
+                    Key(root);
+                }
+                TimerReset();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    void TimerReset()
+    {
+        timer.Change(2000, Timeout.Infinite);
+    }
+
+    void Pointer(JsonElement root)
+    {
+        if (!root.TryGetProperty("action", out var actionValue))
+        {
+            return;
+        }
+        if (root.TryGetProperty("x", out var xv) && xv.ValueKind == JsonValueKind.Number)
+        {
+            x = Math.Clamp(xv.GetDouble(), 0, 1);
+        }
+        if (root.TryGetProperty("y", out var yv) && yv.ValueKind == JsonValueKind.Number)
+        {
+            y = Math.Clamp(yv.GetDouble(), 0, 1);
+        }
+        var width = Math.Max(1, GetSystemMetrics(0));
+        var height = Math.Max(1, GetSystemMetrics(1));
+        var px = (int)Math.Round(x * (width - 1));
+        var py = (int)Math.Round(y * (height - 1));
+        switch (actionValue.GetString())
+        {
+            case "move":
+                DesktopInput.Move(px, py);
+                break;
+            case "button":
+                if (root.TryGetProperty("button", out var buttonValue) && buttonValue.ValueKind == JsonValueKind.Number
+                    && root.TryGetProperty("pressed", out var pressedValue) && pressedValue.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    var button = buttonValue.GetInt32();
+                    var pressed = pressedValue.GetBoolean();
+                    if (pressed)
+                    {
+                        buttons.Add(button);
+                    }
+                    else
+                    {
+                        buttons.Remove(button);
+                    }
+                    DesktopInput.Button(px, py, (byte)Math.Clamp(button, 0, 2), pressed);
+                }
+                break;
+            case "wheel":
+                if (root.TryGetProperty("delta", out var deltaValue) && deltaValue.ValueKind == JsonValueKind.Number)
+                {
+                    DesktopInput.Scroll((short)Math.Clamp(Math.Round(deltaValue.GetDouble() * 10), short.MinValue, short.MaxValue));
+                }
+                break;
+        }
+    }
+
+    void Key(JsonElement root)
+    {
+        if (!root.TryGetProperty("action", out var actionValue))
+        {
+            return;
+        }
+        var action = actionValue.GetString();
+        if (action == "text")
+        {
+            if (root.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
+            {
+                DesktopInput.TypeText(text.GetString() ?? "");
+            }
+            return;
+        }
+        if (action is not ("down" or "up") || !root.TryGetProperty("code", out var codeValue) || codeValue.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+        if (WebKeys.Map(codeValue.GetString() ?? "") is not ushort virtualKey)
+        {
+            return;
+        }
+        byte modifiers = 0;
+        if (root.TryGetProperty("modifiers", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in list.EnumerateArray())
+            {
+                modifiers |= (item.GetString() ?? "").ToLowerInvariant() switch
+                {
+                    "shift" => MacKeys.Shift,
+                    "control" or "ctrl" => MacKeys.Control,
+                    "alt" or "option" => MacKeys.Option,
+                    "cmd" or "command" or "meta" => MacKeys.Command,
+                    _ => (byte)0,
+                };
+            }
+        }
+        var down = action == "down";
+        if (down)
+        {
+            keys.Add(virtualKey);
+        }
+        else
+        {
+            keys.Remove(virtualKey);
+        }
+        DesktopInput.Key(virtualKey, down, modifiers);
+    }
+
+    void ReleaseAll()
+    {
+        lock (gate)
+        {
+            ReleaseAllLocked();
+        }
+    }
+
+    void ReleaseAllLocked()
+    {
+        foreach (var button in buttons.ToArray())
+        {
+            DesktopInput.Button(0, 0, (byte)Math.Clamp(button, 0, 2), false);
+        }
+        buttons.Clear();
+        foreach (var key in keys.ToArray())
+        {
+            DesktopInput.Key(key, false, 0);
+        }
+        keys.Clear();
+    }
+
+    public void Dispose()
+    {
+        timer.Dispose();
+        lock (gate)
+        {
+            ReleaseAllLocked();
+            active = false;
+        }
+    }
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int index);
+}
+
+static class WebKeys
+{
+    public static ushort? Map(string code)
+    {
+        if (code.Length == 4 && code.StartsWith("Key", StringComparison.Ordinal) && code[3] is >= 'A' and <= 'Z')
+        {
+            return (ushort)('A' + (code[3] - 'A'));
+        }
+        if (code.Length == 6 && code.StartsWith("Digit", StringComparison.Ordinal) && code[5] is >= '0' and <= '9')
+        {
+            return (ushort)('0' + (code[5] - '0'));
+        }
+        return code switch
+        {
+            "Space" => 0x20,
+            "Enter" => 0x0D,
+            "NumpadEnter" => 0x0D,
+            "Tab" => 0x09,
+            "Backspace" => 0x08,
+            "Escape" => 0x1B,
+            "Delete" => 0x2E,
+            "Home" => 0x24,
+            "End" => 0x23,
+            "PageUp" => 0x21,
+            "PageDown" => 0x22,
+            "ArrowLeft" => 0x25,
+            "ArrowUp" => 0x26,
+            "ArrowRight" => 0x27,
+            "ArrowDown" => 0x28,
+            "ShiftLeft" => 0xA0,
+            "ShiftRight" => 0xA1,
+            "ControlLeft" => 0xA2,
+            "ControlRight" => 0xA3,
+            "AltLeft" => 0xA4,
+            "AltRight" => 0xA5,
+            "MetaLeft" => 0x5B,
+            "MetaRight" => 0x5C,
+            "CapsLock" => 0x14,
+            "Minus" => 0xBD,
+            "Equal" => 0xBB,
+            "BracketLeft" => 0xDB,
+            "BracketRight" => 0xDD,
+            "Backslash" => 0xDC,
+            "Semicolon" => 0xBA,
+            "Quote" => 0xDE,
+            "Backquote" => 0xC0,
+            "Comma" => 0xBC,
+            "Period" => 0xBE,
+            "Slash" => 0xBF,
+            "F1" => 0x70,
+            "F2" => 0x71,
+            "F3" => 0x72,
+            "F4" => 0x73,
+            "F5" => 0x74,
+            "F6" => 0x75,
+            "F7" => 0x76,
+            "F8" => 0x77,
+            "F9" => 0x78,
+            "F10" => 0x79,
+            "F11" => 0x7A,
+            "F12" => 0x7B,
+            "Numpad0" => 0x60,
+            "Numpad1" => 0x61,
+            "Numpad2" => 0x62,
+            "Numpad3" => 0x63,
+            "Numpad4" => 0x64,
+            "Numpad5" => 0x65,
+            "Numpad6" => 0x66,
+            "Numpad7" => 0x67,
+            "Numpad8" => 0x68,
+            "Numpad9" => 0x69,
+            "NumpadMultiply" => 0x6A,
+            "NumpadAdd" => 0x6B,
+            "NumpadSubtract" => 0x6D,
+            "NumpadDecimal" => 0x6E,
+            "NumpadDivide" => 0x6F,
+            _ => null,
+        };
+    }
+}

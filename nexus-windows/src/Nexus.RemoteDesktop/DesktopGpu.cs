@@ -44,6 +44,7 @@ public sealed class DesktopCapture : IDisposable
     int processorInWidth;
     int processorInHeight;
     bool running = true;
+    readonly bool h264;
     bool forceKeyframe = true;
     long keyframeAskedAt;
     long lastViewerKeyframe;
@@ -79,8 +80,9 @@ public sealed class DesktopCapture : IDisposable
     public int Height { get; }
     public DesktopRect Monitor { get; }
 
-    public DesktopCapture(int framesPerSecond = 60, DesktopDisplay? display = null, int outputWidth = 0, int outputHeight = 0)
+    public DesktopCapture(int framesPerSecond = 60, DesktopDisplay? display = null, int outputWidth = 0, int outputHeight = 0, bool h264 = false)
     {
+        this.h264 = h264;
         this.framesPerSecond = framesPerSecond >= 120 ? 120 : 60;
         Mf.Startup();
         Rect monitor;
@@ -688,7 +690,7 @@ public sealed class DesktopCapture : IDisposable
             nv12Third = Com.CreateColorTexture(device, Width, Height, 103, encoderBind);
         }
 
-        encoder = Mf.OpenHevcEncoder();
+        encoder = h264 ? Mf.OpenH264Encoder() : Mf.OpenHevcEncoder();
         if (videoDevice == IntPtr.Zero || videoContext == IntPtr.Zero || nv12 == IntPtr.Zero || nv12Spare == IntPtr.Zero || nv12Third == IntPtr.Zero || encoder == IntPtr.Zero)
         {
             throw new DesktopException("The hardware encoder could not start.");
@@ -719,8 +721,9 @@ public sealed class DesktopCapture : IDisposable
         Com.SetCodec(encoder, Mf.BFrames, 19, 0);
         var rate = Rate();
         Com.ConfigureEncoder(encoder, rate);
-        var output = Mf.VideoType(Mf.Hevc, Width, Height, 50_000_000, rate);
-        Com.SetUint32(output, Mf.KeyframeSpacing, (uint)(rate * 60 * 60));
+        var bitrate = h264 ? Math.Max(2_000_000, (int)((long)Width * Height * rate * 0.064)) : 50_000_000;
+        var output = Mf.VideoType(h264 ? Mf.H264 : Mf.Hevc, Width, Height, bitrate, rate);
+        Com.SetUint32(output, Mf.KeyframeSpacing, (uint)(rate * (h264 ? 2 : 60 * 60)));
         var input = Mf.VideoType(Mf.Nv12, Width, Height, 0, rate);
         TagColor(output);
         TagColor(input);
@@ -1471,16 +1474,16 @@ public sealed class DesktopCapture : IDisposable
         return built.Length >= 5 ? built : null;
     }
 
-    static bool Irap(byte[] annex)
+    bool Irap(byte[] annex)
     {
-        for (var index = 0; index + 5 < annex.Length; index++)
+        for (var index = 0; index + 4 < annex.Length; index++)
         {
             int header;
             if (annex[index] == 0 && annex[index + 1] == 0 && annex[index + 2] == 1)
             {
                 header = index + 3;
             }
-            else if (annex[index] == 0 && annex[index + 1] == 0 && annex[index + 2] == 0 && annex[index + 3] == 1)
+            else if (index + 3 < annex.Length && annex[index] == 0 && annex[index + 1] == 0 && annex[index + 2] == 0 && annex[index + 3] == 1)
             {
                 header = index + 4;
             }
@@ -1489,10 +1492,25 @@ public sealed class DesktopCapture : IDisposable
                 continue;
             }
 
-            var kind = (annex[header] >> 1) & 0x3F;
-            if (kind is >= 16 and <= 21)
+            if (header >= annex.Length)
             {
-                return true;
+                break;
+            }
+
+            if (h264)
+            {
+                if ((annex[header] & 0x1F) == 5)
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                var kind = (annex[header] >> 1) & 0x3F;
+                if (kind is >= 16 and <= 21)
+                {
+                    return true;
+                }
             }
         }
 
@@ -1519,7 +1537,7 @@ public sealed class DesktopCapture : IDisposable
         return joined;
     }
 
-    static byte[]? ParameterSets(byte[] annex)
+    byte[]? ParameterSets(byte[] annex)
     {
         var output = new List<byte>();
         var index = 0;
@@ -1549,8 +1567,8 @@ public sealed class DesktopCapture : IDisposable
                 break;
             }
 
-            var kind = (annex[header] >> 1) & 0x3F;
-            if (kind is not (32 or 33 or 34))
+            var kind = h264 ? (annex[header] & 0x1F) : ((annex[header] >> 1) & 0x3F);
+            if (h264 ? kind is not (7 or 8) : kind is not (32 or 33 or 34))
             {
                 if (found)
                 {
@@ -2614,6 +2632,7 @@ static class Mf
     public static readonly Guid Video = new("73646976-0000-0010-8000-00AA00389B71");
     public static readonly Guid Nv12 = new("3231564E-0000-0010-8000-00AA00389B71");
     public static readonly Guid Hevc = new("43564548-0000-0010-8000-00AA00389B71");
+    public static readonly Guid H264 = new("34363248-0000-0010-8000-00AA00389B71");
     public static readonly Guid Major = new("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
     public static readonly Guid Subtype = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
     public static readonly Guid FrameSize = new("1652c33d-d6b2-4012-b834-72030849a37d");
@@ -2737,6 +2756,11 @@ static class Mf
     public static IntPtr OpenHevcEncoder()
     {
         return ActivateFirst(EncoderCategory, Nv12, Hevc) ?? IntPtr.Zero;
+    }
+
+    public static IntPtr OpenH264Encoder()
+    {
+        return ActivateFirst(EncoderCategory, Nv12, H264) ?? ActivateFirst(EncoderCategory, Nv12, H264, 0) ?? IntPtr.Zero;
     }
 
     public static IntPtr VideoType(Guid subtype, int width, int height, int bitrate, int framesPerSecond = 60)

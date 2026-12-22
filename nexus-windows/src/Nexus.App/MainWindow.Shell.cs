@@ -23,6 +23,7 @@ public sealed partial class MainWindow
         ["phone"] = "Phone",
         ["media"] = "Media",
         ["settings"] = "Settings",
+        ["web"] = "Nexus Web",
     };
 
     private string section = "devices";
@@ -51,6 +52,8 @@ public sealed partial class MainWindow
                     return openDevice is null ? "devices" : "device";
                 case "settings":
                     return "settings";
+                case "web":
+                    return "web";
             }
 
             return shell.SelectedTab(section) switch
@@ -497,6 +500,7 @@ public sealed partial class MainWindow
         {
             "devices" when openDevice is Guid id => myDeviceItems.FirstOrDefault(item => item.Tag as string == "dev:" + id) ?? (object)DevicesNavItem,
             "settings" => SettingsNavItem,
+            "web" => WebNavItem,
             _ => Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == section),
         };
         if (want is null || ReferenceEquals(Nav.SelectedItem, want))

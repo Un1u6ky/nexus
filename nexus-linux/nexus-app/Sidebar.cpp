@@ -142,6 +142,7 @@ Sidebar::Sidebar(QWidget* parent) : QWidget(parent) {
 
     auto* bottom = new QVBoxLayout;
     bottom->setSpacing(0);
+    addSection("web", "Nexus Web", Glyph::Link, bottom);
     addSection("settings", "Settings", Glyph::Gear, bottom);
     outer->addLayout(bottom);
     setDevices({});

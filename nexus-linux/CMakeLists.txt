@@ -124,6 +124,9 @@ endif()
 nexus_feature(nexus_quiet_mode features/quiet-mode
     SOURCES features/quiet-mode/QuietRules.cpp
     TESTS features/quiet-mode/Tests/main.cpp)
+nexus_feature(nexus_web features/web
+    SOURCES features/web/WebRules.cpp features/web/WebStatus.cpp
+    TESTS features/web/Tests/main.cpp)
 # The window's frame without Qt: section tabs, the device each section shows, kept between runs.
 add_library(nexus_window_state STATIC nexus-app/SectionState.cpp nexus-app/DevicePermissions.cpp nexus-app/LaunchSplash.cpp)
 target_include_directories(nexus_window_state PUBLIC nexus-app)
@@ -222,6 +225,8 @@ add_executable(Nexus
     features/find-device/FindPage.cpp
     features/find-device/BluetoothNearby.cpp
     nexus-app/PhoneMedia.cpp
+    nexus-app/WebRuntime.hpp
+    nexus-app/WebRuntime.cpp
     features/remote-camera/LocalCameraCapture.cpp
     features/remote-camera/CameraDecoder.cpp
     features/remote-camera/CameraPage.cpp
@@ -261,6 +266,7 @@ add_executable(Nexus
     features/notifications/NotificationsPage.cpp
     features/notifications/CodeClipboard.cpp
     features/quiet-mode/QuietPage.cpp
+    features/web/WebPage.cpp
     features/presence/PresenceCenter.cpp
     features/app-update/AppUpdater.cpp
     features/uninstall/UninstallDialog.cpp
@@ -270,6 +276,11 @@ target_include_directories(Nexus PRIVATE
     nexus-app
     features/shared-pointer
     features/device-control
+    features/web
+    features/remote-desktop
+    features/remote-camera
+    features/remote-audio
+    features/media-streaming
     "${CMAKE_SOURCE_DIR}/../nexus-core/include"
 )
 target_link_libraries(Nexus PRIVATE
@@ -293,6 +304,7 @@ target_link_libraries(Nexus PRIVATE
     nexus_messages
     nexus_notifications
     nexus_quiet_mode
+    nexus_web
     nexus_app_update
     nexus_uninstall
     nexus_presence

@@ -26,6 +26,7 @@ public:
 
     bool ok() const;
     void setCallback(EventCallback callback, void* user);
+    void setWebPolicy(NexusWebPolicyCall callback, void* user);
     bool start();
     std::string identityText();
     std::string trustedText();
@@ -41,6 +42,19 @@ public:
     bool connectHost(const std::string& host, int port);
     bool removeTrust(const std::string& id);
     bool block(const std::string& id);
+    // Nexus Web: the local browser server the core owns. Ports 0 keep the saved or default port.
+    bool webStart(unsigned short httpsPort, unsigned short bootstrapPort, bool advertise);
+    bool webAutostart();
+    bool webStop();
+    std::string webStatus();
+    std::string webRotateCode();
+    bool webSetPermission(const std::string& id, const std::string& name, bool allowed);
+    bool webDisconnect(const std::string& id);
+    bool webRevoke(const std::string& id);
+    bool webStopBrowserMedia();
+    bool webScreenFrame(const std::uint8_t* data, std::size_t size, std::uint64_t timestampUs, bool keyframe, std::uint16_t width, std::uint16_t height, std::uint16_t fps);
+    bool webSoundAudio(std::uint64_t timestampUs, const std::uint8_t* data, std::size_t size);
+    bool webReportError(const std::string& code, const std::string& message);
     // The last error. Threads that send in the background set it too, so it is a copy taken under a lock.
     std::string error() const;
 

@@ -37,10 +37,18 @@ std::vector<Bytes> nalUnits(const std::uint8_t* data, std::size_t size) {
     return units;
 }
 
-int nalType(const Bytes& unit) {
+int nalType(const Bytes& unit, bool h264) {
     std::size_t index = 0;
     while (index < unit.size() && unit[index] == 0) ++index;
-    return index + 1 < unit.size() ? (unit[index + 1] >> 1) & 0x3f : -1;
+    if (index >= unit.size()) return -1;
+    return h264 ? (unit[index] & 0x1f) : (index + 1 < unit.size() ? (unit[index + 1] >> 1) & 0x3f : -1);
+}
+
+bool h264HasKeyframe(const Bytes& access) {
+    for (const auto& unit : nalUnits(access.data(), access.size())) {
+        if (nalType(unit, true) == 5) return true;
+    }
+    return false;
 }
 
 }
@@ -71,25 +79,30 @@ void HevcEncoder::close() {
     pts_ = 0;
 }
 
-bool HevcEncoder::open(int width, int height, int fps) {
+bool HevcEncoder::open(int width, int height, int fps, bool h264) {
     close();
-    for (const char* encoder : {"hevc_nvenc", "hevc_vaapi", "libx265"}) {
+    h264_ = h264;
+    const char* choices[3] = {h264 ? "h264_nvenc" : "hevc_nvenc", h264 ? "h264_vaapi" : "hevc_vaapi", h264 ? "libx264" : "libx265"};
+    for (const char* encoder : choices) {
         if (tryOpen(encoder, width, height, fps)) {
             name_ = encoder;
-            std::fprintf(stderr, "Remote desktop encoder: %s %dx%d %d fps\n", encoder, width, height, fps);
+            std::fprintf(stderr, "%s encoder: %s %dx%d %d fps\n", h264 ? "Web screen" : "Remote desktop", encoder, width, height, fps);
             return true;
         }
         close();
+        h264_ = h264;
     }
     return false;
 }
 
-bool HevcEncoder::openCuda(int width, int height, int fps, AVBufferRef* frames) {
+bool HevcEncoder::openCuda(int width, int height, int fps, AVBufferRef* frames, bool h264) {
     close();
-    if (frames != nullptr && tryOpen("hevc_nvenc", width, height, fps, frames)) {
-        name_ = "hevc_nvenc";
+    h264_ = h264;
+    const char* encoder = h264 ? "h264_nvenc" : "hevc_nvenc";
+    if (frames != nullptr && tryOpen(encoder, width, height, fps, frames)) {
+        name_ = encoder;
         cudaPool_ = frames->data;
-        std::fprintf(stderr, "Remote desktop encoder: hevc_nvenc from the graphics card %dx%d %d fps\n", width, height, fps);
+        std::fprintf(stderr, "%s encoder: %s from the graphics card %dx%d %d fps\n", h264 ? "Web screen" : "Remote desktop", encoder, width, height, fps);
         return true;
     }
     close();
@@ -105,19 +118,21 @@ bool HevcEncoder::tryOpen(const char* encoder, int width, int height, int fps, A
     if (codec == nullptr) {
         return false;
     }
-    const bool vaapi = std::string(encoder) == "hevc_vaapi";
-    const bool x265 = std::string(encoder) == "libx265";
+    const std::string encoderName(encoder);
+    const bool vaapi = encoderName.size() >= 6 && encoderName.substr(encoderName.size() - 6) == "_vaapi";
+    const bool x265 = encoderName == "libx265" || encoderName == "libx264";
+    const long bitrate = h264_ ? std::max(2'000'000L, static_cast<long>(static_cast<long long>(width) * height * fps * 0.064)) : kBitRate;
     codec_ = avcodec_alloc_context3(codec);
     codec_->width = width;
     codec_->height = height;
     codec_->time_base = AVRational{1, fps};
     codec_->framerate = AVRational{fps, 1};
-    codec_->bit_rate = kBitRate;
-    codec_->rc_max_rate = kBitRate;
-    codec_->rc_min_rate = kBitRate;
-    codec_->rc_buffer_size = static_cast<int>(kBitRate / fps);
-    codec_->gop_size = fps * 3600;
-    codec_->keyint_min = fps * 3600;
+    codec_->bit_rate = bitrate;
+    codec_->rc_max_rate = bitrate;
+    codec_->rc_min_rate = bitrate;
+    codec_->rc_buffer_size = static_cast<int>(bitrate / fps);
+    codec_->gop_size = h264_ ? fps * 2 : fps * 3600;
+    codec_->keyint_min = h264_ ? fps * 2 : fps * 3600;
     codec_->max_b_frames = 0;
     codec_->flags |= AV_CODEC_FLAG_LOW_DELAY;
     codec_->colorspace = AVCOL_SPC_BT709;
@@ -154,9 +169,10 @@ bool HevcEncoder::tryOpen(const char* encoder, int width, int height, int fps, A
         av_dict_set(&options, "tune", "zerolatency", 0);
         av_dict_set(&options, "forced-idr", "1", 0);
         char params[256];
+        const int gop = h264_ ? fps * 2 : fps * 3600;
         std::snprintf(params, sizeof params, "repeat-headers=1:bframes=0:scenecut=0:keyint=%d:min-keyint=%d:vbv-maxrate=%ld:vbv-bufsize=%ld:strict-cbr=1:log-level=error",
-            fps * 3600, fps * 3600, kBitRate / 1000, kBitRate / 1000 / fps);
-        av_dict_set(&options, "x265-params", params, 0);
+            gop, gop, bitrate / 1000, bitrate / 1000 / fps);
+        av_dict_set(&options, h264_ ? "x264-params" : "x265-params", params, 0);
     } else {
         codec_->pix_fmt = AV_PIX_FMT_NV12;
         if (cudaFrames != nullptr) {
@@ -292,15 +308,16 @@ std::vector<Bytes> HevcEncoder::send(AVFrame* input) {
         bool hasSets = false;
         Bytes sets;
         for (const auto& unit : nalUnits(access.data(), access.size())) {
-            const int type = nalType(unit);
-            if (type >= 32 && type <= 34) {
+            const int type = nalType(unit, h264_);
+            const bool isSet = h264_ ? (type == 7 || type == 8) : (type >= 32 && type <= 34);
+            if (isSet) {
                 hasSets = true;
                 sets.insert(sets.end(), unit.begin(), unit.end());
             }
         }
         if (hasSets) {
             parameterSets_ = sets;
-        } else if (hevcHasKeyframe(access) && !parameterSets_.empty()) {
+        } else if ((h264_ ? h264HasKeyframe(access) : hevcHasKeyframe(access)) && !parameterSets_.empty()) {
             access.insert(access.begin(), parameterSets_.begin(), parameterSets_.end());
         }
         out.push_back(std::move(access));

@@ -77,6 +77,8 @@ public:
     // Called on the core's media thread; the handler copies what it keeps.
     void setMediaHandler(MediaHandler handler);
     void deliverMedia(const NexusMediaC& event);
+    // Nexus Web browser camera and microphone arrive through the same media notices.
+    void setWebMediaHandler(MediaHandler handler);
     // The sound stream (Sound on phone) has its own handler; it is also called on the core's media thread.
     void setStreamHandler(MediaHandler handler);
 
@@ -106,6 +108,8 @@ public:
     bool onNetwork() const { return network_; }
     // What each confirmed device may do here (its page in Devices). Safe to read from any thread.
     bool allows(DevicePermissions::Kind kind, const QString& id) const { return permissions_.allows(kind, id.toStdString()); }
+    bool clipboardSync() const { return clipboardSync_.load(); }
+    void setClipboardSync(bool on) { clipboardSync_.store(on); }
     void setAllowed(DevicePermissions::Kind kind, const QString& id, bool allowed);
     QString trusting() const;
     QString trustStatus() const;
@@ -138,6 +142,10 @@ signals:
     void findPacket(QString hex);
     void dragFiles(QString peerId, QString dragId, QStringList paths);
     void featureArrived(QString peerId, QString feature, QString json);
+    void webScreen(QString json);
+    void webInput(QString json);
+    void webMedia(QString json);
+    void webSound(QString action);
     // A trusted device came onto the network.
     void deviceAppeared(QString peerId);
     void deviceDisconnected(QString peerId);
@@ -148,6 +156,7 @@ private:
     bool network_ = true;
     bool verbose_ = false;
     DevicePermissions permissions_;
+    std::atomic<bool> clipboardSync_{true};
     void savePermissions() const;
 
     void note(const QString& line);
@@ -173,6 +182,7 @@ private:
     bool logDirty_ = false;
     std::mutex mediaLock_;
     MediaHandler media_;
+    MediaHandler webMedia_;
     MediaHandler stream_;
     std::map<QString, std::pair<int, std::int64_t>> expected_;
 };

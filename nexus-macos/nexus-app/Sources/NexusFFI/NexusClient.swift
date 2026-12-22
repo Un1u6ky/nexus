@@ -88,6 +88,14 @@ public enum NexusEventModel: Sendable, Equatable {
     case deviceStatus(UUID, String, String, String, UInt64)
     /// A feature message from a trusted device: the device, the feature, and its JSON (protocol.md).
     case feature(UUID, String, String)
+    /// A browser asked for the screen: start, stop, keyframe, quality, or stats (JSON).
+    case webScreen(String)
+    /// A browser sent validated remote input (JSON).
+    case webInput(String)
+    /// A browser asked to accept or stop its camera/microphone as this computer's source (JSON).
+    case webMedia(String)
+    /// A browser asked to start or stop the computer's sound ("start" or "stop").
+    case webSound(String)
     case other
 }
 
@@ -229,11 +237,26 @@ private final class Deliveries: @unchecked Sendable {
     }
 }
 
+private final class WebPolicyBox: @unchecked Sendable {
+    let allows: @Sendable (Int32, UUID) -> Bool
+
+    init(_ allows: @escaping @Sendable (Int32, UUID) -> Bool) {
+        self.allows = allows
+    }
+}
+
+private let webPolicyCallback: @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<NexusUuid>?) -> Int32 = { context, kind, device in
+    guard let context, let device else { return 0 }
+    let box = Unmanaged<WebPolicyBox>.fromOpaque(context).takeUnretainedValue()
+    return box.allows(kind, UUID(uuid: device.pointee.bytes)) ? 1 : 0
+}
+
 public final class NexusClient: @unchecked Sendable {
     private var core: OpaquePointer?
     private let deliveries = Deliveries()
     /// The core's retain on `deliveries` while the callbacks are installed.
     private var installed: Unmanaged<Deliveries>?
+    private var webPolicy: Unmanaged<WebPolicyBox>?
     public var deliverOnMain: Bool {
         get { deliveries.deliverOnMain }
         set { deliveries.deliverOnMain = newValue }
@@ -307,9 +330,25 @@ public final class NexusClient: @unchecked Sendable {
         // Clearing a callback waits for its thread, so nothing uses `deliveries` from there after this.
         nexus_set_event_callback(core, nil, nil)
         nexus_set_media_callback(core, nil, nil)
+        nexus_web_set_policy(core, nil, nil)
         installed?.release()
         installed = nil
         nexus_core_destroy(core)
+        webPolicy?.release()
+        webPolicy = nil
+    }
+
+    /// Installs the app's clipboard and notification policy for Nexus Web. The closure may run on a core thread.
+    public func webSetPolicy(_ allows: (@Sendable (Int32, UUID) -> Bool)?) {
+        guard let core else { return }
+        nexus_web_set_policy(core, nil, nil)
+        webPolicy?.release()
+        webPolicy = nil
+        guard let allows else { return }
+        let box = WebPolicyBox(allows)
+        let pointer = Unmanaged.passRetained(box)
+        webPolicy = pointer
+        nexus_web_set_policy(core, webPolicyCallback, pointer.toOpaque())
     }
 
     public func devicePublicKey() throws -> Data {
@@ -844,10 +883,122 @@ public final class NexusClient: @unchecked Sendable {
             return .deviceStatus(device, copy(event.model), copy(event.system_name), copy(event.battery_state), percent)
         case NEXUS_EVENT_FEATURE:
             return .feature(device, name, message)
+        case NEXUS_EVENT_WEB_SCREEN:
+            return .webScreen(message)
+        case NEXUS_EVENT_WEB_INPUT:
+            return .webInput(message)
+        case NEXUS_EVENT_WEB_MEDIA:
+            return .webMedia(message)
+        case NEXUS_EVENT_WEB_SOUND:
+            return .webSound(message)
         case NEXUS_EVENT_ERROR:
             return .error(sanitized(message, fallback: String(localized: "Something went wrong.")))
         default:
             return .other
+        }
+    }
+
+    /// The local Nexus Web server: off by default, started only when the person turns it on.
+    public func webStatus() -> NexusWebStatus? {
+        guard let core, let pointer = nexus_web_status(core) else { return nil }
+        defer { nexus_string_free(pointer) }
+        return try? JSONDecoder().decode(NexusWebStatus.self, from: Data(String(cString: pointer).utf8))
+    }
+
+    /// Starts the server. Ports 0 keep the saved or default port; the choice is saved by the core.
+    public func webStart(httpsPort: UInt16 = 0, bootstrapPort: UInt16 = 0, advertise: Bool = true) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        try check(nexus_web_start(core, httpsPort, bootstrapPort, advertise ? 1 : 0))
+    }
+
+    /// Starts Nexus Web only when the person left it on before quitting.
+    public func webAutostart() throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        try check(nexus_web_autostart(core))
+    }
+
+    public func webStop() throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        try check(nexus_web_stop(core))
+    }
+
+    public func webRotateCode() -> NexusWebStatus? {
+        guard let core, let pointer = nexus_web_rotate_code(core) else { return nil }
+        defer { nexus_string_free(pointer) }
+        return try? JSONDecoder().decode(NexusWebStatus.self, from: Data(String(cString: pointer).utf8))
+    }
+
+    public func webSetPermission(_ id: UUID, name: String, allowed: Bool) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        var device = NexusUuid(bytes: id.uuid)
+        try check(nexus_web_set_permission(core, &device, name, allowed ? 1 : 0))
+    }
+
+    public func webDisconnect(_ id: UUID) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        var device = NexusUuid(bytes: id.uuid)
+        try check(nexus_web_disconnect(core, &device))
+    }
+
+    public func webRevoke(_ id: UUID) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        var device = NexusUuid(bytes: id.uuid)
+        try check(nexus_web_revoke(core, &device))
+    }
+
+    /// Stops the browser camera/microphone source and browser sound from the native Nexus Web panel.
+    public func webStopBrowserMedia() throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        try check(nexus_web_stop_browser_media(core))
+    }
+
+    /// Sends one compressed H.264 Annex-B screen frame to Nexus Web browser viewers.
+    public func webScreenFrame(data: Data, timestampUs: UInt64, keyframe: Bool, width: UInt16, height: UInt16, fps: UInt16) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        guard !data.isEmpty else { throw NexusError.invalidArgument("The screen frame is empty.") }
+        let result = data.withUnsafeBytes { raw in
+            nexus_web_screen_frame(core, raw.bindMemory(to: UInt8.self).baseAddress, data.count, timestampUs, keyframe ? 1 : 0, width, height, fps)
+        }
+        try check(result)
+    }
+
+    /// One PCM block of the browser microphone: Int16 mono 48 kHz.
+    public func webMicrophone(timestampUs: UInt64, data: Data) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        guard !data.isEmpty else { throw NexusError.invalidArgument("The microphone block is empty.") }
+        let result = data.withUnsafeBytes { raw in
+            nexus_web_microphone(core, timestampUs, raw.bindMemory(to: UInt8.self).baseAddress, data.count)
+        }
+        try check(result)
+    }
+
+    /// One compressed H.264 Annex-B frame of the browser camera.
+    public func webCameraFrame(data: Data, timestampUs: UInt64, keyframe: Bool, width: UInt16, height: UInt16) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        guard !data.isEmpty else { throw NexusError.invalidArgument("The camera frame is empty.") }
+        let result = data.withUnsafeBytes { raw in
+            nexus_web_camera_frame(core, timestampUs, keyframe ? 1 : 0, width, height, raw.bindMemory(to: UInt8.self).baseAddress, data.count)
+        }
+        try check(result)
+    }
+
+    /// One block of this computer's sound: Int16 stereo 48 kHz, for browsers listening to it.
+    public func webSoundAudio(timestampUs: UInt64, data: Data) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not start.")) }
+        guard !data.isEmpty else { throw NexusError.invalidArgument("The sound block is empty.") }
+        let result = data.withUnsafeBytes { raw in
+            nexus_web_sound_audio(core, timestampUs, raw.bindMemory(to: UInt8.self).baseAddress, data.count)
+        }
+        try check(result)
+    }
+
+    /// Tells connected browsers why the screen or remote control could not start.
+    public func webReportError(code: String, message: String) throws {
+        guard let core else { return }
+        try code.withCString { codePointer in
+            try message.withCString { messagePointer in
+                try check(nexus_web_report_error(core, codePointer, messagePointer))
+            }
         }
     }
 

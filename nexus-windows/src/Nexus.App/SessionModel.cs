@@ -6,11 +6,12 @@ using Nexus.FindDevice;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
 using Nexus.Protocol;
+using Nexus.Web;
 using System.Collections.ObjectModel;
 
 namespace Nexus.App;
 
-public sealed class SessionModel : IDisposable
+public sealed class SessionModel : IDisposable, IWebBackend
 {
     readonly Microsoft.UI.Dispatching.DispatcherQueue dispatcher;
     readonly object gate = new();
@@ -33,6 +34,11 @@ public sealed class SessionModel : IDisposable
     }
 
     public ObservableCollection<NearbyDevice> Devices { get; } = new();
+    /// The app's clipboard/notification policy for Nexus Web, read on a core thread.
+    public Func<int, Guid, bool>? WebPolicy { get; set; }
+    /// Nexus Web screen, input, media, and sound events from the core. Comes on the core's thread.
+    public Action<NexusEvent>? WebEvent { get; set; }
+    public volatile bool WebClipboardEnabled = true;
     public ObservableCollection<TrustedDeviceRecord> Trusted { get; } = new();
     public ObservableCollection<FindPeer> FindPeers { get; } = new();
     public bool DevicePageOpen { get; set; }
@@ -329,6 +335,10 @@ public sealed class SessionModel : IDisposable
             Directory.CreateDirectory(save);
             dataDirectory = data;
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
+            if (WebPolicy is { } policy)
+            {
+                core.WebSetPolicy(policy);
+            }
             details = new DeviceDetailStore(data);
             // "camera" and "microphone": this PC can send its own camera and microphone to a trusted computer,
             // which is how the Media pages of the other computer tell this PC apart from one that cannot.
@@ -747,6 +757,140 @@ public sealed class SessionModel : IDisposable
         Refresh();
     }
 
+    /// Nexus Web: the core owns the local server; the window reads its JSON status and sends the person's choices.
+    string IWebBackend.Status() => client?.WebStatus() ?? "";
+
+    void IWebBackend.Start(ushort httpsPort, ushort bootstrapPort, bool advertise)
+    {
+        try
+        {
+            RequireClient().WebStart(httpsPort, bootstrapPort, advertise);
+        }
+        catch (NexusException error)
+        {
+            throw new WebOperationException(error.UserMessage);
+        }
+    }
+
+    void IWebBackend.Autostart()
+    {
+        try
+        {
+            RequireClient().WebAutostart();
+        }
+        catch (NexusException error)
+        {
+            throw new WebOperationException(error.UserMessage);
+        }
+    }
+
+    void IWebBackend.Stop()
+    {
+        try
+        {
+            RequireClient().WebStop();
+        }
+        catch (NexusException error)
+        {
+            throw new WebOperationException(error.UserMessage);
+        }
+    }
+
+    string IWebBackend.RotateCode()
+    {
+        try
+        {
+            return RequireClient().WebRotateCode();
+        }
+        catch (NexusException error)
+        {
+            throw new WebOperationException(error.UserMessage);
+        }
+    }
+
+    void IWebBackend.SetPermission(Guid deviceId, string name, bool allowed)
+    {
+        try
+        {
+            RequireClient().WebSetPermission(deviceId, name, allowed);
+        }
+        catch (NexusException error)
+        {
+            throw new WebOperationException(error.UserMessage);
+        }
+    }
+
+    void IWebBackend.Disconnect(Guid deviceId)
+    {
+        try
+        {
+            RequireClient().WebDisconnect(deviceId);
+        }
+        catch (NexusException error)
+        {
+            throw new WebOperationException(error.UserMessage);
+        }
+    }
+
+    void IWebBackend.Revoke(Guid deviceId)
+    {
+        try
+        {
+            RequireClient().WebRevoke(deviceId);
+        }
+        catch (NexusException error)
+        {
+            throw new WebOperationException(error.UserMessage);
+        }
+    }
+
+    void IWebBackend.StopBrowserMedia()
+    {
+        try
+        {
+            RequireClient().WebStopBrowserMedia();
+        }
+        catch (NexusException error)
+        {
+            throw new WebOperationException(error.UserMessage);
+        }
+    }
+
+    public void WebScreenFrame(byte[] bytes, ulong timestampUs, bool keyframe, ushort width, ushort height, ushort fps)
+    {
+        try
+        {
+            client?.WebScreenFrame(bytes, timestampUs, keyframe, width, height, fps);
+        }
+        catch (NexusException)
+        {
+        }
+    }
+
+    public void WebSoundAudio(ulong timestampUs, byte[] bytes)
+    {
+        try
+        {
+            client?.WebSoundAudio(timestampUs, bytes);
+        }
+        catch (NexusException)
+        {
+        }
+    }
+
+    public void WebReportError(string code, string message)
+    {
+        try
+        {
+            client?.WebReportError(code, message);
+        }
+        catch (NexusException)
+        {
+        }
+    }
+
+    NexusClient RequireClient() => client ?? throw new WebOperationException("Nexus is not running.");
+
     public void Dispose()
     {
         if (disposed)
@@ -789,6 +933,9 @@ public sealed class SessionModel : IDisposable
                 break;
             case NexusEvent.Feature feature when feature.Json.Length > 0:
                 FeatureArrived?.Invoke(feature.PeerId, feature.Name, feature.Json);
+                break;
+            case NexusEvent.WebScreen or NexusEvent.WebInput or NexusEvent.WebMedia or NexusEvent.WebSound:
+                WebEvent?.Invoke(ev);
                 break;
             case NexusEvent.DeviceLost lost:
                 Detail("[DISCOVERY] a device left");

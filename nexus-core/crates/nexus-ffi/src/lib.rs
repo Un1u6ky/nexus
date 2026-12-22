@@ -29,6 +29,9 @@ use nexus_core::{MediaNotice, NexusError, NexusEvent, NexusNode, NodeConfig, Sig
 mod direct;
 mod pointer;
 mod update;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod web;
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub const NEXUS_OK: i32 = 0;
@@ -65,6 +68,14 @@ pub const NEXUS_EVENT_FEATURE: i32 = 19;
 pub const NEXUS_EVENT_PAIRING_CODE: i32 = 20;
 /// A pairing ended without trust. Hide the code.
 pub const NEXUS_EVENT_PAIRING_REJECTED: i32 = 21;
+/// A browser asked for the screen (start, stop, keyframe, quality, stats). `message` is JSON.
+pub const NEXUS_EVENT_WEB_SCREEN: i32 = 22;
+/// A browser sent remote input. `message` is the validated JSON (see Nexus Web).
+pub const NEXUS_EVENT_WEB_INPUT: i32 = 23;
+/// A browser asked to start or stop its camera and microphone as this computer's source.
+pub const NEXUS_EVENT_WEB_MEDIA: i32 = 25;
+/// A browser asked to start or stop the computer's sound stream. `message` is `start` or `stop`.
+pub const NEXUS_EVENT_WEB_SOUND: i32 = 26;
 
 #[repr(C)]
 pub struct NexusResult {
@@ -179,9 +190,94 @@ pub struct NexusMediaC {
 pub type NexusMediaCallback = Option<unsafe extern "C" fn(*const NexusMediaC, *mut c_void)>;
 
 pub struct NexusCore {
-    node: NexusNode,
+    node: Arc<NexusNode>,
+    /// Fans the node's events and media out to the app callbacks and the open browser sessions.
+    bridge: Arc<BridgeHub>,
     worker: Mutex<Option<Worker>>,
     media_worker: Mutex<Option<MediaWorker>>,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    web: Mutex<Option<nexus_web::WebServer>>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[derive(Clone, Copy)]
+pub(crate) struct PolicyCallback {
+    pub(crate) function: unsafe extern "C" fn(*mut c_void, i32, *const NexusUuid) -> i32,
+    pub(crate) context: *mut c_void,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+unsafe impl Send for PolicyCallback {}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+unsafe impl Sync for PolicyCallback {}
+
+/// The node keeps one event hook and one media hook for the life of the core; the consumers
+/// (the app callbacks, Nexus Web) come and go. The web queue is bounded in `nexus-web`.
+#[derive(Default)]
+struct BridgeHub {
+    event_callback: Mutex<Option<Sender<NexusEvent>>>,
+    media_callback: Mutex<Option<std::sync::mpsc::SyncSender<MediaNotice>>>,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    web: Mutex<Option<nexus_web::WebEventSink>>,
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    web_policy: Mutex<Option<PolicyCallback>>,
+}
+
+impl BridgeHub {
+    fn publish_event(&self, event: NexusEvent) {
+        // Web gets the event first: it may hard-link a clipboard image before the app removes the original.
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            let web = self.web.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if let Some(sink) = web {
+                sink.publish(&event);
+            }
+        }
+        let callback = self.event_callback.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(sender) = callback {
+            let _ = sender.send(event);
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    fn web_allows(&self, kind: nexus_web::WebPolicyKind, device: Uuid) -> bool {
+        let callback = *self.web_policy.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(callback) = callback else {
+            return true;
+        };
+        let uuid = NexusUuid { bytes: device.into_bytes() };
+        (unsafe { (callback.function)(callback.context, kind as i32, &uuid) }) != 0
+    }
+
+    /// Sends a media notice only to the app, not back to browsers (browser camera and microphone uploads).
+    fn publish_media_app(&self, notice: MediaNotice) {
+        let callback = self.media_callback.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(sender) = callback {
+            match sender.try_send(notice) {
+                Ok(()) => {}
+                Err(std::sync::mpsc::TrySendError::Full(notice)) => {
+                    if matches!(notice, MediaNotice::Stopped { .. } | MediaNotice::Opened { .. } | MediaNotice::Ready { .. } | MediaNotice::KeyframeWanted | MediaNotice::StreamOpened { .. } | MediaNotice::StreamStopped { .. }) {
+                        let _ = sender.send(notice);
+                    }
+                }
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {}
+            }
+        }
+    }
+
+    /// The app's media queue drops stale frames when it is full, as it always did; start and stop
+    /// notices wait instead, so the state is never lost.
+    fn publish_media(&self, notice: MediaNotice) {
+        self.publish_media_app(notice.clone());
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            let web = self.web.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if let Some(sink) = web {
+                sink.publish_media(&notice);
+            }
+        }
+    }
 }
 
 /// What an export returns when the core panicked inside it. A panic must not cross into C, Swift, C#, or Kotlin:
@@ -344,6 +440,10 @@ fn event_kind(event: &NexusEvent) -> i32 {
         NexusEvent::DragFilesReady { .. } => NEXUS_EVENT_DRAG_FILES,
         NexusEvent::FindReceived { .. } => NEXUS_EVENT_FIND,
         NexusEvent::FeatureReceived { .. } => NEXUS_EVENT_FEATURE,
+        NexusEvent::WebScreen { .. } => NEXUS_EVENT_WEB_SCREEN,
+        NexusEvent::WebInput { .. } => NEXUS_EVENT_WEB_INPUT,
+        NexusEvent::WebMedia { .. } => NEXUS_EVENT_WEB_MEDIA,
+        NexusEvent::WebSound { .. } => NEXUS_EVENT_WEB_SOUND,
         _ => NEXUS_EVENT_OTHER,
     }
 }
@@ -399,6 +499,12 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         NexusEvent::FeatureReceived { device_id, feature, json } => {
             (*device_id, Uuid::nil(), feature.clone(), String::new(), String::new(), String::new(), json.clone(), 0, 0, 0, -1)
         }
+        NexusEvent::WebScreen { json } | NexusEvent::WebInput { json } | NexusEvent::WebMedia { json } => {
+            (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), json.clone(), 0, 0, 0, -1)
+        }
+        NexusEvent::WebSound { action } => {
+            (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), action.clone(), 0, 0, 0, -1)
+        }
         NexusEvent::DragFilesReady { device_id, drag_id, paths } => {
             (*device_id, *drag_id, String::new(), String::new(), String::new(), String::new(), paths.join("\n"), 0, 0, 0, -1)
         }
@@ -441,7 +547,7 @@ fn deliver(callback: &Callback, event: NexusEvent) {
 
 impl NexusCore {
     fn clear_callback(&self) {
-        self.node.set_event_hook(None);
+        self.bridge.event_callback.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(worker) = self.worker.lock().unwrap_or_else(PoisonError::into_inner).take() {
             drop(worker.tx);
             let _ = worker.handle.join();
@@ -475,10 +581,18 @@ pub unsafe extern "C" fn nexus_core_create(
             // The app gets each event through its callback; the core keeps no copy of them.
             config.keep_history = false;
             let node = NexusNode::open(config)?;
+            let bridge = Arc::new(BridgeHub::default());
+            let hook = Arc::clone(&bridge);
+            let media_hook = Arc::clone(&bridge);
+            node.set_event_hook(Some(Arc::new(move |event| hook.publish_event(event))));
+            node.set_media_hook(Some(Arc::new(move |notice| media_hook.publish_media(notice))));
             Ok::<Box<NexusCore>, NexusError>(Box::new(NexusCore {
-                node,
+                node: Arc::new(node),
+                bridge,
                 worker: Mutex::new(None),
                 media_worker: Mutex::new(None),
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                web: Mutex::new(None),
             }))
         });
         match created {
@@ -486,6 +600,19 @@ pub unsafe extern "C" fn nexus_core_create(
             _ => ptr::null_mut(),
         }
     })
+}
+
+impl Drop for NexusCore {
+    fn drop(&mut self) {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            // Break the bridge/web/node reference cycle before the fields drop, and stop the server so the
+            // node's own Drop stops the runtime and closes its listening sockets.
+            self.bridge.web.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let _ = self.web.lock().unwrap_or_else(PoisonError::into_inner).take();
+            self.bridge.web_policy.lock().unwrap_or_else(PoisonError::into_inner).take();
+        }
+    }
 }
 
 /// # Safety
@@ -602,10 +729,7 @@ pub unsafe extern "C" fn nexus_set_event_callback(core: *mut NexusCore, callback
             return;
         };
         let (tx, rx) = mpsc::channel();
-        let hook_tx = tx.clone();
-        core.node.set_event_hook(Some(std::sync::Arc::new(move |event| {
-            let _ = hook_tx.send(event);
-        })));
+        *core.bridge.event_callback.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx.clone());
         let callback = Callback { function, user_data };
         let handle = std::thread::spawn(move || {
             while let Ok(event) = rx.recv() {
@@ -655,7 +779,7 @@ fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
 
 impl NexusCore {
     fn clear_media_callback(&self) {
-        self.node.set_media_hook(None);
+        self.bridge.media_callback.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(worker) = self.media_worker.lock().unwrap_or_else(PoisonError::into_inner).take() {
             let _ = worker.handle.join();
         }
@@ -677,17 +801,7 @@ pub unsafe extern "C" fn nexus_set_media_callback(core: *mut NexusCore, callback
             return;
         };
         let (tx, rx) = std::sync::mpsc::sync_channel(8);
-        core.node.set_media_hook(Some(std::sync::Arc::new(move |notice| {
-            match tx.try_send(notice) {
-                Ok(()) => {}
-                Err(std::sync::mpsc::TrySendError::Full(notice)) => {
-                    if matches!(notice, MediaNotice::Stopped { .. } | MediaNotice::Opened { .. } | MediaNotice::Ready { .. } | MediaNotice::KeyframeWanted | MediaNotice::StreamOpened { .. } | MediaNotice::StreamStopped { .. }) {
-                        let _ = tx.send(notice);
-                    }
-                }
-                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {}
-            }
-        })));
+        *core.bridge.media_callback.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
         let callback = MediaCallback { function, user_data };
         let handle = std::thread::spawn(move || {
             while let Ok(notice) = rx.recv() {

@@ -101,6 +101,18 @@ void AudioPage::select(const QString& id) {
     }
 }
 
+void AudioPage::pushWebMicrophone(const std::int16_t* samples, std::size_t count) {
+    if (microphone_ && microphone_->isOpen()) {
+        microphone_->push(samples, count);
+    }
+}
+
+void AudioPage::resetWebMicrophone() {
+    if (microphone_) {
+        microphone_->reset();
+    }
+}
+
 void AudioPage::render() {
     const QString& connection = media_->audioConnection;
     const bool sending = media_->sendingMicrophone();

@@ -254,6 +254,10 @@ public sealed class MediaStreamingModel : IDisposable
     bool muteHere;
     /// True once the capture runs, so the switch can mute and unmute a stream that already plays.
     bool capturing;
+    bool starting;
+    readonly object webGate = new();
+    Action<ulong, byte[], int>? webSend;
+    Action<string>? webFailed;
 
     public MediaStreamingModel(string? dataDirectory = null)
     {
@@ -266,7 +270,19 @@ public sealed class MediaStreamingModel : IDisposable
         {
         }
 
-        capture.OnSamples = (time, data, length) => SendSamples?.Invoke(time, data, length);
+        capture.OnSamples = (time, data, length) =>
+        {
+            if (Playing is not null)
+            {
+                SendSamples?.Invoke(time, data, length);
+            }
+            Action<ulong, byte[], int>? web;
+            lock (webGate)
+            {
+                web = webSend;
+            }
+            web?.Invoke(time, data, length);
+        };
         capture.OnStop = reason => Post(() => Ended(reason));
     }
 
@@ -338,47 +354,139 @@ public sealed class MediaStreamingModel : IDisposable
         Playing = phone;
         Status = "Starting…";
         Changed?.Invoke();
+        if (capturing)
+        {
+            ApplyMute();
+            Changed?.Invoke();
+            return;
+        }
+        await StartCaptureAsync();
+    }
+
+    /// Adds a browser as a listener to this PC's sound capture, sharing it with a phone stream when one runs.
+    public void StartWebSound(Action<ulong, byte[], int> send, Action<string> failed)
+    {
+        lock (webGate)
+        {
+            webSend = send;
+            webFailed = failed;
+        }
+        if (capturing || starting)
+        {
+            return;
+        }
+        _ = StartCaptureAsync();
+    }
+
+    /// Removes the browser listener; the capture stays for a phone and stops otherwise.
+    public void StopWebSound()
+    {
+        lock (webGate)
+        {
+            webSend = null;
+            webFailed = null;
+        }
+        if (Playing is null)
+        {
+            starting = false;
+            if (capturing || capture.ExcludesNexus || capture.OnSamples is not null)
+            {
+                capture.Stop();
+            }
+            capturing = false;
+            ApplyMute();
+            Changed?.Invoke();
+        }
+    }
+
+    async Task StartCaptureAsync()
+    {
+        if (capturing || starting)
+        {
+            return;
+        }
+        starting = true;
         try
         {
             await capture.StartAsync();
+            capturing = true;
             Status = capture.ExcludesNexus ? null : "This Windows sends all of its sound, Nexus's own sounds too.";
-            capturing = Playing is not null;
             ApplyMute();
         }
         catch (Exception)
         {
-            Close?.Invoke();
-            Ended("Windows did not start sound capture.");
+            starting = false;
+            capturing = false;
+            if (Playing is not null)
+            {
+                Close?.Invoke();
+                Playing = null;
+                Status = "Windows did not start sound capture.";
+                ApplyMute();
+            }
+            Action<string>? failed;
+            lock (webGate)
+            {
+                failed = webFailed;
+                webSend = null;
+                webFailed = null;
+            }
+            failed?.Invoke("Windows did not start sound capture.");
         }
-
+        finally
+        {
+            starting = false;
+        }
         Changed?.Invoke();
     }
 
     public void Stop()
     {
-        capture.Stop();
         Close?.Invoke();
-        Ended(null);
+        var hadPhone = Playing is not null;
+        Playing = null;
+        Status = null;
+        bool webActive;
+        lock (webGate)
+        {
+            webActive = webSend is not null;
+        }
+        if (!webActive)
+        {
+            capture.Stop();
+            capturing = false;
+            starting = false;
+        }
+        if (hadPhone)
+        {
+            ApplyMute();
+        }
+        Changed?.Invoke();
     }
 
-    /// The stream ended, here or on the phone.
+    /// The capture ended unexpectedly, here or on the phone, or failed.
     public void Ended(string? reason)
     {
-        if (Playing is null)
-        {
-            return;
-        }
-
         capture.Stop();
-        Playing = null;
         capturing = false;
-        ApplyMute();
-
-        if (reason is not null && reason != "stop")
+        starting = false;
+        if (Playing is not null)
         {
-            Status = reason;
+            Playing = null;
+            ApplyMute();
+            if (reason is not null && reason != "stop")
+            {
+                Status = reason;
+            }
         }
-
+        Action<string>? failed;
+        lock (webGate)
+        {
+            failed = webFailed;
+            webSend = null;
+            webFailed = null;
+        }
+        failed?.Invoke(reason ?? "stop");
         Changed?.Invoke();
     }
 

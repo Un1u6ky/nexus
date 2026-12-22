@@ -9,6 +9,7 @@ using Nexus.Calendar;
 using Nexus.Contacts;
 using Nexus.Localization;
 using Nexus.Messages;
+using Nexus.Pairing;
 using Nexus.Protocol;
 using Nexus.RemoteAudio;
 using Windows.Storage.Streams;
@@ -33,6 +34,12 @@ public sealed partial class MainWindow
     private void LoadFeatures()
     {
         hub = new FeatureHub(model, DispatcherQueue);
+        model.WebPolicy = (kind, id) => kind switch
+        {
+            1 => model.WebClipboardEnabled && hub.Permissions.Allows(DevicePermissions.Kind.Clipboard, id),
+            2 => hub.Permissions.Allows(DevicePermissions.Kind.Notifications, id),
+            _ => true,
+        };
         hub.Changed += RenderFeaturesSoon;
         hub.Handoff.Changed += RenderFeaturesSoon;
         hub.Calls.Changed += RenderFeaturesSoon;

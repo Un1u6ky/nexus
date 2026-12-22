@@ -131,12 +131,16 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += HideToTray;
         Closed += (_, _) =>
         {
+            webTimer?.Stop();
+            StopWeb();
             logWindow?.Close();
             tray?.Dispose();
             desktop.Dispose();
             display.Dispose();
             clipboard.Dispose();
             pointer.Dispose();
+            webRuntime?.Dispose();
+            webRuntime = null;
             phone.Dispose();
             camera.Dispose();
             wifi.Dispose();
@@ -180,10 +184,12 @@ public sealed partial class MainWindow : Window
         LoadKeyboardSwitch();
         LoadPaneWidth();
         LoadFeatures();
+        webRuntime = new WebRuntime(model, hub, DispatcherQueue);
         // After LoadFeatures: the pointer's place travels in the feature hub's presence message.
         LoadPointerSide();
         LoadPhoneNotifications();
         LoadShell();
+        LoadWeb();
         BuildLevelBlocks();
         UiText.Attach(Root);
         FindTone.Changed += () => DispatcherQueue.TryEnqueue(ShowFindPlaying);
@@ -346,6 +352,7 @@ public sealed partial class MainWindow : Window
     private async Task StartCore()
     {
         await model.StartAsync();
+        StartWeb();
         hub.Start();
         desktop.Browse(model.LocalId == Guid.Empty ? null : model.LocalId);
         display.Desktop.Browse(model.LocalId == Guid.Empty ? null : model.LocalId);
@@ -440,6 +447,9 @@ public sealed partial class MainWindow : Window
                 SettingsDeviceName.Text = model.DeviceName;
                 RefreshSaveFolder();
                 break;
+            case "web":
+                RenderWebSettings();
+                break;
         }
 
         RenderPhoneNotifications();
@@ -477,6 +487,7 @@ public sealed partial class MainWindow : Window
         MediaDetail.Visibility = When(mode is "sound" or "camera" or "microphone");
         DataDetail.Visibility = When(mode is "photos" or "contacts" or "calendar");
         SettingsDetail.Visibility = When(mode == "settings");
+        WebDetail.Visibility = When(mode == "web");
         if (mode == "desktop" && !monitorsFilled)
         {
             monitorsFilled = true;
@@ -1439,6 +1450,7 @@ public sealed partial class MainWindow : Window
 
     private void ClipboardEnabledChanged(object sender, RoutedEventArgs e)
     {
+        model.WebClipboardEnabled = ClipboardEnabled.IsOn;
         if (!windowReady)
         {
             return;
@@ -1537,6 +1549,8 @@ public sealed partial class MainWindow : Window
         catch (Exception)
         {
         }
+
+        model.WebClipboardEnabled = ClipboardEnabled.IsOn;
     }
 
     private void SaveClipboardSwitch()

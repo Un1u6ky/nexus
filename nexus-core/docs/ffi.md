@@ -147,6 +147,33 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 Отказ приходит как `NEXUS_PROTOCOL` (подпись, список, несовпадение файла) или `NEXUS_IO` (файл не прочитался) с одним английским предложением в `message`, без префикса: приложения переводят его как ключ («The update list is not signed by the Nexus release key.», «The update list could not be read.», «The downloaded file does not match the signed update list.», «The downloaded file could not be read.»).
 
+### Nexus Web
+
+Функции `nexus_web_*` есть только на macOS, Windows и Linux; на iPhone и Android их нет в сборке, а заголовок помечает их как часть настольных приложений. Сервер выключен по умолчанию, пока приложение не вызовет `nexus_web_start` или `nexus_web_autostart`.
+
+- `nexus_web_set_policy(core, callback, context)` задаёт политику приложения для Web: `callback(context, kind, device)` возвращает ненулевое значение, если разрешено; `kind` `1` — буфер обмена (глобальный выключатель и разрешение Shared clipboard устройства), `2` — уведомления (разрешение устройства). `device` — 16 байт UUID другого устройства. Политика проверяется для входящих событий буфера/уведомлений и для отправки буфера устройству; `NULL` разрешает всё. Вызывать до `nexus_web_start`; контекст должен жить, пока жив сервер.
+- `nexus_web_start(core, https_port, bootstrap_port, advertise)` запускает локальный сервер. Порт `0` берёт сохранённый или стандартный (`47624` для HTTPS, `47625` для bootstrap); одинаковые ненулевые порты — ошибка. `advertise != 0` публикует `_nexus-web._tcp` в mDNS. Выбор и порты сохраняются в `web/preferences.json` каталога данных узла. Повторный вызов при уже запущенном сервере ничего не меняет.
+- `nexus_web_autostart(core)` запускает сервер, только если он был оставлен включённым в прошлый раз.
+- `nexus_web_stop(core)` останавливает сервер, закрывает сессии и запоминает, что Nexus Web выключен.
+- `nexus_web_status(core)` возвращает UTF-8 JSON (освобождать `nexus_string_free`): `enabled`, `preferred`, `url`, `urls`, `bootstrapUrl`, `httpsPort`, `bootstrapPort`, `pairingCode`, `pairingCodeExpiresUnix`, `qrSvg`, `qrMatrix`, `certificateFingerprint`, `hostname`, `browsers`, `activity`. `activity` — объект `{screen, screenViewers, screenFps, screenFrames, screenDropped, input, inputDropped, camera, microphone, sound, mediaAudioBlocks, mediaVideoFrames, mediaVideoDropped}`: что браузеры делают с компьютером сейчас и счётчики для нативного окна. `qrMatrix` — модули QR-кода строками из `0` и `1` без тихой зоны, чтобы окно нарисовало QR само; `qrSvg` — тот же код в SVG. `browsers` — массив объектов `{deviceId, name, platform, connected, activeSessions, createdUnix, lastSeenUnix, permissions}`, где `permissions` — девять булевых полей `deviceInfo`, `files`, `clipboard`, `handoff`, `screen`, `remoteInput`, `media`, `notifications`, `deviceControl`. `preferred` — было ли включение сохранено, даже когда сервер сейчас остановлен; у выключенного сервера адреса, код и QR пустые, порты `0`.
+- `nexus_web_rotate_code(core)` заменяет одноразовый код сопряжения и возвращает новый статус JSON; если сервер выключен — `NULL`.
+- `nexus_web_set_permission(core, device, name, allowed)` меняет одно разрешение сопряжённого браузера. `name`: `device-info`, `files`, `clipboard`, `handoff`, `screen`, `remote-input`, `media`, `notifications`, `device-control`. Изменение сразу приходит открытому браузеру по WSS.
+- `nexus_web_disconnect(core, device)` закрывает все сессии браузера, сохраняя его доверие: браузер сможет переподключиться со своим сохранённым credential.
+- `nexus_web_revoke(core, device)` навсегда удаляет браузер: сессии закрываются, сохранённый credential перестаёт работать.
+
+
+Остальные функции и события Nexus Web:
+
+- `nexus_web_screen_frame(core, data, len, timestamp_us, keyframe, width, height, fps)` отдаёт один сжатый H.264 Annex-B кадр экрана (до 4 МБ, `timestamp_us` — микросекунды Unix). Ядро строит avcC из SPS/PPS и AVCC-юниты общим кодом с камерой и кладёт их в очередь каждого зрителя не больше чем из 4 кадров. `NEXUS_INVALID_ARGUMENT` — сервер выключен, пустой кадр, больше 4 МБ или нулевой размер; `NEXUS_IO` — кадр не удалось поставить в очередь.
+- `nexus_web_microphone(core, timestamp_us, data, len)` принимает PCM микрофона браузера: Int16 моно 48 кГц, не больше 64 КБ (ровно 20 мс — 1920 байт). Блок уходит приложению как `NEXUS_MEDIA_AUDIO`; ошибка — `NEXUS_INVALID_ARGUMENT`.
+- `nexus_web_camera_frame(core, timestamp_us, keyframe, width, height, data, len)` принимает H.264 Annex-B камеры браузера: до 2 МБ, до 1920×1080. Кадр уходит приложению как `NEXUS_MEDIA_VIDEO`.
+- `nexus_web_sound_audio(core, timestamp_us, data, len)` отдаёт блок системного звука для слушающих браузеров: Int16 стерео 48 кГц, до 1 МБ; сервер копирует блок в очередь каждой слушающей сессии (256 сообщений, видео — 4 кадра, старые кадры отбрасываются).
+- `nexus_web_report_error(core, code, message)` сообщает открытым браузерам причину отказа: `permission`, `session`, `core`, `too_many`, `no_accessibility`, `no_screen_recording`, `media_busy`, `no_encoder`, `no_capture`.
+- `nexus_web_stop_browser_media(core)` останавливает веб-источник камеры/микрофона и захват звука для браузеров из нативного окна.
+- События: `NEXUS_EVENT_WEB_SCREEN` (`22`, `message` — JSON управления экраном: `start`, `stop`, `keyframe`, `quality`, `stats`), `NEXUS_EVENT_WEB_INPUT` (`23`, `message` — проверенный JSON `control`/`pointer`/`key`), `NEXUS_EVENT_WEB_MEDIA` (`25`, `message` — `{"camera":true,"microphone":true}` или `false`), `NEXUS_EVENT_WEB_SOUND` (`26`, `message` — `start` или `stop`). У всех `device_id` нулевой.
+
+Ошибки — `NEXUS_INVALID_ARGUMENT` (нулевой указатель, неизвестное разрешение, неизвестный браузер, сервер выключен для операций с браузерами, одинаковые порты) или `NEXUS_IO` (порт занят, не удалось сохранить состояние, mDNS без LAN-адреса). Указатель `device` — 16 байт UUID, как у остальных функций с `NexusUuid`.
+
 ## English
 
 `include/nexus.h` and the `nexus-ffi` crate are the core's boundary. `nexus-macos` and `nexus-ios` call it from Swift, `nexus-windows` from C#, `nexus-android` from Kotlin through JNI. The ABI itself is checked by the `nexus-ffi` Rust tests and by the `tests/ffi-harness` program. On the Mac and Linux `cc` builds it and links the static library; on Windows Visual Studio's `cl.exe` links it with `nexus_ffi.dll` through its import library, as the C# app uses it.
@@ -281,6 +308,33 @@ The roles are not tied to the OS: whoever called `nexus_stream_open` sends, and 
 `nexus_forget_identity(data_dir)`, called when uninstalling from Settings, forgets this device: it removes the device key (the keychain on the Mac and the iPhone; on Windows the DPAPI-sealed key is inside `identity.json`), `identity.json`, and the trust list (`trust.json`, a set-aside `trust-unreadable-*.json`, and their `.tmp`) in `data_dir`. Other files in the folder stay. Every core on that folder must be destroyed first (`nexus_core_destroy`). A folder without these files is not an error. A key sealed by the app's own store (`nexus_set_key_store`) is the app's to remove: Linux clears the items of the `org.nexus.DeviceKey` schema in the Secret Service.
 
 On the receiving side the notices come into the same callback as for the camera: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`, and the sender’s 16 UUID bytes in `bytes`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`), and `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` is the reason). On the sending side only `STREAM_STOPPED` comes, when the stream has ended.
+
+### Nexus Web
+
+The `nexus_web_*` functions exist only on macOS, Windows, and Linux; iPhone and Android build without them, and the header marks them as desktop-only. The server is off by default until the app calls `nexus_web_start` or `nexus_web_autostart`.
+
+- `nexus_web_set_policy(core, callback, context)` installs the app's policy for Web: `callback(context, kind, device)` returns nonzero when allowed; `kind` `1` is the clipboard (the global switch and the device's Shared clipboard permission), `2` is notifications (the device's permission). `device` is the other device's 16 UUID bytes. The policy gates incoming clipboard/notification events and clipboard sends to a device; `NULL` allows everything. Call it before `nexus_web_start`; the context must outlive the running server.
+- `nexus_web_start(core, https_port, bootstrap_port, advertise)` starts the local server. Port `0` keeps the saved or default port (`47624` for HTTPS, `47625` for bootstrap); equal non-zero ports are an error. `advertise != 0` publishes `_nexus-web._tcp` over mDNS. The choice and ports are saved in `web/preferences.json` in the node's data folder. A second call while the server runs changes nothing.
+- `nexus_web_autostart(core)` starts the server only when it was left on last time.
+- `nexus_web_stop(core)` stops the server, closes its sessions, and remembers that Nexus Web is off.
+- `nexus_web_status(core)` returns UTF-8 JSON (free with `nexus_string_free`): `enabled`, `preferred`, `url`, `urls`, `bootstrapUrl`, `httpsPort`, `bootstrapPort`, `pairingCode`, `pairingCodeExpiresUnix`, `qrSvg`, `qrMatrix`, `certificateFingerprint`, `hostname`, `browsers`, `activity`. `activity` is `{screen, screenViewers, screenFps, screenFrames, screenDropped, input, inputDropped, camera, microphone, sound, mediaAudioBlocks, mediaVideoFrames, mediaVideoDropped}`: what browsers are doing with the computer now and counters for the native window. `qrMatrix` is the QR modules as rows of `0` and `1` without the quiet zone, so a window can draw the QR itself; `qrSvg` is the same code as SVG. `browsers` is an array of `{deviceId, name, platform, connected, activeSessions, createdUnix, lastSeenUnix, permissions}`, where `permissions` has the nine booleans `deviceInfo`, `files`, `clipboard`, `handoff`, `screen`, `remoteInput`, `media`, `notifications`, `deviceControl`. `preferred` says whether being on was saved, even while the server is stopped; a stopped server has empty addresses, code, and QR, and ports `0`.
+- `nexus_web_rotate_code(core)` replaces the one-time pairing code and returns the new status JSON; `NULL` when the server is off.
+- `nexus_web_set_permission(core, device, name, allowed)` changes one permission of a paired browser. `name`: `device-info`, `files`, `clipboard`, `handoff`, `screen`, `remote-input`, `media`, `notifications`, `device-control`. The change reaches an open browser over WSS at once.
+- `nexus_web_disconnect(core, device)` closes every session of the browser and keeps its trust, so it can reconnect with its saved credential.
+- `nexus_web_revoke(core, device)` removes the browser for good: sessions end and the saved credential stops working.
+
+
+Other Nexus Web functions and events:
+
+- `nexus_web_screen_frame(core, data, len, timestamp_us, keyframe, width, height, fps)` hands over one compressed H.264 Annex-B screen frame (up to 4 MB, `timestamp_us` in Unix microseconds). The core builds avcC from SPS/PPS and AVCC units with the same code as the camera and queues them for each viewer in at most 4 frames. `NEXUS_INVALID_ARGUMENT` means the server is off, the frame is empty, over 4 MB, or has a zero size; `NEXUS_IO` means it could not be queued.
+- `nexus_web_microphone(core, timestamp_us, data, len)` takes browser microphone PCM: Int16 mono 48 kHz, at most 64 KB (20 ms is 1920 bytes). The block reaches the app as `NEXUS_MEDIA_AUDIO`; a bad call returns `NEXUS_INVALID_ARGUMENT`.
+- `nexus_web_camera_frame(core, timestamp_us, keyframe, width, height, data, len)` takes browser camera H.264 Annex-B: up to 2 MB and 1920×1080. The frame reaches the app as `NEXUS_MEDIA_VIDEO`.
+- `nexus_web_sound_audio(core, timestamp_us, data, len)` gives a computer sound block to listening browsers: Int16 stereo 48 kHz, up to 1 MB; the server copies it into each listening session's queue (256 messages, 4 video frames, old frames are dropped).
+- `nexus_web_report_error(core, code, message)` tells open browsers why an action was refused: `permission`, `session`, `core`, `too_many`, `no_accessibility`, `no_screen_recording`, `media_busy`, `no_encoder`, `no_capture`.
+- `nexus_web_stop_browser_media(core)` stops the browser camera/microphone source and browser sound capture from the native panel.
+- Events: `NEXUS_EVENT_WEB_SCREEN` (`22`, `message` is screen control JSON: `start`, `stop`, `keyframe`, `quality`, `stats`), `NEXUS_EVENT_WEB_INPUT` (`23`, `message` is validated `control`/`pointer`/`key` JSON), `NEXUS_EVENT_WEB_MEDIA` (`25`, `message` is `{"camera":true,"microphone":true}` or the false form), `NEXUS_EVENT_WEB_SOUND` (`26`, `message` is `start` or `stop`). All have a zero `device_id`.
+
+Errors are `NEXUS_INVALID_ARGUMENT` (null pointer, unknown permission, unknown browser, server off for browser operations, equal ports) or `NEXUS_IO` (port in use, state could not be saved, mDNS with no LAN address). The `device` pointer is 16 UUID bytes, like the other functions that take a `NexusUuid`.
 
 ### Update
 

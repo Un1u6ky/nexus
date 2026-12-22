@@ -24,9 +24,11 @@ public:
     static constexpr long kBitRate = 50'000'000;
 
     ~HevcEncoder();
-    bool open(int width, int height, int fps);
+    // h264 selects the browser's H.264 stream (2 s keyframes, 8 Mbit/s at 1080p60) instead of HEVC.
+    bool open(int width, int height, int fps, bool h264 = false);
     // NVENC fed straight from the graphics card: CUDA NV12 pictures of this pool (GpuFrames).
-    bool openCuda(int width, int height, int fps, AVBufferRef* frames);
+    bool openCuda(int width, int height, int fps, AVBufferRef* frames, bool h264 = false);
+    bool h264() const { return h264_; }
     // Open on this pool already.
     bool usesFrames(const AVBufferRef* frames) const;
     // Open for pictures on the card, not for pixels in memory.
@@ -59,6 +61,7 @@ private:
     int height_ = 0;
     int softwareFormat_ = 0;
     std::int64_t pts_ = 0;
+    bool h264_ = false;
     Bytes parameterSets_;
 };
 

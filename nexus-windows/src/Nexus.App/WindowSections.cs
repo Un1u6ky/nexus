@@ -38,9 +38,10 @@ internal sealed class WindowSections
     internal bool ShowsSection(string section) =>
         !Layout.ContainsKey(section) || VisibleTabs(section).Any();
 
-    internal IEnumerable<Tab> VisibleTabs(string section) => SectionEnabled(section)
-        ? Layout[section].Where(tab => tab.Pages.Any(page => PageEnabled(page.Key)))
-        : [];
+    internal IEnumerable<Tab> VisibleTabs(string section) =>
+        !Layout.TryGetValue(section, out var tabs) || !SectionEnabled(section)
+            ? []
+            : tabs.Where(tab => tab.Pages.Any(page => PageEnabled(page.Key)));
 
     internal IEnumerable<Page> VisiblePages(string section, string tab) =>
         VisibleTabs(section).Where(item => item.Key == tab).SelectMany(item => item.Pages).Where(page => PageEnabled(page.Key));

@@ -71,6 +71,12 @@ void Core::setCallback(EventCallback callback, void* user) {
     }
 }
 
+void Core::setWebPolicy(NexusWebPolicyCall callback, void* user) {
+    if (core_ != nullptr) {
+        nexus_web_set_policy(core_, callback, user);
+    }
+}
+
 bool Core::start() {
     if (core_ == nullptr) {
         return false;
@@ -229,6 +235,77 @@ bool Core::block(const std::string& id) {
         return false;
     }
     return check(nexus_block(core_, &uuid));
+}
+
+bool Core::webStart(unsigned short httpsPort, unsigned short bootstrapPort, bool advertise) {
+    return core_ != nullptr && check(nexus_web_start(core_, httpsPort, bootstrapPort, advertise ? 1 : 0));
+}
+
+bool Core::webAutostart() {
+    return core_ != nullptr && check(nexus_web_autostart(core_));
+}
+
+bool Core::webStop() {
+    return core_ != nullptr && check(nexus_web_stop(core_));
+}
+
+std::string Core::webStatus() {
+    if (core_ == nullptr) {
+        return {};
+    }
+    return takeString(nexus_web_status(core_));
+}
+
+std::string Core::webRotateCode() {
+    if (core_ == nullptr) {
+        return {};
+    }
+    char* text = nexus_web_rotate_code(core_);
+    if (text == nullptr) {
+        setError("Nexus could not complete that.");
+        return {};
+    }
+    return takeString(text);
+}
+
+bool Core::webSetPermission(const std::string& id, const std::string& name, bool allowed) {
+    NexusUuid uuid{};
+    if (core_ == nullptr || !fillUuid(id, &uuid)) {
+        return false;
+    }
+    return check(nexus_web_set_permission(core_, &uuid, name.c_str(), allowed ? 1 : 0));
+}
+
+bool Core::webDisconnect(const std::string& id) {
+    NexusUuid uuid{};
+    if (core_ == nullptr || !fillUuid(id, &uuid)) {
+        return false;
+    }
+    return check(nexus_web_disconnect(core_, &uuid));
+}
+
+bool Core::webRevoke(const std::string& id) {
+    NexusUuid uuid{};
+    if (core_ == nullptr || !fillUuid(id, &uuid)) {
+        return false;
+    }
+    return check(nexus_web_revoke(core_, &uuid));
+}
+
+bool Core::webStopBrowserMedia() {
+    return core_ != nullptr && check(nexus_web_stop_browser_media(core_));
+}
+
+bool Core::webScreenFrame(const std::uint8_t* data, std::size_t size, std::uint64_t timestampUs, bool keyframe, std::uint16_t width, std::uint16_t height, std::uint16_t fps) {
+    return core_ != nullptr && check(nexus_web_screen_frame(core_, data, size, timestampUs, keyframe ? 1 : 0, width, height, fps));
+}
+
+bool Core::webSoundAudio(std::uint64_t timestampUs, const std::uint8_t* data, std::size_t size) {
+    return core_ != nullptr && check(nexus_web_sound_audio(core_, timestampUs, data, size));
+}
+
+bool Core::webReportError(const std::string& code, const std::string& message) {
+    return core_ != nullptr && check(nexus_web_report_error(core_, code.c_str(), message.c_str()));
 }
 
 NexusCore* Core::raw() const {

@@ -115,6 +115,7 @@ ClipboardPage::ClipboardPage(Session* session, QWidget* parent) : Page(parent), 
     detail_ = states_;
 
     connect(toggle_, &Switch::toggled, this, [this](bool on) {
+        session_->setClipboardSync(on);
         QFile file(session_->dataDir() + "/clipboard-sync.txt");
         if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             file.write(on ? "on" : "off");
@@ -413,6 +414,7 @@ void ClipboardPage::render() {
         loaded_ = true;
         QFile state(session_->dataDir() + "/clipboard-sync.txt");
         const bool on = !state.open(QIODevice::ReadOnly) || state.readAll().trimmed() != "off";
+        session_->setClipboardSync(on);
         toggle_->blockSignals(true);
         toggle_->setChecked(on);
         toggle_->blockSignals(false);

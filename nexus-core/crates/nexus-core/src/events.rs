@@ -118,4 +118,20 @@ pub enum NexusEvent {
         feature: String,
         json: String,
     },
+    /// A browser sent a validated remote-input message (or start/stop/release controls). Nexus Web only.
+    WebInput {
+        json: String,
+    },
+    /// A browser asked to accept or stop its camera/microphone as this computer's source. Nexus Web only.
+    WebMedia {
+        json: String,
+    },
+    /// A browser asked to start or stop the computer's sound stream. `action` is `start` or `stop`.
+    WebSound {
+        action: String,
+    },
+    /// A browser asked for the screen: start, stop, keyframe, quality, or receiver stats. Nexus Web only.
+    WebScreen {
+        json: String,
+    },
 }

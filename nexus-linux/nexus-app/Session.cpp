@@ -109,6 +109,21 @@ void onMedia(const NexusMediaC* event, void* user) {
     }
 }
 
+int onWebPolicy(void* user, int kind, const NexusUuid* device) {
+    auto* session = static_cast<Session*>(user);
+    if (session == nullptr || device == nullptr) {
+        return 0;
+    }
+    const QString id = QString::fromStdString(formatUuid(device->bytes));
+    if (kind == 1) {
+        return session->clipboardSync() && session->allows(DevicePermissions::Kind::Clipboard, id) ? 1 : 0;
+    }
+    if (kind == 2) {
+        return session->allows(DevicePermissions::Kind::Notifications, id) ? 1 : 0;
+    }
+    return 1;
+}
+
 }
 
 Session::Session(QObject* parent) : QObject(parent) {}
@@ -153,6 +168,7 @@ void Session::close() {
         nexus_stream_stop(core_->raw());
         // A thread still sending may hold the core after this window is gone: no event may reach it then.
         core_->setCallback(nullptr, nullptr);
+        core_->setWebPolicy(nullptr, nullptr);
     }
     core_.reset();
 }
@@ -164,6 +180,10 @@ void Session::start(bool network) {
     QFile permissions(dataDir_ + "/device-permissions.json");
     if (permissions.open(QIODevice::ReadOnly)) {
         permissions_ = DevicePermissions::parse(permissions.readAll().toStdString());
+    }
+    {
+        QFile state(dataDir_ + "/clipboard-sync.txt");
+        setClipboardSync(!state.open(QIODevice::ReadOnly) || state.readAll().trimmed() != "off");
     }
     const QString saved = dataDir_ + "/save-folder.txt";
     if (QFile::exists(saved)) {
@@ -213,6 +233,7 @@ void Session::open() {
     }
     core_->setCallback(onEvent, this);
     core_->setCapabilities(kCapabilities);
+    core_->setWebPolicy(onWebPolicy, this);
     nexus_set_media_callback(core_->raw(), onMedia, this);
     open_.store(true);
     if (network_ && !core_->start()) {
@@ -227,6 +248,9 @@ void Session::open() {
     if (parts.size() >= 2) {
         localId_ = QString::fromStdString(parts[0]);
         deviceName_ = QString::fromStdString(parts[1]);
+    }
+    if (network_ && !core_->webAutostart()) {
+        note(QString::fromStdString(core_->error()));
     }
     refresh();
     if (!network_) {
@@ -529,6 +553,18 @@ void Session::dispatch(const AppEvent& event) {
     case NEXUS_EVENT_FEATURE:
         emit featureArrived(event.deviceId, event.name, event.message);
         break;
+    case NEXUS_EVENT_WEB_SCREEN:
+        emit webScreen(event.message);
+        break;
+    case NEXUS_EVENT_WEB_INPUT:
+        emit webInput(event.message);
+        break;
+    case NEXUS_EVENT_WEB_MEDIA:
+        emit webMedia(event.message);
+        break;
+    case NEXUS_EVENT_WEB_SOUND:
+        emit webSound(event.message);
+        break;
     case NEXUS_EVENT_ERROR:
         if (!event.message.isEmpty()) {
             status_ = event.message;
@@ -637,6 +673,11 @@ void Session::setStreamHandler(MediaHandler handler) {
     stream_ = std::move(handler);
 }
 
+void Session::setWebMediaHandler(MediaHandler handler) {
+    std::lock_guard<std::mutex> guard(mediaLock_);
+    webMedia_ = std::move(handler);
+}
+
 void Session::deliverMedia(const NexusMediaC& event) {
     std::lock_guard<std::mutex> guard(mediaLock_);
     if (event.kind >= NEXUS_MEDIA_STREAM_OPENED && event.kind <= NEXUS_MEDIA_STREAM_STOPPED) {
@@ -647,6 +688,9 @@ void Session::deliverMedia(const NexusMediaC& event) {
     }
     if (media_) {
         media_(event);
+    }
+    if (webMedia_ && (event.kind == NEXUS_MEDIA_AUDIO || event.kind == NEXUS_MEDIA_VIDEO)) {
+        webMedia_(event);
     }
 }
 

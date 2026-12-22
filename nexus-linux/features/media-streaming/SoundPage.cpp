@@ -57,11 +57,20 @@ SoundPage::SoundPage(Session* session, QWidget* parent) : Page(parent), session_
     playRow_.controls->addWidget(stopPlaying_);
     column->addWidget(playRow_.frame);
 
+    capture_.onSamples = [this](std::uint64_t timestamp, const std::uint8_t* bytes, std::size_t length) {
+        dispatchSamples(timestamp, bytes, length);
+    };
+    capture_.onFailed = [this] {
+        QMetaObject::invokeMethod(this, [this] { captureFailed(); }, Qt::QueuedConnection);
+    };
     connect(session_, &Session::closing, this, [this] {
         ++captureGeneration_;
+        stopWebSound();
+        phoneActive_.store(false);
+        sendingTo_.clear();
         capture_.stop();
         capture_.onSamples = {};
-        sendingTo_.clear();
+        capture_.onFailed = {};
         applyMute();
         player_.close();
         playingFrom_.clear();
@@ -97,11 +106,74 @@ SoundPage::SoundPage(Session* session, QWidget* parent) : Page(parent), session_
 SoundPage::~SoundPage() {
     session_->setStreamHandler({});
     ++captureGeneration_;
+    ++webGeneration_;
     capture_.stop();
     capture_.onSamples = {};
+    capture_.onFailed = {};
     sendingTo_.clear();
     applyMute();
     player_.close();
+}
+
+void SoundPage::dispatchSamples(std::uint64_t timestamp, const std::uint8_t* bytes, std::size_t length) {
+    if (phoneActive_.load()) {
+        Session::sendStream(session_->sharedCore(), timestamp, bytes, length);
+    }
+    std::function<void(std::uint64_t, const std::uint8_t*, std::size_t)> web;
+    {
+        std::lock_guard<std::mutex> guard(webLock_);
+        web = webSamples_;
+    }
+    if (web) {
+        web(timestamp, bytes, length);
+    }
+}
+
+void SoundPage::captureFailed() {
+    if (phoneActive_.load()) {
+        session_->stopStream();
+        stopSending("Linux did not start sound capture.");
+    }
+    std::function<void(QString)> failed;
+    if (webActive_) {
+        std::lock_guard<std::mutex> guard(webLock_);
+        failed = webFailed_;
+    }
+    stopWebSound();
+    if (failed) {
+        failed("Linux did not start sound capture.");
+    }
+}
+
+void SoundPage::startWebSound(std::function<void(std::uint64_t, const std::uint8_t*, std::size_t)> samples, std::function<void(QString)> failed) {
+    {
+        std::lock_guard<std::mutex> guard(webLock_);
+        webSamples_ = std::move(samples);
+        webFailed_ = std::move(failed);
+    }
+    webActive_ = true;
+    ++webGeneration_;
+    if (capture_.running()) {
+        return;
+    }
+    if (!capture_.start()) {
+        stopWebSound();
+        QMetaObject::invokeMethod(this, [this] { captureFailed(); }, Qt::QueuedConnection);
+    }
+}
+
+void SoundPage::stopWebSound() {
+    ++webGeneration_;
+    webActive_ = false;
+    {
+        std::lock_guard<std::mutex> guard(webLock_);
+        webSamples_ = {};
+        webFailed_ = {};
+    }
+    if (!phoneActive_.load()) {
+        capture_.stop();
+    }
+    render();
 }
 
 void SoundPage::applyMute() {
@@ -151,21 +223,10 @@ void SoundPage::start() {
         render();
         return;
     }
-    const auto generation = ++captureGeneration_;
-    capture_.onFailed = [this, generation] {
-        QMetaObject::invokeMethod(this, [this, generation] {
-            if (generation == captureGeneration_ && !sendingTo_.isEmpty()) {
-                session_->stopStream();
-                stopSending("Linux did not start sound capture.");
-            }
-        }, Qt::QueuedConnection);
-    };
-    const auto core = session_->sharedCore();
-    capture_.onSamples = [core](std::uint64_t timestamp, const std::uint8_t* bytes, std::size_t length) {
-        Session::sendStream(core, timestamp, bytes, length);
-    };
-    if (!capture_.start()) {
-        capture_.onSamples = {};
+    ++captureGeneration_;
+    phoneActive_.store(true);
+    if (!capture_.running() && !capture_.start()) {
+        phoneActive_.store(false);
         session_->stopStream();
         sendNote_ = "Linux did not start sound capture.";
         render();
@@ -178,8 +239,10 @@ void SoundPage::start() {
 
 void SoundPage::stopSending(const QString& reason) {
     ++captureGeneration_;
-    capture_.stop();
-    capture_.onSamples = {};
+    phoneActive_.store(false);
+    if (!webActive_) {
+        capture_.stop();
+    }
     sendingTo_.clear();
     applyMute();
     sendNote_ = reason == "stop" ? QString() : reason;

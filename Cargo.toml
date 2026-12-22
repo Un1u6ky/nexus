@@ -7,6 +7,7 @@ members = [
     "nexus-core/crates/nexus-discovery",
     "nexus-core/crates/nexus-transfer",
     "nexus-core/crates/nexus-update",
+    "nexus-core/crates/nexus-web",
     "nexus-core/crates/nexus-ffi",
     "nexus-cli",
 ]
@@ -24,6 +25,7 @@ nexus-transport = { path = "nexus-core/crates/nexus-transport" }
 nexus-discovery = { path = "nexus-core/crates/nexus-discovery" }
 nexus-transfer = { path = "nexus-core/crates/nexus-transfer" }
 nexus-update = { path = "nexus-core/crates/nexus-update" }
+nexus-web = { path = "nexus-core/crates/nexus-web" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11"

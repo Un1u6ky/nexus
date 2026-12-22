@@ -56,7 +56,12 @@ typedef enum NexusEventKind {
     /* This device asked to pair. message is the six-digit code ("123 456") the other screen shows too. */
     NEXUS_EVENT_PAIRING_CODE = 20,
     /* A pairing this device asked for, or was asked about, ended without trust. Hide the code. */
-    NEXUS_EVENT_PAIRING_REJECTED = 21
+    NEXUS_EVENT_PAIRING_REJECTED = 21,
+    /* Nexus Web events exist in the desktop builds. */
+    NEXUS_EVENT_WEB_SCREEN = 22,
+    NEXUS_EVENT_WEB_INPUT = 23,
+    NEXUS_EVENT_WEB_MEDIA = 25,
+    NEXUS_EVENT_WEB_SOUND = 26
 } NexusEventKind;
 
 /* String pointers are valid only for the duration of the callback. */

@@ -6,6 +6,9 @@
 
 #include <QString>
 
+#include <atomic>
+#include <functional>
+#include <mutex>
 #include <optional>
 
 class QLabel;
@@ -33,8 +36,13 @@ public:
     void select(const QString& id) override { if (selected_ != id) { selected_ = id; sendNote_.clear(); } }
     QWidget* detail() override { return detail_; }
     void render() override;
+    // Nexus Web listens to this computer's sound, sharing the phone capture when it runs.
+    void startWebSound(std::function<void(std::uint64_t, const std::uint8_t*, std::size_t)> samples, std::function<void(QString)> failed);
+    void stopWebSound();
 
 private:
+    void dispatchSamples(std::uint64_t timestamp, const std::uint8_t* bytes, std::size_t length);
+    void captureFailed();
     void start();
     void stopSending(const QString& reason);
     void opened(const QString& id, int sampleRate, int channels);
@@ -61,6 +69,12 @@ private:
     unsigned captureGeneration_ = 0;
     SoundCapture capture_;
     SoundPlayer player_;
+    std::mutex webLock_;
+    std::function<void(std::uint64_t, const std::uint8_t*, std::size_t)> webSamples_;
+    std::function<void(QString)> webFailed_;
+    std::atomic<bool> phoneActive_{false};
+    bool webActive_ = false;
+    unsigned webGeneration_ = 0;
 };
 
 }

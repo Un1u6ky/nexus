@@ -70,6 +70,14 @@ public abstract record NexusEvent
     public sealed record DeviceStatus(Guid Id, string Model, string SystemName, string BatteryState, int BatteryPercent) : NexusEvent;
     /// A FEATURE_MESSAGE from a trusted device. Feature is the feature name, Json the checked body.
     public sealed record Feature(Guid PeerId, string Name, string Json) : NexusEvent;
+    /// Nexus Web: a browser asked for the screen (JSON: start, stop, keyframe, quality, stats).
+    public sealed record WebScreen(string Json) : NexusEvent;
+    /// Nexus Web: a browser sent validated remote input (JSON).
+    public sealed record WebInput(string Json) : NexusEvent;
+    /// Nexus Web: a browser asked to accept or stop its camera and microphone (JSON).
+    public sealed record WebMedia(string Json) : NexusEvent;
+    /// Nexus Web: a browser asked to start or stop the computer's sound ("start" or "stop").
+    public sealed record WebSound(string Action) : NexusEvent;
     public sealed record Other : NexusEvent;
 }
 
@@ -130,8 +138,15 @@ public sealed class NexusClient : IDisposable
     readonly NexusCoreHandle handle;
     readonly NexusNative.EventCallback callback;
     readonly NexusNative.MediaCallback mediaCallback;
+    readonly NexusNative.WebPolicyCallback webPolicyCallback;
     GCHandle self;
+    GCHandle webPolicyBox;
     bool disposed;
+
+    sealed class WebPolicyHolder
+    {
+        public Func<int, Guid, bool>? Policy;
+    }
 
     public event Action<NexusEvent>? Event;
     public event Action<NexusMedia>? Media;
@@ -140,6 +155,7 @@ public sealed class NexusClient : IDisposable
     {
         callback = OnNative;
         mediaCallback = OnMedia;
+        webPolicyCallback = OnWebPolicy;
         handle = new NexusCoreHandle();
         var created = NexusNative.Create(dataDirectory, deviceName, saveDirectory, autoAcceptPairing ? 1 : 0, autoAcceptFiles ? 1 : 0, loopbackOnly ? 1 : 0);
         if (created == IntPtr.Zero)
@@ -585,6 +601,106 @@ public sealed class NexusClient : IDisposable
         }
     }
 
+    /// The local Nexus Web server. Off until the person turns it on; ports 0 keep the saved or default port.
+    public void WebStart(ushort httpsPort = 0, ushort bootstrapPort = 0, bool advertise = true) =>
+        Check(NexusNative.WebStart(Handle, httpsPort, bootstrapPort, advertise ? 1 : 0));
+
+    public void WebAutostart() => Check(NexusNative.WebAutostart(Handle));
+
+    public void WebStop() => Check(NexusNative.WebStop(Handle));
+
+    /// The server state as JSON; empty when the core is closed.
+    public string WebStatus() => TakePointer(NexusNative.WebStatus(Handle));
+
+    public string WebRotateCode() => TakePointer(NexusNative.WebRotateCode(Handle));
+
+    public void WebSetPermission(Guid id, string name, bool allowed)
+    {
+        var device = NexusNative.WriteUuid(id);
+        Check(NexusNative.WebSetPermission(Handle, ref device, name, allowed ? 1 : 0));
+    }
+
+    public void WebDisconnect(Guid id)
+    {
+        var device = NexusNative.WriteUuid(id);
+        Check(NexusNative.WebDisconnect(Handle, ref device));
+    }
+
+    public void WebRevoke(Guid id)
+    {
+        var device = NexusNative.WriteUuid(id);
+        Check(NexusNative.WebRevoke(Handle, ref device));
+    }
+
+    /// Stops the browser camera/microphone source and browser sound from the native Nexus Web panel.
+    public void WebStopBrowserMedia() => Check(NexusNative.WebStopBrowserMedia(Handle));
+
+    /// Sends one compressed H.264 Annex-B screen frame to Nexus Web browser viewers.
+    public void WebScreenFrame(byte[] bytes, ulong timestampUs, bool keyframe, ushort width, ushort height, ushort fps) =>
+        Check(NexusNative.WebScreenFrame(Handle, bytes, (nuint)bytes.Length, timestampUs, keyframe ? 1 : 0, width, height, fps));
+
+    /// One PCM block of the browser microphone: Int16 mono 48 kHz.
+    public void WebMicrophone(ulong timestampUs, byte[] bytes) =>
+        Check(NexusNative.WebMicrophone(Handle, timestampUs, bytes, (nuint)bytes.Length));
+
+    /// One compressed H.264 Annex-B frame of the browser camera.
+    public void WebCameraFrame(ulong timestampUs, bool keyframe, ushort width, ushort height, byte[] bytes) =>
+        Check(NexusNative.WebCameraFrame(Handle, timestampUs, keyframe ? 1 : 0, width, height, bytes, (nuint)bytes.Length));
+
+    /// One block of this PC's sound: Int16 stereo 48 kHz.
+    public void WebSoundAudio(ulong timestampUs, byte[] bytes) =>
+        Check(NexusNative.WebSoundAudio(Handle, timestampUs, bytes, (nuint)bytes.Length));
+
+    /// Tells connected browsers why the screen or input could not start.
+    public void WebReportError(string code, string message) =>
+        Check(NexusNative.WebReportError(Handle, code, message));
+
+    /// Installs the app's clipboard/notification policy for Nexus Web. The callback may run on a core thread.
+    public void WebSetPolicy(Func<int, Guid, bool>? policy)
+    {
+        if (disposed || handle.IsInvalid)
+        {
+            return;
+        }
+
+        NexusNative.WebSetPolicy(Handle, null, IntPtr.Zero);
+        if (webPolicyBox.IsAllocated)
+        {
+            webPolicyBox.Free();
+        }
+
+        if (policy is null)
+        {
+            return;
+        }
+
+        webPolicyBox = GCHandle.Alloc(new WebPolicyHolder { Policy = policy });
+        NexusNative.WebSetPolicy(Handle, webPolicyCallback, GCHandle.ToIntPtr(webPolicyBox));
+    }
+
+    int OnWebPolicy(IntPtr user, int kind, IntPtr device)
+    {
+        try
+        {
+            if (user == IntPtr.Zero || device == IntPtr.Zero)
+            {
+                return 0;
+            }
+
+            if (GCHandle.FromIntPtr(user).Target is not WebPolicyHolder holder || holder.Policy is null)
+            {
+                return 0;
+            }
+
+            var id = NexusNative.ReadUuid(Marshal.PtrToStructure<NexusNative.Uuid>(device));
+            return holder.Policy(kind, id) ? 1 : 0;
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
     public void Dispose()
     {
         if (disposed)
@@ -599,6 +715,7 @@ public sealed class NexusClient : IDisposable
             NexusNative.MediaStop(handle.DangerousGetHandle());
             NexusNative.StreamStop(handle.DangerousGetHandle());
             NexusNative.SetCallback(handle.DangerousGetHandle(), null, IntPtr.Zero);
+            NexusNative.WebSetPolicy(handle.DangerousGetHandle(), null, IntPtr.Zero);
             var stopped = NexusNative.Stop(handle.DangerousGetHandle());
             if (stopped.message != IntPtr.Zero)
             {
@@ -607,6 +724,10 @@ public sealed class NexusClient : IDisposable
         }
 
         handle.Dispose();
+        if (webPolicyBox.IsAllocated)
+        {
+            webPolicyBox.Free();
+        }
         if (self.IsAllocated)
         {
             self.Free();
@@ -665,6 +786,10 @@ public sealed class NexusClient : IDisposable
             19 => new NexusEvent.Feature(device, name, message),
             20 => new NexusEvent.PairingCode(device, name, platform, message),
             21 => new NexusEvent.PairingRejected(device),
+            22 => new NexusEvent.WebScreen(message),
+            23 => new NexusEvent.WebInput(message),
+            25 => new NexusEvent.WebMedia(message),
+            26 => new NexusEvent.WebSound(message),
             _ => new NexusEvent.Other(),
         };
         try
@@ -743,6 +868,17 @@ public sealed class NexusClient : IDisposable
         {
             throw NexusException.From(result.status, message);
         }
+    }
+
+    static string TakePointer(IntPtr text)
+    {
+        if (text == IntPtr.Zero)
+        {
+            return "";
+        }
+        var value = NexusNative.Read(text);
+        NexusNative.FreeString(text);
+        return value;
     }
 
     static string Take(NexusNative.Result result, IntPtr text)
@@ -1045,6 +1181,53 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_find_open_from")]
     public static extern Result FindOpenFrom(IntPtr core, byte[] packet, nuint length, out int play, out Uuid sender);
+
+    public delegate int WebPolicyCallback(IntPtr user, int kind, IntPtr device);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_set_policy")]
+    public static extern void WebSetPolicy(IntPtr core, WebPolicyCallback? callback, IntPtr userData);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_start")]
+    public static extern Result WebStart(IntPtr core, ushort httpsPort, ushort bootstrapPort, int advertise);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_autostart")]
+    public static extern Result WebAutostart(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_stop")]
+    public static extern Result WebStop(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_status")]
+    public static extern IntPtr WebStatus(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_rotate_code")]
+    public static extern IntPtr WebRotateCode(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_set_permission")]
+    public static extern Result WebSetPermission(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int allowed);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_disconnect")]
+    public static extern Result WebDisconnect(IntPtr core, ref Uuid device);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_revoke")]
+    public static extern Result WebRevoke(IntPtr core, ref Uuid device);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_stop_browser_media")]
+    public static extern Result WebStopBrowserMedia(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_screen_frame")]
+    public static extern Result WebScreenFrame(IntPtr core, byte[] data, nuint len, ulong timestampUs, int keyframe, ushort width, ushort height, ushort fps);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_microphone")]
+    public static extern Result WebMicrophone(IntPtr core, ulong timestampUs, byte[] data, nuint len);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_camera_frame")]
+    public static extern Result WebCameraFrame(IntPtr core, ulong timestampUs, int keyframe, ushort width, ushort height, byte[] data, nuint len);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_sound_audio")]
+    public static extern Result WebSoundAudio(IntPtr core, ulong timestampUs, byte[] data, nuint len);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_report_error")]
+    public static extern Result WebReportError(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string code, [MarshalAs(UnmanagedType.LPUTF8Str)] string message);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_feature")]
     public static extern Result SendFeature(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string json);

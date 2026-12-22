@@ -1213,6 +1213,11 @@ impl NexusNode {
         Ok(key)
     }
 
+    /// The data folder owned by this node. Adapters such as Nexus Web keep their separate state below it.
+    pub fn data_dir(&self) -> &Path {
+        &self.inner.config.data_dir
+    }
+
     pub fn identity(&self) -> IdentityInfo {
         let id = &self.inner.identity;
         IdentityInfo {
@@ -1418,6 +1423,11 @@ impl NexusNode {
         self.media_send(MediaOut::Sample { video, timestamp_us, flags, data, queued: std::time::Instant::now() })
     }
 
+    /// True while a camera or microphone session with a phone is open in either direction.
+    pub fn media_busy(&self) -> bool {
+        self.inner.media.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+    }
+
     pub fn stop_media_with(&self, reason: &str) {
         self.inner.media_generation.fetch_add(1, Ordering::SeqCst);
         let text = if reason.is_empty() { "stop" } else { reason };
@@ -1542,6 +1552,11 @@ impl NexusNode {
             clear_partials_later(path.clone());
         }
         *self.inner.save_dir.lock().unwrap_or_else(PoisonError::into_inner) = path;
+    }
+
+    /// Where received files are saved now. The app changes it with `set_save_dir`.
+    pub fn save_dir(&self) -> PathBuf {
+        self.inner.save_dir.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The id this device announces right now, for the Bluetooth advertisement and the screen and pointer services.

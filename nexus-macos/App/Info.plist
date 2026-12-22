@@ -46,6 +46,7 @@
 		<string>_nexus._tcp</string>
 		<string>_nxs-direct._tcp</string>
 		<string>_nexusrd._udp</string>
+		<string>_nexus-web._tcp</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Nexus uses Bluetooth to detect computers that are close to this Mac.</string>

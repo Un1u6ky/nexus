@@ -29,7 +29,7 @@ public enum SystemMicrophone {
         let inode: ino_t
     }
 
-    static func write(_ samples: [Int16]) {
+    public static func write(_ samples: [Int16]) {
         guard !samples.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }

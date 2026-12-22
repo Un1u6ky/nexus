@@ -29,3 +29,12 @@ pub use secret::{set_key_store, set_keychain_group, KeyStore};
 #[doc(hidden)]
 pub use secret::discard as discard_device_key;
 pub use trust::{TrustDecision, TrustState, TrustStore};
+
+/// Storage shared with core adapters. Not part of the C ABI: the browser server seals its own CA key
+/// with the same operating-system store and writes its own trust database with the same atomic rules.
+#[doc(hidden)]
+pub use secret::{open_keychain, open_protected, open_store, seal, Seal};
+#[doc(hidden)]
+pub fn write_adapter_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), NexusError> {
+    identity::write_private(path, bytes)
+}

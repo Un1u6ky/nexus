@@ -54,6 +54,7 @@ let package = Package(
         .executable(name: "nexus-calendar-tests", targets: ["nexus-calendar-tests"]),
         .executable(name: "nexus-streaming-tests", targets: ["nexus-streaming-tests"]),
         .executable(name: "nexus-update-tests", targets: ["nexus-update-tests"]),
+        .executable(name: "nexus-web-tests", targets: ["nexus-web-tests"]),
         .executable(name: "nexus-uninstall-tests", targets: ["nexus-uninstall-tests"]),
     ],
     targets: [
@@ -170,6 +171,35 @@ let package = Package(
         .target(name: "NexusCalendar", dependencies: ["NexusCore"], path: "features/calendar/Sources/NexusCalendar", swiftSettings: settings),
         .target(name: "NexusMediaControl", dependencies: ["NexusCore"], path: "features/media-control/Sources/NexusMediaControl", swiftSettings: settings, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ApplicationServices")]),
         .target(
+            name: "NexusWeb",
+            dependencies: ["NexusFFI", "NexusCore", "NexusRemoteDesktop", "NexusRemoteAudio", "NexusRemoteCamera", "NexusMediaStreaming", "NexusVirtualDisplay"],
+            path: "features/web/Sources/NexusWeb",
+            swiftSettings: settings,
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("CoreImage"),
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("VideoToolbox"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("ApplicationServices"),
+            ]
+        ),
+        .testTarget(
+            name: "WebTests",
+            dependencies: ["NexusWeb", "NexusFFI"],
+            path: "features/web/Tests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-web-tests",
+            dependencies: ["NexusWeb", "NexusFFI", "NexusCore"],
+            path: "features/web/TestsRuntime",
+            swiftSettings: settings,
+            linkerSettings: linkNexus
+        ),
+        .target(
             name: "NexusDirect",
             dependencies: ["NexusFFI"],
             path: "features/direct/Sources/NexusDirect",
@@ -225,7 +255,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusBattery", "NexusFFI", "NexusDirect", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusQuietMode", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate", "NexusUninstall", "NexusRemoteInput"],
+            dependencies: ["NexusCore", "NexusBattery", "NexusFFI", "NexusDirect", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusQuietMode", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate", "NexusUninstall", "NexusRemoteInput", "NexusWeb"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [

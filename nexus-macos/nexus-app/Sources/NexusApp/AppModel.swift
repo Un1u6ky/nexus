@@ -13,6 +13,7 @@ import NexusFindDevice
 import NexusMediaStreaming
 import NexusRemoteAudio
 import NexusRemoteCamera
+import NexusWeb
 import ServiceManagement
 import SwiftUI
 
@@ -146,6 +147,7 @@ final class AppModel: ObservableObject {
         didSet {
             guard clipboardEnabled != oldValue else { return }
             UserDefaults.standard.set(clipboardEnabled, forKey: "Nexus.clipboardEnabled")
+            syncWebAccess()
             syncClipboardWatch()
         }
     }
@@ -199,6 +201,18 @@ final class AppModel: ObservableObject {
 
     private var client: NexusClient?
     let features = FeatureHub()
+    let web = WebModel()
+    let webAccess = WebAccessPolicy()
+    private var webScreen: WebScreenController?
+    private var webSoundOn = false
+    private let webInput = WebInputController()
+    private lazy var webMedia: WebMediaSource = {
+        let source = WebMediaSource(videoSink: CameraPlaybackSink(playback: cameraPlayback))
+        source.onStateChange = { [weak self] camera, microphone in
+            Task { @MainActor in self?.webMediaStateChanged(camera: camera, microphone: microphone) }
+        }
+        return source
+    }()
     private let clipboard = ClipboardBoard()
     private let pointer = SharedPointerEngine()
     private var dataDirectory = URL(fileURLWithPath: "/")
@@ -250,7 +264,10 @@ final class AppModel: ObservableObject {
                   let next = PointerPlace(side: self.pointerSide, stamp: self.pointerSideStamp).heard(side: side, stamp: stamp) else { return }
             self.adoptPlace(next)
         }
-        features.onPermissions = { [weak self] in self?.syncPointer() }
+        features.onPermissions = { [weak self] in
+            self?.syncPointer()
+            self?.syncWebAccess()
+        }
         pointer.onNeighbors = { [weak self] neighbors in
             Task { @MainActor in
                 self?.pointerNeighbors = neighbors
@@ -405,6 +422,8 @@ final class AppModel: ObservableObject {
             try client.start()
             self.client = client
             bindFeatures(client, dataDirectory: dataDirectory)
+            web.attach(client)
+            web.autostart()
             let identity = try client.identity()
             selfId = identity.id
             deviceName = identity.name
@@ -722,13 +741,34 @@ final class AppModel: ObservableObject {
         stopRemoteCamera()
         stopRemoteAudio()
         stopLocalFind()
+        stopWebIntegrations()
         SystemMicrophone.release()
         appleDirect?.stop()
         direct?.stop()
         direct = nil
+        web.attach(nil)
         client?.shutdown()
         client = nil
         return dataDirectory
+    }
+
+    /// Stops every action a browser started: the screen stream, held input, browser media, and computer sound.
+    func stopWebIntegrations() {
+        webScreen?.stop()
+        webScreen = nil
+        webInput.stop()
+        webSoundOn = false
+        features.streaming.stopWebSound()
+        webMedia.stop()
+    }
+
+    private func webMediaStateChanged(camera: Bool, microphone: Bool) {
+        if !microphone && audioConnection == String(localized: "Not connected") && !sendingMicrophone {
+            SystemMicrophone.release()
+        }
+        if !camera && !cameraWanted {
+            cameraPlayback.reset()
+        }
     }
 
     func stopRemoteAudio() {
@@ -821,10 +861,18 @@ final class AppModel: ObservableObject {
                 mediaAttempt += 1
             }
         case .video(let timestampUs, let keyframe, let bytes):
+            if webMedia.camera {
+                webMedia.video(bytes, timestampUs: timestampUs, keyframe: keyframe)
+                return
+            }
             guard cameraWanted, !sendingCamera else { return }
             lastVideo = Date()
             cameraPlayback.decode(bytes: bytes, timestampUs: timestampUs, keyframe: keyframe)
         case .audio(_, let bytes):
+            if webMedia.microphone {
+                webMedia.audio(bytes)
+                return
+            }
             guard audioWanted, !sendingMicrophone else { return }
             audioPlayback.push(bytes)
         case .stopped(let reason):
@@ -995,7 +1043,46 @@ final class AppModel: ObservableObject {
         pendingAudio = false
     }
 
+    private func syncWebAccess() {
+        webAccess.update(clipboardEnabled: clipboardEnabled, permissions: features.permissions)
+    }
+
+    private func startBrowserSound() {
+        guard let client else { return }
+        webSoundOn = true
+        features.streaming.startWebSound(send: { [weak client] time, data in
+            try? client?.webSoundAudio(timestampUs: time, data: data)
+        }, failed: { [weak self, weak client] message in
+            Task { @MainActor in
+                self?.webSoundOn = false
+                try? client?.webReportError(code: "no_screen_recording", message: message)
+                self?.statusMessage = message
+            }
+        })
+    }
+
     private func bindFeatures(_ client: NexusClient, dataDirectory: URL) {
+        syncWebAccess()
+        webScreen?.stop()
+        let screen = WebScreenController(
+            sendFrame: { [weak client] data, timestamp, keyframe, width, height, fps in
+                try? client?.webScreenFrame(data: data, timestampUs: timestamp, keyframe: keyframe, width: width, height: height, fps: fps)
+            },
+            reportError: { [weak client] code, message in
+                try? client?.webReportError(code: code, message: message)
+            }
+        )
+        webScreen = screen
+        webInput.onError = { [weak client] code, message in
+            try? client?.webReportError(code: code, message: message)
+        }
+        client.webSetPolicy { [webAccess] kind, id in
+            switch kind {
+            case 1: return webAccess.allowsClipboard(id)
+            case 2: return webAccess.allowsNotifications(id)
+            default: return true
+            }
+        }
         features.devices = { [weak self] in self?.devices ?? [] }
         features.deliver = { [weak self, weak client] json, id in
             do {
@@ -2089,6 +2176,22 @@ final class AppModel: ObservableObject {
             DeviceDetailStore.write(deviceDetails, to: deviceDetailFile)
         case .feature(let id, let feature, let json):
             features.receive(from: id, feature: feature, json: json)
+        case .webScreen(let json):
+            webScreen?.handle(json: json)
+        case .webInput(let json):
+            let input = webInput
+            DispatchQueue.global(qos: .userInteractive).async {
+                input.handle(json)
+            }
+        case .webMedia(let json):
+            webMedia.handle(json: json)
+        case .webSound(let action):
+            if action == "start" {
+                startBrowserSound()
+            } else {
+                webSoundOn = false
+                features.streaming.stopWebSound()
+            }
         case .other:
             break
         }

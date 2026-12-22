@@ -20,6 +20,7 @@ import NexusRemoteAudio
 import NexusRemoteCamera
 import NexusSharedPointer
 import NexusVirtualDisplay
+import NexusWeb
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -34,6 +35,8 @@ struct ContentView: View {
     @State private var lastArea: [AppSection: AppArea] = [:]
     /// The launch animation over the window, only for the first window of a launch by hand.
     @State private var splashing = MainWindow.splashDue
+    /// Nexus Web opens as its own page above Settings, not inside them.
+    @State private var webOpen = false
 
     var body: some View {
         Group {
@@ -89,6 +92,7 @@ struct ContentView: View {
                 DesktopControl.key(code: CGKeyCode(code), down: down, flags: KeyModifiers.eventFlags(modifiers))
             }
         }
+        .onChange(of: model.area) { _, _ in webOpen = false }
         .onChange(of: model.trusted) { _, records in
             let ids = Set(records.filter { $0.state == .trusted }.map(\.deviceId))
             desktop.setTrusted(ids)
@@ -126,6 +130,7 @@ struct ContentView: View {
     private var tabs: [AppSection.Tab] { model.pageVisibility.tabs(in: section) }
 
     private var paneTitle: String {
+        if webOpen { return "Nexus Web" }
         if let feature = model.plannedFeature { return feature.title }
         if section == .devices, let id = model.deviceDetail, let record = model.trusted.first(where: { $0.deviceId == id }) {
             return record.deviceName
@@ -136,6 +141,7 @@ struct ContentView: View {
     private var selection: Binding<SidebarItem?> {
         Binding(
             get: {
+                if webOpen { return .web }
                 if let feature = model.plannedFeature { return .planned(feature) }
                 if section == .devices, let id = model.deviceDetail { return .device(id) }
                 return .section(section)
@@ -143,8 +149,14 @@ struct ContentView: View {
             set: { item in
                 switch item {
                 case .section(let value): open(value)
-                case .device(let id): model.openDevice(id)
-                case .planned(let feature): model.selectPlanned(feature)
+                case .device(let id):
+                    webOpen = false
+                    model.openDevice(id)
+                case .planned(let feature):
+                    webOpen = false
+                    model.selectPlanned(feature)
+                case .web:
+                    webOpen = true
                 case nil: break
                 }
             }
@@ -152,6 +164,7 @@ struct ContentView: View {
     }
 
     private func open(_ value: AppSection) {
+        webOpen = false
         if value == section, model.deviceDetail == nil, model.plannedFeature == nil { return }
         guard let first = model.pageVisibility.tabs(in: value).first?.areas.first else { return }
         if let remembered = lastArea[value], model.pageVisibility.shows(remembered) {
@@ -183,6 +196,18 @@ struct ContentView: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             sidebarList
+            sidebarRow(.web) {
+                HStack {
+                    Label {
+                        Text("Nexus Web")
+                    } icon: {
+                        SidebarIcon(symbol: "globe", color: .blue)
+                    }
+                    Spacer(minLength: 4)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
             sectionRow(.settings)
                 .padding(.horizontal, 10)
                 .padding(.top, 4)
@@ -416,7 +441,14 @@ struct ContentView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let feature = model.plannedFeature {
+        if webOpen {
+            Form {
+                WebSettingsView(model: model.web)
+            }
+            .formStyle(.grouped)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+        } else if let feature = model.plannedFeature {
             PlannedFeatureView(feature: feature)
         } else {
             VStack(spacing: 0) {
@@ -682,11 +714,12 @@ private struct SidebarIcon: View {
     }
 }
 
-/// One row of the window sidebar: a section, one of my devices, or a planned page.
+/// One row of the window sidebar: a section, one of my devices, a planned page, or Nexus Web.
 enum SidebarItem: Hashable {
     case section(AppSection)
     case device(UUID)
     case planned(PlannedFeature)
+    case web
 }
 
 private extension AppSection {

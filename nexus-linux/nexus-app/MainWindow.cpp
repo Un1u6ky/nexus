@@ -41,6 +41,8 @@
 #include "RemotePage.hpp"
 #include "SoundPage.hpp"
 #include "VirtualDisplayPage.hpp"
+#include "WebPage.hpp"
+#include "WebRuntime.hpp"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -87,6 +89,7 @@ const std::map<QString, QString> kSectionTitles = {
     {"screen", "Screen"},
     {"phone", "Phone"},
     {"media", "Media"},
+    {"web", "Nexus Web"},
     {"settings", "Settings"},
 };
 
@@ -206,6 +209,7 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     contacts->canOpenCalls = [this] { return allowsPath("phone/calls"); };
     auto* remote = new RemotePage(session_, this);
     auto* quiet = new QuietPage(session_, this);
+    auto* web = new WebPage(session_, this);
     notifications_ = new NotificationsPage(session_, this);
     // Device info and Find are no pages of their own any more: the Devices section uses them.
     devicePage_ = new DevicePage(session_, this);
@@ -217,6 +221,7 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     devicesPage_ = new DevicesPage(session_, presence_, devicePage_, find, this);
     devicesPage_->canOpenTab = [this](const QString& path) { return allowsPath(path); };
     calls_ = new CallsPage(session_, this);
+    auto* soundPage = new SoundPage(session_, this);
     const std::vector<Page*> all = {
         devicesPage_,
         new FilePage(session_, this),
@@ -228,8 +233,8 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
         notifications_,
         calls_,
         new CameraPage(session_, media, this),
-        new AudioPage(session_, media, this),
-        new SoundPage(session_, this),
+        audioPage_ = new AudioPage(session_, media, this),
+        soundPage,
         new PhotosPage(session_, this),
         contacts,
         new CalendarPage(session_, this),
@@ -237,10 +242,32 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     for (Page* page : all) {
         addPage(page);
     }
-    // Quiet mode and remote control each have a page under Settings.
+    webRuntime_ = new WebRuntime(session_,
+        [this](const std::int16_t* samples, std::size_t count) {
+            if (audioPage_ != nullptr) audioPage_->pushWebMicrophone(samples, count);
+        },
+        [this] {
+            if (audioPage_ != nullptr) audioPage_->resetWebMicrophone();
+        },
+        [soundPage](std::function<void(std::uint64_t, const std::uint8_t*, std::size_t)> samples, std::function<void(QString)> failed) {
+            if (soundPage != nullptr) soundPage->startWebSound(std::move(samples), std::move(failed));
+        },
+        [soundPage] {
+            if (soundPage != nullptr) soundPage->stopWebSound();
+        },
+        this);
+    // Quiet mode and remote control have pages under Settings; Nexus Web has its own section above it.
     connect(session_, &Session::changed, quiet, &QuietPage::render);
     settings_ = buildSettings(remote, quiet);
     details_->addWidget(settings_);
+    web_ = web;
+    QScrollArea* webScroll = nullptr;
+    QVBoxLayout* webColumn = scrollColumn(webScroll, details_);
+    webScroll->setObjectName("web");
+    webColumn->addWidget(web->detail());
+    webColumn->addStretch();
+    details_->addWidget(webScroll);
+    webHost_ = webScroll;
 
     connect(find, &FindPage::playingChanged, this, &MainWindow::setFindPlaying);
     // Lock when away hears the phone over Bluetooth, and an iPhone also while it is connected for its notifications.
@@ -611,15 +638,20 @@ void MainWindow::pickDevice(const QString& id) {
 
 void MainWindow::renderFrame(bool entered) {
     const bool settings = section_ == "settings";
+    const bool web = section_ == "web";
     sidebar_->setCurrent(section_, section_ == "devices" ? devicesPage_->openId() : QString());
     title_->setText(L::t(kSectionTitles.at(section_)));
     const QString tab = currentTab();
     const QString data = currentData();
     fillTabs(tabs_, memory_.visibleTabs(section_.toStdString()), tab, false);
     fillTabs(dataTabs_, section_ == "phone" && tab == "data" ? memory_.visibleData() : std::vector<SectionTab>{}, data, true);
-    if (settings) {
+    if (settings || web) {
         menu_->hide();
-        details_->setCurrentWidget(settings_);
+        details_->setCurrentWidget(settings ? static_cast<QWidget*>(settings_) : webHost_);
+        if (web && entered && web_ != nullptr) {
+            web_->render();
+            web_->shown();
+        }
         update();
         return;
     }

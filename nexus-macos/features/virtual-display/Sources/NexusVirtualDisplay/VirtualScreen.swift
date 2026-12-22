@@ -24,16 +24,18 @@ public enum VirtualDisplayError: LocalizedError {
     }
 }
 
-/// Owns the one virtual monitor this Mac shows on another computer.
+/// Owns one virtual monitor this Mac shows on another computer or as a browser's extended desktop.
 @MainActor
-final class VirtualScreen {
+public final class VirtualScreen {
     private var display: NXVirtualDisplay?
     private var size: (width: Int, height: Int, rate: Int)?
 
-    var displayID: UInt32? { display?.displayID }
+    public init() {}
+
+    public var displayID: UInt32? { display?.displayID }
 
     /// Makes a monitor of `width` × `height` pixels at `rate` Hz, or keeps the current one when it already matches.
-    func create(width: Int, height: Int, rate: Int) async throws -> UInt32 {
+    public func create(width: Int, height: Int, rate: Int) async throws -> UInt32 {
         let rate = VirtualDisplayPlan.rate(rate)
         if let display, let size, size.width == width, size.height == height, size.rate == rate {
             return display.displayID
@@ -71,7 +73,7 @@ final class VirtualScreen {
         return id
     }
 
-    func remove() {
+    public func remove() {
         display = nil
         size = nil
     }

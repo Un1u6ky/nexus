@@ -223,8 +223,12 @@ public final class MediaStreamingModel: ObservableObject {
     }
     /// True once the capture runs, so the switch can mute and unmute a stream that already plays.
     private var capturing = false
+    private var starting = false
     private let capture = SystemSoundCapture()
     private let phoneSound = PhoneSoundPlayer()
+    private let webLock = NSLock()
+    private var webSend: ((UInt64, Data) -> Void)?
+    private var webFailed: ((String) -> Void)?
     /// The phone whose sound plays on this Mac now, by name.
     @Published public private(set) var hearing: String?
     @Published public var hearingStatus: String?
@@ -237,7 +241,15 @@ public final class MediaStreamingModel: ObservableObject {
     public init() {
         muteHere = UserDefaults.standard.bool(forKey: "Nexus.streamMuteHere")
         capture.onSamples = { [weak self] time, data in
-            self?.sendSamples?(time, data)
+            guard let self else { return }
+            // The same capture feeds a phone and browsers listening to the computer's sound.
+            self.webLock.lock()
+            let web = self.webSend
+            self.webLock.unlock()
+            if self.playing != nil {
+                self.sendSamples?(time, data)
+            }
+            web?(time, data)
         }
         capture.onStop = { [weak self] reason in
             Task { @MainActor in self?.ended(reason) }
@@ -248,17 +260,71 @@ public final class MediaStreamingModel: ObservableObject {
         guard playing == nil, open?(phone) == true else { return }
         playing = phone
         status = String(localized: "Starting…")
+        if capturing {
+            applyMute()
+            return
+        }
+        startCapture()
+    }
+
+    /// Adds a browser as a listener to the computer's sound capture, sharing it with a phone when it runs.
+    public func startWebSound(send: @escaping (UInt64, Data) -> Void, failed: @escaping (String) -> Void) {
+        webLock.lock()
+        webSend = send
+        webFailed = failed
+        webLock.unlock()
+        if capturing || starting { return }
+        startCapture()
+    }
+
+    /// Removes the browser listener; the capture keeps running for a phone and stops otherwise.
+    public func stopWebSound() {
+        webLock.lock()
+        webSend = nil
+        webFailed = nil
+        webLock.unlock()
+        if playing == nil {
+            starting = false
+            if capturing {
+                capture.stop()
+                capturing = false
+            }
+            applyMute()
+        }
+    }
+
+    private func startCapture() {
+        guard !capturing, !starting else { return }
+        starting = true
         Task {
             do {
                 try await capture.start()
-                status = nil
+                starting = false
                 capturing = true
+                status = nil
                 applyMute()
             } catch {
-                close?()
-                ended(String(localized: "macOS did not allow sound capture. Allow Nexus in System Settings › Privacy & Security › Screen & System Audio Recording."))
+                starting = false
+                captureFailed(String(localized: "macOS did not allow sound capture. Allow Nexus in System Settings › Privacy & Security › Screen & System Audio Recording."))
             }
         }
+    }
+
+    private func captureFailed(_ message: String) {
+        if playing != nil {
+            close?()
+            ended(message)
+            return
+        }
+        capture.stop()
+        capturing = false
+        starting = false
+        webLock.lock()
+        let failed = webFailed
+        webSend = nil
+        webFailed = nil
+        webLock.unlock()
+        failed?(message)
     }
 
     /// Mutes this Mac while its sound plays on the phone and the switch is on, and brings the earlier
@@ -301,19 +367,42 @@ public final class MediaStreamingModel: ObservableObject {
     }
 
     public func stop() {
-        capture.stop()
         close?()
-        ended(nil)
+        let hadPhone = playing != nil
+        playing = nil
+        status = nil
+        let webActive: Bool = {
+            webLock.lock()
+            defer { webLock.unlock() }
+            return webSend != nil
+        }()
+        if !webActive {
+            starting = false
+            capture.stop()
+            capturing = false
+        }
+        if hadPhone { applyMute() }
     }
 
-    /// The stream ended, here or on the phone.
+    /// The stream ended, here or on the phone, or the capture failed.
     public func ended(_ reason: String?) {
-        guard playing != nil else { return }
+        let hadPhone = playing != nil
         capture.stop()
-        playing = nil
         capturing = false
-        applyMute()
-        if let reason, reason != "stop" { status = reason }
+        starting = false
+        if hadPhone {
+            playing = nil
+            applyMute()
+            if let reason, reason != "stop" { status = reason }
+        }
+        webLock.lock()
+        let failed = webFailed
+        webSend = nil
+        webFailed = nil
+        webLock.unlock()
+        if let failed {
+            failed(reason ?? "stop")
+        }
     }
 }
 

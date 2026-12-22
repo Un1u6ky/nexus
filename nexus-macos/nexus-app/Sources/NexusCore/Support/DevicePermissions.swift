@@ -48,3 +48,31 @@ public struct DevicePermissions: Equatable, Sendable {
         self.off = off
     }
 }
+
+/// Thread-safe copy of the clipboard switch and device permissions for callbacks from the core's web threads.
+public final class WebAccessPolicy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var clipboardEnabled = true
+    private var permissions = DevicePermissions()
+
+    public init() {}
+
+    public func update(clipboardEnabled: Bool, permissions: DevicePermissions) {
+        lock.lock()
+        self.clipboardEnabled = clipboardEnabled
+        self.permissions = permissions
+        lock.unlock()
+    }
+
+    public func allowsClipboard(_ id: UUID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return clipboardEnabled && permissions.allows(.clipboard, id)
+    }
+
+    public func allowsNotifications(_ id: UUID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return permissions.allows(.notifications, id)
+    }
+}

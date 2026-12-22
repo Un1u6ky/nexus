@@ -56,7 +56,15 @@ typedef enum NexusEventKind {
     /* This device asked to pair. message is the six-digit code ("123 456") the other screen shows too. */
     NEXUS_EVENT_PAIRING_CODE = 20,
     /* A pairing this device asked for, or was asked about, ended without trust. Hide the code. */
-    NEXUS_EVENT_PAIRING_REJECTED = 21
+    NEXUS_EVENT_PAIRING_REJECTED = 21,
+    /* Nexus Web: a browser asked for the screen (start, stop, keyframe, quality, stats). message is JSON. */
+    NEXUS_EVENT_WEB_SCREEN = 22,
+    /* Nexus Web: a browser sent remote input. message is validated JSON. */
+    NEXUS_EVENT_WEB_INPUT = 23,
+    /* Nexus Web: a browser asked to accept or stop its camera/microphone. message is JSON. */
+    NEXUS_EVENT_WEB_MEDIA = 25,
+    /* Nexus Web: a browser asked to start or stop the computer's sound. message is "start" or "stop". */
+    NEXUS_EVENT_WEB_SOUND = 26
 } NexusEventKind;
 
 /* String pointers are valid only for the duration of the callback. */
@@ -142,6 +150,7 @@ typedef struct NexusMediaC {
     uint32_t fps;
     uint32_t sample_rate;
     uint32_t channels;
+    /* For OPENED and STREAM_OPENED, the 16 UUID bytes of the initiating device. */
     const uint8_t *bytes;
     size_t len;
 } NexusMediaC;
@@ -253,6 +262,42 @@ void nexus_set_key_store(const char *name, NexusKeyStoreCall seal, NexusKeyStore
    inside identity.json), identity.json, and the trust list (trust.json, trust-unreadable-*.json) in data_dir; other
    files stay. Destroy every core opened on data_dir first. A key sealed by nexus_set_key_store is the app's to remove. */
 NexusResult nexus_forget_identity(const char *data_dir);
+/* Nexus Web: the browser adapter of the desktop apps (macOS, Windows, Linux). It stays off until the person
+   turns it on; the choice and the ports are kept in the node's web/ folder. Ports 0 keep the saved or default
+   port. `advertise` publishes _nexus-web._tcp. A status is UTF-8 JSON: enabled, preferred, url, urls,
+   bootstrapUrl, httpsPort, bootstrapPort, pairingCode, pairingCodeExpiresUnix, qrSvg, qrMatrix,
+   certificateFingerprint, hostname, browsers; qrMatrix is the QR modules as rows of 0 and 1 without the quiet
+   zone, for windows that draw it themselves. Free the text with nexus_string_free. */
+/* kind 1: clipboard (global switch and per-device Shared clipboard); kind 2: notifications (per-device).
+   device is the other device's 16 UUID bytes; return nonzero when allowed. NULL allows all. */
+typedef int (*NexusWebPolicyCall)(void *context, int kind, const NexusUuid *device);
+void nexus_web_set_policy(NexusCore *core, NexusWebPolicyCall callback, void *context);
+NexusResult nexus_web_start(NexusCore *core, uint16_t https_port, uint16_t bootstrap_port, int advertise);
+NexusResult nexus_web_autostart(NexusCore *core);
+NexusResult nexus_web_stop(NexusCore *core);
+char *nexus_web_status(NexusCore *core);
+char *nexus_web_rotate_code(NexusCore *core);
+/* name: device-info, files, clipboard, handoff, screen, remote-input, media, notifications, device-control. */
+NexusResult nexus_web_set_permission(NexusCore *core, const NexusUuid *device, const char *name, int allowed);
+NexusResult nexus_web_disconnect(NexusCore *core, const NexusUuid *device);
+NexusResult nexus_web_revoke(NexusCore *core, const NexusUuid *device);
+/* Compressed H.264 Annex-B screen frame from the app to browser viewers. data is only read during the call.
+   At most 4 MB, 1280x720/1920x1080/2560x1440/3840x2160 and 30/60/120 fps. Returns INVALID_ARGUMENT when
+   Nexus Web is off or the frame is invalid, IO when it cannot be queued. */
+NexusResult nexus_web_screen_frame(NexusCore *core, const uint8_t *data, size_t len, uint64_t timestamp_us,
+                                   int keyframe, uint16_t width, uint16_t height, uint16_t fps);
+/* PCM of the browser microphone, Int16 mono 48 kHz, at most 64 KB in one call. */
+NexusResult nexus_web_microphone(NexusCore *core, uint64_t timestamp_us, const uint8_t *data, size_t len);
+/* Compressed H.264 Annex-B frame of the browser camera, at most 2 MB and 1920x1080. */
+NexusResult nexus_web_camera_frame(NexusCore *core, uint64_t timestamp_us, int keyframe, uint16_t width,
+                                   uint16_t height, const uint8_t *data, size_t len);
+/* One block of this computer's sound for browsers: Int16 stereo 48 kHz. */
+NexusResult nexus_web_sound_audio(NexusCore *core, uint64_t timestamp_us, const uint8_t *data, size_t len);
+/* Tells connected browsers why the app could not start the screen or input. code: permission, session, core,
+   too_many, no_accessibility, no_screen_recording, media_busy, no_encoder, no_capture. */
+NexusResult nexus_web_report_error(NexusCore *core, const char *code, const char *message);
+/* Stops the browser camera/microphone source and browser sound capture (native panel Stop button). */
+NexusResult nexus_web_stop_browser_media(NexusCore *core);
 /* One feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature. Returns at once. */
 NexusResult nexus_send_feature(NexusCore *core, const NexusUuid *peer, const char *json);
 /* Waits for the open session to write a remote-input event. Call off the UI thread. */

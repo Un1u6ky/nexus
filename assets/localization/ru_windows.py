@@ -292,4 +292,7 @@ RU_WINDOWS = {
     "Notification registration": "Регистрация уведомлений",
     "Send with Nexus in File Explorer": "«Отправить через Nexus» в Проводнике",
     "The Nexus app": "Приложение Nexus",
+    # Settings › Nexus Web.
+    "Open the setup address once to install this computer's certificate, then open the HTTPS address and enter the pairing code.": "Один раз откройте адрес настройки, чтобы установить сертификат этого ПК, затем откройте HTTPS-адрес и введите код сопряжения.",
+
 }

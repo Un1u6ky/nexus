@@ -33,6 +33,9 @@ public:
     Glyph glyph() const override { return Glyph::Microphone; }
     QWidget* detail() override { return detail_; }
     void render() override;
+    // Browser microphone from Nexus Web shares this Nexus Microphone source.
+    void pushWebMicrophone(const std::int16_t* samples, std::size_t count);
+    void resetWebMicrophone();
 
 private:
     Session* session_;
