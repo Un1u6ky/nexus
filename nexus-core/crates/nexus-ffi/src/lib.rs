@@ -225,6 +225,7 @@ struct BridgeHub {
 }
 
 impl BridgeHub {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn publish_app_event(&self, event: NexusEvent) {
         let callback = self.event_callback.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(sender) = callback {
@@ -1785,8 +1786,25 @@ pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut Nex
             return fail(NexusError::InvalidArgument("null argument".into()));
         }
         match (*core).node.discover() {
-            Ok(mut peers) => {
-                let mut trusts: Vec<c_int> = peers
+            Ok(peers) => {
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                let (peers, trusts) = {
+                    let mut peers = peers;
+                    let mut trusts: Vec<c_int> = peers
+                        .iter()
+                        .map(|peer| match (*core).node.trust_label(peer.device_id, &peer.fingerprint).as_str() {
+                            "trusted" => 1,
+                            "blocked" => 2,
+                            _ => 0,
+                        })
+                        .collect();
+                    let (web_peers, web_trusts) = (*core).web_peer_list();
+                    peers.extend(web_peers);
+                    trusts.extend(web_trusts);
+                    (peers, trusts)
+                };
+                #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+                let trusts: Vec<c_int> = peers
                     .iter()
                     .map(|peer| match (*core).node.trust_label(peer.device_id, &peer.fingerprint).as_str() {
                         "trusted" => 1,
@@ -1794,12 +1812,6 @@ pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut Nex
                         _ => 0,
                     })
                     .collect();
-                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-                {
-                    let (web_peers, web_trusts) = (*core).web_peer_list();
-                    peers.extend(web_peers);
-                    trusts.extend(web_trusts);
-                }
                 *out_list = peer_list(&peers, &trusts);
                 ok()
             }
