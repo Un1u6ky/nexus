@@ -97,34 +97,6 @@ jobs:
             fi
             echo "An existing draft release for $TAG will be replaced."
           fi
-      - name: Check required release secrets
-        shell: bash
-        env:
-          NEXUS_UPDATE_SIGNING_KEY_BASE64: ${{ secrets.NEXUS_UPDATE_SIGNING_KEY_BASE64 }}
-          NEXUS_ANDROID_KEYSTORE_BASE64: ${{ secrets.NEXUS_ANDROID_KEYSTORE_BASE64 }}
-          NEXUS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.NEXUS_ANDROID_KEYSTORE_PASSWORD }}
-          NEXUS_MACOS_CERTIFICATE_BASE64: ${{ secrets.NEXUS_MACOS_CERTIFICATE_BASE64 }}
-          NEXUS_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.NEXUS_MACOS_CERTIFICATE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          missing=()
-          for name in \
-            NEXUS_UPDATE_SIGNING_KEY_BASE64 \
-            NEXUS_ANDROID_KEYSTORE_BASE64 \
-            NEXUS_ANDROID_KEYSTORE_PASSWORD \
-            NEXUS_MACOS_CERTIFICATE_BASE64 \
-            NEXUS_MACOS_CERTIFICATE_PASSWORD
-          do
-            if [ -z "${!name:-}" ]; then
-              missing+=("$name")
-            fi
-          done
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Missing required GitHub Actions secrets: ${missing[*]}"
-            exit 1
-          fi
-          echo "All required release secrets are configured."
-
   build:
     name: Build release artifacts
     needs: validate

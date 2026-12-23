@@ -405,8 +405,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('nexus-windows/**/*.csproj', 'nexus-windows/global.json', 'nexus-windows/Directory.Build.props', 'nexus-windows/Directory.Build.targets') }}
-          restore-keys: nuget-${{ runner.os }}-
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('nexus-windows/**/*.csproj', 'nexus-windows/global.json', 'nexus-windows/Directory.Build.props', 'nexus-windows/Directory.Build.targets') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
       - name: Core
         run: cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
       - name: Tests
@@ -588,7 +588,7 @@ jobs:
             binutils ca-certificates cmake curl file g++ libavahi-client-dev \
             libavcodec-dev libavdevice-dev libavformat-dev libavutil-dev \
             libei-dev libgl-dev libpipewire-0.3-dev libsecret-1-dev libssl-dev \
-            libswscale-dev libva-dev libx11-dev libxkbcommon-dev \
+            libswscale-dev libva-dev libx11-dev libxkbcommon-dev make \
             qt6-base-dev qt6-base-dev-tools qt6-wayland
       - name: Cache AppImage tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -639,7 +639,7 @@ jobs:
             binutils ca-certificates cmake curl dpkg-dev file g++ libavahi-client-dev \
             libavcodec-dev libavdevice-dev libavformat-dev libavutil-dev \
             libei-dev libgl-dev libpipewire-0.3-dev libsecret-1-dev libssl-dev \
-            libswscale-dev libva-dev libx11-dev libxkbcommon-dev \
+            libswscale-dev libva-dev libx11-dev libxkbcommon-dev make \
             qt6-base-dev qt6-base-dev-tools qt6-wayland
       - name: Install nfpm
         run: bash .github/scripts/install-nfpm.sh
@@ -693,7 +693,7 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False \
             binutils ca-certificates cmake curl ffmpeg-free-devel gcc-c++ git gzip \
             avahi-devel libX11-devel libei-devel libsecret-devel libva-devel \
-            libxkbcommon-devel mesa-libGL-devel openssl-devel pkgconf-pkg-config \
+            libxkbcommon-devel make mesa-libGL-devel openssl-devel pkgconf-pkg-config \
             pipewire-devel qt6-qtbase-devel qt6-qtwayland-devel tar which
           export CARGO_HOME=/cargo
           export RUSTUP_HOME=/cargo/rustup
@@ -764,7 +764,7 @@ jobs:
           set -euo pipefail
           pacman -Syu --noconfirm --needed \
             avahi binutils ca-certificates cmake curl ffmpeg gcc git gzip \
-            libei libsecret libva libx11 libxkbcommon mesa openssl pkgconf \
+            libei libsecret libva libx11 libxkbcommon make mesa openssl pkgconf \
             pipewire qt6-base qt6-wayland tar which
           export CARGO_HOME=/cargo
           export RUSTUP_HOME=/cargo/rustup
