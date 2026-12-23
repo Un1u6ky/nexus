@@ -267,6 +267,7 @@ jobs:
           security import "$RUNNER_TEMP/nexus-cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
           rm -f "$RUNNER_TEMP/nexus-cert.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          # shellcheck disable=SC2046
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity="${SIGN_IDENTITY:-Nexus Release}"
           if ! security find-identity -p codesigning "$keychain" | grep -F "\"$identity\"" >/dev/null; then
