@@ -27,7 +27,6 @@ public struct WebSettingsView: View {
     @ObservedObject var model: WebModel
     @State private var now = Date()
     @State private var revoking: NexusWebBrowser?
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     public init(model: WebModel) {
         self.model = model
@@ -96,6 +95,8 @@ public struct WebSettingsView: View {
                     HStack(alignment: .center, spacing: 16) {
                         Image(nsImage: qr)
                             .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
                             .frame(width: 140, height: 140)
                             .accessibilityLabel(Text("QR code for the setup address"))
                         VStack(alignment: .leading, spacing: 6) {
@@ -151,11 +152,14 @@ public struct WebSettingsView: View {
             }
         }
         }
-        .onReceive(ticker) { date in
-            now = date
-            if model.isOn {
-                // Pairing, browser connections, and the consumed one-time code change on the core at once.
-                model.refresh()
+        .task {
+            while !Task.isCancelled {
+                now = Date()
+                if model.isOn {
+                    // Pairing, browser connections, and the consumed one-time code change on the core at once.
+                    model.refresh()
+                }
+                try? await Task.sleep(for: .seconds(1))
             }
         }
         .confirmationDialog(
