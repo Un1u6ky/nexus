@@ -31,7 +31,7 @@ env:
 
 jobs:
   validate:
-    name: Validate tag, versions and release secrets
+    name: Validate tag, versions and changelog
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
