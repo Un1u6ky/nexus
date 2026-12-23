@@ -1451,12 +1451,12 @@ public sealed partial class MainWindow : Window
 
     private void ClipboardEnabledChanged(object sender, RoutedEventArgs e)
     {
-        model.WebClipboardEnabled = ClipboardEnabled.IsOn;
         if (!windowReady)
         {
             return;
         }
 
+        model.WebClipboardEnabled = ClipboardEnabled.IsOn;
         SaveClipboardSwitch();
         Render();
     }
