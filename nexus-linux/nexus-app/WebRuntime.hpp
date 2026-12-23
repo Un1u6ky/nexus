@@ -18,9 +18,10 @@
 #include <thread>
 #include <vector>
 
+struct NexusMediaC;
+
 namespace nexus {
 
-struct NexusMediaC;
 class DesktopPortal;
 class Session;
 class CameraDecoder;

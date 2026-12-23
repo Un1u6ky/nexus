@@ -269,9 +269,9 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain"
           identity="${SIGN_IDENTITY:-Nexus Release}"
-          if ! security find-identity -v -p codesigning "$keychain" | grep -F "$identity" >/dev/null; then
+          if ! security find-identity -p codesigning "$keychain" | grep -F "\"$identity\"" >/dev/null; then
             echo "::error::The imported Mac certificate has no code-signing identity named '$identity'."
-            security find-identity -v -p codesigning "$keychain"
+            security find-identity -p codesigning "$keychain"
             exit 1
           fi
           echo "NEXUS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
@@ -692,7 +692,7 @@ jobs:
           set -euo pipefail
           dnf install -y --setopt=install_weak_deps=False \
             binutils ca-certificates cmake curl ffmpeg-free-devel gcc-c++ git gzip \
-            libX11-devel libavahi-devel libei-devel libsecret-devel libva-devel \
+            avahi-devel libX11-devel libei-devel libsecret-devel libva-devel \
             libxkbcommon-devel mesa-libGL-devel openssl-devel pkgconf-pkg-config \
             pipewire-devel qt6-qtbase-devel qt6-qtwayland-devel tar which
           export CARGO_HOME=/cargo
@@ -714,7 +714,7 @@ jobs:
             -w /workspace \
             -e CARGO_HOME=/cargo \
             -e RUSTUP_HOME=/cargo/rustup \
-            -e HOME=/tmp \
+            -e HOME=/root \
             fedora:44 bash /runner-temp/build-fedora.sh
           sudo chown -R "$(id -u):$(id -g)" "$cache" nexus-linux/dist
       - name: Upload RPM artifact
@@ -785,7 +785,7 @@ jobs:
             -w /workspace \
             -e CARGO_HOME=/cargo \
             -e RUSTUP_HOME=/cargo/rustup \
-            -e HOME=/tmp \
+            -e HOME=/root \
             archlinux:latest bash /runner-temp/build-arch.sh
           sudo chown -R "$(id -u):$(id -g)" "$cache" nexus-linux/dist
       - name: Upload Arch artifact

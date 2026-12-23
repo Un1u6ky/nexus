@@ -68,7 +68,7 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 
 ### Готовый .ipa без Xcode
 
-Возьмите `Nexus-<версия>.ipa` из артефактов ручного запуска GitHub Actions или со страницы релиза, если файл к нему приложен. Он не подписан Apple: на iPhone его ставят своей Apple ID через [AltStore](https://altstore.io) или [Sideloadly](https://sideloadly.io) на Mac или Windows.
+Возьмите `Nexus-<версия>.ipa` из артефактов CI или релиза на GitHub (Actions → нужный запуск → Artifacts → Nexus-iOS; либо ручной запуск «iPhone .ipa»). Он не подписан Apple: на iPhone его ставят своей Apple ID через [AltStore](https://altstore.io) или [Sideloadly](https://sideloadly.io) на Mac или Windows.
 
 1. Поставьте AltStore или Sideloadly на компьютер и войдите своей Apple ID (бесплатной достаточно).
 2. Подключите iPhone и откройте в программе скачанный `Nexus-<версия>.ipa`.
@@ -86,7 +86,7 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 nexus-ios/Scripts/build-ipa.sh
 ```
 
-Файл появится в `nexus-ios/build/Nexus-<версия>.ipa`. На GitHub его собирает workflow «iPhone .ipa», только если запустить его вручную (Actions › iPhone .ipa › Run workflow): файл остаётся артефактом запуска. Релиз этот workflow не запускает, `.ipa` можно приложить к релизу вручную.
+Файл появится в `nexus-ios/build/Nexus-<версия>.ipa`. На GitHub его собирают обычный CI (артефакт `Nexus-iOS`), релизный workflow и ручной workflow «iPhone .ipa» (Actions › iPhone .ipa › Run workflow): файл остаётся артефактом запуска или прикладывается к релизу.
 
 ### Тесты
 
@@ -174,7 +174,7 @@ With a free Apple ID the install lasts about 7 days; then press Run again.
 
 ### A ready .ipa without Xcode
 
-Download `Nexus-<version>.ipa` from the artifacts of a manually triggered GitHub Actions run, or from the release page if it is attached there. Apple has not signed it: people install it on an iPhone with their own Apple ID through [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) on a Mac or a Windows PC.
+Download `Nexus-<version>.ipa` from the CI or release artifacts on GitHub (Actions → the run → Artifacts → Nexus-iOS; or the manual "iPhone .ipa" run). Apple has not signed it: people install it on an iPhone with their own Apple ID through [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) on a Mac or a Windows PC.
 
 1. Install AltStore or Sideloadly on the computer and sign in with your Apple ID (a free one is enough).
 2. Connect the iPhone and open the downloaded `Nexus-<version>.ipa` in that program.
@@ -192,7 +192,7 @@ To build such an .ipa yourself (Xcode and Rust needed):
 nexus-ios/Scripts/build-ipa.sh
 ```
 
-It lands in `nexus-ios/build/Nexus-<version>.ipa`. On GitHub the "iPhone .ipa" workflow builds it only when run by hand (Actions › iPhone .ipa › Run workflow): the file stays an artifact of that run. The workflow runs independently of releases. The `.ipa` can be attached to a release manually.
+It lands in `nexus-ios/build/Nexus-<version>.ipa`. On GitHub ordinary CI builds it (the `Nexus-iOS` artifact), as do the release workflow and the manual "iPhone .ipa" workflow (Actions › iPhone .ipa › Run workflow): the file stays a run artifact or is attached to a release.
 
 ### Tests
 

@@ -16,7 +16,7 @@ curl -fsSL -o "$tmp/$archive" "$base/$archive"
 curl -fsSL -o "$tmp/checksums.txt" "$base/checksums.txt"
 (
     cd "$tmp"
-    grep -F "  $archive" checksums.txt > expected.txt
+    awk -v archive="$archive" '$2 == archive' checksums.txt > expected.txt
     tested="$(wc -l < expected.txt | tr -d ' ')"
     [ "$tested" = "1" ] || { echo "nfpm archive checksum not found exactly once" >&2; exit 1; }
     sha256sum --strict --check expected.txt
