@@ -83,6 +83,16 @@ def find_ipa(folder, manifest):
     return ipas[0], None
 
 
+def normalize_version(text):
+    try:
+        parts = [int(part) for part in text.split(".")]
+    except (AttributeError, ValueError):
+        raise ValueError(f"not a dotted version: {text!r}")
+    while len(parts) > 2 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
 def build_source(folder, today=None):
     folder = Path(folder)
     manifest_path = folder / "latest.json"
@@ -95,11 +105,13 @@ def build_source(folder, today=None):
     if entry is not None:
         if entry.get("name") != ipa.name or entry.get("size") != size or entry.get("sha256") != digest:
             raise ValueError(f"{ipa.name} does not match latest.json; sign the folder again")
-        if manifest.get("version") != version:
+        if normalize_version(manifest.get("version")) != normalize_version(version):
             raise ValueError(f"{ipa.name} is version {version}, latest.json says {manifest.get('version')}")
+        release_version = manifest["version"]
         date = manifest.get("date") or (today or datetime.date.today()).isoformat()
         notes = (manifest.get("notes") or "").strip()
     else:
+        release_version = version
         date = (today or datetime.date.today()).isoformat()
         notes = ""
     privacy = {key: text for key, text in sorted(plist.items())
@@ -109,7 +121,7 @@ def build_source(folder, today=None):
         "buildVersion": str(plist["CFBundleVersion"]),
         "date": date,
         "localizedDescription": notes or f"Nexus {version}.",
-        "downloadURL": f"https://github.com/{REPOSITORY}/releases/download/v{version}/{ipa.name}",
+        "downloadURL": f"https://github.com/{REPOSITORY}/releases/download/v{release_version}/{ipa.name}",
         "size": size,
         "sha256": digest,
     }

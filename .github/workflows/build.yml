@@ -1,0 +1,797 @@
+# Reusable build for CI and Release. Every job checks out the exact commit in
+# expected-sha; release-only signing needs secrets passed by release.yml.
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref or commit SHA to check out
+        required: true
+        type: string
+      expected-sha:
+        description: Full commit SHA the checkout must resolve to
+        required: true
+        type: string
+      release:
+        description: Build signed release artifacts (requires signing secrets)
+        required: false
+        type: boolean
+        default: false
+      fuzz-seconds:
+        description: Seconds per fuzz target
+        required: false
+        type: number
+        default: 30
+    secrets:
+      NEXUS_ANDROID_KEYSTORE_BASE64:
+        required: false
+      NEXUS_ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      NEXUS_ANDROID_KEY_ALIAS:
+        required: false
+      NEXUS_ANDROID_KEY_PASSWORD:
+        required: false
+      NEXUS_MACOS_CERTIFICATE_BASE64:
+        required: false
+      NEXUS_MACOS_CERTIFICATE_PASSWORD:
+        required: false
+      NEXUS_MACOS_SIGN_IDENTITY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+      - name: Release library and CLI
+        run: |
+          cargo build -p nexus-ffi --release
+          cargo build -p nexus-cli --release
+
+  rust-mobile:
+    name: Rust clippy for iOS
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Clippy for iOS
+        run: |
+          cargo clippy -p nexus-ffi --target aarch64-apple-ios -- -D warnings
+          cargo clippy -p nexus-ffi --target aarch64-apple-ios-sim -- -D warnings
+
+  deny:
+    name: Dependencies (cargo deny)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+        with:
+          command: check advisories bans licenses sources
+
+  miri:
+    name: Miri (C ABI lists and pointer packet)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: nightly
+          components: miri, rust-src
+      - name: Miri
+        run: cargo miri test -p nexus-ffi --lib miri_
+
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [frame, feature, find, probe, mdns_txt, media, clipboard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: fuzz
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzz
+        working-directory: fuzz
+        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ inputs.fuzz-seconds }} -rss_limit_mb=2048
+      - name: Keep the crash
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          retention-days: 7
+          if-no-files-found: ignore
+
+  macos:
+    name: macOS app, tests, DMG and PKG
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - name: Configure macOS signing
+        shell: bash
+        env:
+          RELEASE: ${{ inputs.release }}
+          CERT_B64: ${{ secrets.NEXUS_MACOS_CERTIFICATE_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.NEXUS_MACOS_CERTIFICATE_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.NEXUS_MACOS_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CERT_B64:-}" ]; then
+            if [ "$RELEASE" = "true" ]; then
+              echo "::error::NEXUS_MACOS_CERTIFICATE_BASE64 is required for a signed Mac release."
+              exit 1
+            fi
+            echo "No Mac signing certificate configured; package-app.sh will use ad-hoc signing."
+            exit 0
+          fi
+          if [ -z "${CERT_PASSWORD:-}" ]; then
+            echo "::error::NEXUS_MACOS_CERTIFICATE_PASSWORD is required with NEXUS_MACOS_CERTIFICATE_BASE64."
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/nexus-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          python3 - "$RUNNER_TEMP/nexus-cert.p12" <<'PY'
+          import base64, os, pathlib, sys
+          pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(os.environ["CERT_B64"]))
+          PY
+          security import "$RUNNER_TEMP/nexus-cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          rm -f "$RUNNER_TEMP/nexus-cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          identity="${SIGN_IDENTITY:-Nexus Release}"
+          if ! security find-identity -v -p codesigning "$keychain" | grep -F "$identity" >/dev/null; then
+            echo "::error::The imported Mac certificate has no code-signing identity named '$identity'."
+            security find-identity -v -p codesigning "$keychain"
+            exit 1
+          fi
+          echo "NEXUS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "NEXUS_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Core for Mac tests
+        run: cargo build -p nexus-ffi --release
+      - name: Swift build and feature tests
+        working-directory: nexus-macos
+        run: |
+          set -euo pipefail
+          swift build
+          failed=0
+          for test in $(grep -o '"nexus-[a-z-]*-tests"' Package.swift | tr -d '"' | sort -u); do
+            echo "::group::$test"
+            if ! ".build/debug/$test"; then echo "::error::$test failed"; failed=1; fi
+            echo "::endgroup::"
+          done
+          exit $failed
+      - name: Cache OBS headers for the Mac plug-in
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/Library/Caches/nexus-obs-plugin
+          key: macos-obs-plugin-${{ runner.arch }}-${{ hashFiles('nexus-macos/Scripts/install-obs-plugin.sh', 'nexus-macos/features/remote-camera/obs-plugin/**') }}
+          restore-keys: macos-obs-plugin-${{ runner.arch }}-
+      - name: Build universal Mac app, DMG and PKG
+        working-directory: nexus-macos
+        env:
+          NEXUS_MIC_INSTALL: "0"
+          NEXUS_MIC_REINSTALL: "0"
+        run: |
+          set -euo pipefail
+          ./Scripts/package-app.sh
+          ./Scripts/build-dmg.sh
+          ./Scripts/build-pkg.sh
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' App/Nexus.app/Contents/Info.plist)"
+          ditto -c -k --sequesterRsrc --keepParent App/Nexus.app "build/Nexus-$version.app.zip"
+      - name: Upload Mac artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Nexus-macOS
+          path: |
+            nexus-macos/build/Nexus-*.dmg
+            nexus-macos/build/Nexus-*.pkg
+            nexus-macos/build/Nexus-*.app.zip
+          retention-days: 7
+          if-no-files-found: error
+      - name: Remove temporary keychain
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${NEXUS_KEYCHAIN:-}" ] && [ -f "$NEXUS_KEYCHAIN" ]; then
+            security delete-keychain "$NEXUS_KEYCHAIN" || true
+          fi
+
+  ios:
+    name: iOS unsigned IPA
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+      - name: Build for simulator (unsigned)
+        run: >
+          xcodebuild -project nexus-ios/Nexus.xcodeproj -scheme Nexus
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build
+      - name: Build unsigned IPA for AltStore and Sideloadly
+        run: nexus-ios/Scripts/build-ipa.sh
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Nexus-iOS
+          path: nexus-ios/build/Nexus-*.ipa
+          retention-days: 7
+          if-no-files-found: error
+
+  windows:
+    name: Windows portable, installer and tests
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: nexus-windows/global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('nexus-windows/**/*.csproj', 'nexus-windows/global.json', 'nexus-windows/Directory.Build.props', 'nexus-windows/Directory.Build.targets') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Core
+        run: cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
+      - name: Tests
+        shell: pwsh
+        run: |
+          $failed = @()
+          foreach ($project in Get-ChildItem nexus-windows/tests -Filter *.csproj -Recurse) {
+            Write-Host "::group::$($project.BaseName)"
+            dotnet test $project.FullName --nologo
+            if ($LASTEXITCODE -ne 0) { $failed += $project.BaseName }
+            Write-Host "::endgroup::"
+          }
+          if ($failed.Count -gt 0) { Write-Host "::error::Failed: $($failed -join ', ')"; exit 1 }
+      - name: Build portable and installer
+        working-directory: nexus-windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & .\Scripts\package-portable.ps1
+          if ($LASTEXITCODE -ne 0) { throw "package-portable.ps1 failed" }
+          & .\Scripts\build-installer.ps1 -NoBuild
+          if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1 failed" }
+          $portable = @(Get-ChildItem dist -Filter "Nexus-*-Portable.exe" -File)
+          $setup = @(Get-ChildItem dist -Filter "Nexus-*-Setup.exe" -File)
+          if ($portable.Count -ne 1 -or $setup.Count -ne 1) {
+            throw "Expected one portable exe and one setup exe in dist"
+          }
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Nexus-Windows
+          path: |
+            nexus-windows/dist/Nexus-*-Portable.exe
+            nexus-windows/dist/Nexus-*-Setup.exe
+          retention-days: 7
+          if-no-files-found: error
+
+  android:
+    name: Android tests and APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      # v5 on purpose: v6 moved the cache into a closed component under Gradle's own terms of use.
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          gradle-version: "9.9.3"
+      - name: Install Android NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager" || sdkmanager="$(command -v sdkmanager)"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" --install "ndk;28.2.13676358" "cmake;3.22.1"
+      - name: Configure Android signing
+        shell: bash
+        env:
+          RELEASE: ${{ inputs.release }}
+          KEYSTORE_B64: ${{ secrets.NEXUS_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.NEXUS_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NEXUS_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.NEXUS_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_B64:-}" ]; then
+            if [ "$RELEASE" = "true" ]; then
+              echo "::error::NEXUS_ANDROID_KEYSTORE_BASE64 is required for a signed Android release."
+              exit 1
+            fi
+            echo "No Android release keystore configured; building an unsigned release APK."
+            echo "ANDROID_SIGNED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ -z "${STORE_PASSWORD:-}" ]; then
+            echo "::error::NEXUS_ANDROID_KEYSTORE_PASSWORD is required with NEXUS_ANDROID_KEYSTORE_BASE64."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/android-signing"
+          python3 - "$RUNNER_TEMP/android-signing/nexus-release.jks" <<'PY'
+          import base64, os, pathlib, sys
+          pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(os.environ["KEYSTORE_B64"]))
+          PY
+          chmod 600 "$RUNNER_TEMP/android-signing/nexus-release.jks"
+          {
+            echo "ORG_GRADLE_PROJECT_nexusReleaseStoreFile=$RUNNER_TEMP/android-signing/nexus-release.jks"
+            echo "ORG_GRADLE_PROJECT_nexusReleaseStorePassword=$STORE_PASSWORD"
+            echo "ORG_GRADLE_PROJECT_nexusReleaseKeyAlias=${KEY_ALIAS:-nexus-release}"
+            if [ -n "${KEY_PASSWORD:-}" ]; then
+              echo "ORG_GRADLE_PROJECT_nexusReleaseKeyPassword=$KEY_PASSWORD"
+            fi
+          } >> "$GITHUB_ENV"
+          echo "ANDROID_SIGNED=true" >> "$GITHUB_ENV"
+      - name: Android unit tests and builds
+        working-directory: nexus-android
+        run: gradle --no-daemon testDebugUnitTest assembleDebug assembleRelease
+      - name: Verify and name the APK
+        shell: bash
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          if [ "${ANDROID_SIGNED:-false}" = "true" ]; then
+            sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            apksigner="$(find "$sdk_root/build-tools" -maxdepth 2 -name apksigner | sort | tail -n 1)"
+            test -n "$apksigner" || { echo "::error::apksigner not found"; exit 1; }
+            "$apksigner" verify --verbose nexus-android/app/Nexus.apk
+          elif [ "$RELEASE" = "true" ]; then
+            echo "::error::A release APK must be signed."
+            exit 1
+          fi
+          version="$(sed -n 's/^val nexusVersionName = "\([0-9.]*\)".*/\1/p' nexus-android/nexus-app/build.gradle.kts | head -n 1)"
+          test -n "$version" || { echo "::error::Cannot read nexusVersionName"; exit 1; }
+          mkdir -p nexus-android/dist
+          cp nexus-android/app/Nexus.apk "nexus-android/dist/Nexus-$version.apk"
+          ls -l nexus-android/dist
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Nexus-Android
+          path: nexus-android/dist/Nexus-*.apk
+          retention-days: 7
+          if-no-files-found: error
+
+  linux-appimage:
+    name: Linux AppImage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install Linux build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils ca-certificates cmake curl file g++ libavahi-client-dev \
+            libavcodec-dev libavdevice-dev libavformat-dev libavutil-dev \
+            libei-dev libgl-dev libpipewire-0.3-dev libsecret-1-dev libssl-dev \
+            libswscale-dev libva-dev libx11-dev libxkbcommon-dev \
+            qt6-base-dev qt6-base-dev-tools qt6-wayland
+      - name: Cache AppImage tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: nexus-linux/build-appimage/tools
+          key: linux-appimage-tools-x86_64-${{ hashFiles('nexus-linux/Scripts/build-appimage.sh') }}
+          restore-keys: linux-appimage-tools-x86_64-
+      - name: Build AppImage
+        run: ./nexus-linux/Scripts/build-appimage.sh
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Nexus-Linux-AppImage
+          path: nexus-linux/dist/Nexus-*-x86_64.AppImage
+          retention-days: 7
+          if-no-files-found: error
+
+  linux-deb:
+    name: Linux .deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install Linux build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils ca-certificates cmake curl dpkg-dev file g++ libavahi-client-dev \
+            libavcodec-dev libavdevice-dev libavformat-dev libavutil-dev \
+            libei-dev libgl-dev libpipewire-0.3-dev libsecret-1-dev libssl-dev \
+            libswscale-dev libva-dev libx11-dev libxkbcommon-dev \
+            qt6-base-dev qt6-base-dev-tools qt6-wayland
+      - name: Install nfpm
+        run: bash .github/scripts/install-nfpm.sh
+      - name: Build .deb package
+        run: ./nexus-linux/Scripts/build-package.sh deb
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Nexus-Linux-deb
+          path: nexus-linux/dist/*.deb
+          retention-days: 7
+          if-no-files-found: error
+
+  linux-rpm:
+    name: Linux .rpm (Fedora)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - name: Cache Cargo for Fedora
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/cargo-fedora
+          key: cargo-linux-fedora-x86_64-rust-stable-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-linux-fedora-x86_64-rust-stable-
+      - name: Build RPM package on Fedora
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/cargo-fedora"
+          mkdir -p "$cache"
+          script="$RUNNER_TEMP/build-fedora.sh"
+          cat > "$script" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          dnf install -y --setopt=install_weak_deps=False \
+            binutils ca-certificates cmake curl ffmpeg-free-devel gcc-c++ git gzip \
+            libX11-devel libavahi-devel libei-devel libsecret-devel libva-devel \
+            libxkbcommon-devel mesa-libGL-devel openssl-devel pkgconf-pkg-config \
+            pipewire-devel qt6-qtbase-devel qt6-qtwayland-devel tar which
+          export CARGO_HOME=/cargo
+          export RUSTUP_HOME=/cargo/rustup
+          export PATH="/cargo/bin:$PATH"
+          if [ ! -x /cargo/bin/cargo ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+          fi
+          cd /workspace
+          bash .github/scripts/install-nfpm.sh
+          ./nexus-linux/Scripts/build-package.sh rpm
+          SCRIPT
+          chmod +x "$script"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$RUNNER_TEMP:/runner-temp:ro" \
+            -v "$cache:/cargo" \
+            -w /workspace \
+            -e CARGO_HOME=/cargo \
+            -e RUSTUP_HOME=/cargo/rustup \
+            -e HOME=/tmp \
+            fedora:44 bash /runner-temp/build-fedora.sh
+          sudo chown -R "$(id -u):$(id -g)" "$cache" nexus-linux/dist
+      - name: Upload RPM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Nexus-Linux-rpm
+          path: nexus-linux/dist/*.rpm
+          retention-days: 7
+          if-no-files-found: error
+
+  linux-arch:
+    name: Linux Arch package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - name: Cache Cargo for Arch
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/cargo-arch
+          key: cargo-linux-arch-x86_64-rust-stable-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-linux-arch-x86_64-rust-stable-
+      - name: Build Arch package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/cargo-arch"
+          mkdir -p "$cache"
+          script="$RUNNER_TEMP/build-arch.sh"
+          cat > "$script" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed \
+            avahi binutils ca-certificates cmake curl ffmpeg gcc git gzip \
+            libei libsecret libva libx11 libxkbcommon mesa openssl pkgconf \
+            pipewire qt6-base qt6-wayland tar which
+          export CARGO_HOME=/cargo
+          export RUSTUP_HOME=/cargo/rustup
+          export PATH="/cargo/bin:$PATH"
+          if [ ! -x /cargo/bin/cargo ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+          fi
+          cd /workspace
+          bash .github/scripts/install-nfpm.sh
+          ./nexus-linux/Scripts/build-package.sh archlinux
+          SCRIPT
+          chmod +x "$script"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$RUNNER_TEMP:/runner-temp:ro" \
+            -v "$cache:/cargo" \
+            -w /workspace \
+            -e CARGO_HOME=/cargo \
+            -e RUSTUP_HOME=/cargo/rustup \
+            -e HOME=/tmp \
+            archlinux:latest bash /runner-temp/build-arch.sh
+          sudo chown -R "$(id -u):$(id -g)" "$cache" nexus-linux/dist
+      - name: Upload Arch artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Nexus-Linux-arch
+          path: nexus-linux/dist/*.pkg.tar.zst
+          retention-days: 7
+          if-no-files-found: error

@@ -1,0 +1,316 @@
+# Builds, signs, uploads, re-downloads, verifies and publishes an official
+# release for a version tag such as v1.3. A manual run takes an existing tag;
+# dry_run=true stops after the verified draft without publishing it.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release, for example v1.3
+        required: true
+        type: string
+      dry_run:
+        description: Build and verify the draft release but do not publish it
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  validate:
+    name: Validate tag, versions and release secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      commit: ${{ steps.version.outputs.commit }}
+      version: ${{ steps.version.outputs.version }}
+      app_version: ${{ steps.version.outputs.app_version }}
+      package_version: ${{ steps.version.outputs.package_version }}
+    steps:
+      - name: Validate tag name
+        id: tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]]; then
+            echo "::error::Release tags must look like v1.3 or v1.3.0, got '$TAG'"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check tag, app versions and changelog
+        id: version
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag $TAG does not exist in this repository."
+            exit 1
+          fi
+          tag_commit="$(git rev-parse "${TAG}^{commit}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [ "$tag_commit" != "$head_commit" ]; then
+            echo "::error::Tag $TAG points to $tag_commit, but HEAD is $head_commit."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "commit=$tag_commit" >> "$GITHUB_OUTPUT"
+          version_json="$(python3 .github/scripts/verify_version.py "$TAG" --github-output "$GITHUB_OUTPUT")"
+          version="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' <<<"$version_json")"
+          python3 .github/scripts/release_notes.py --version "$version" \
+            --notes-file "$RUNNER_TEMP/validate-notes.txt" \
+            --body-file "$RUNNER_TEMP/validate-body.md"
+      - name: Refuse to overwrite a published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft 2>/dev/null)"; then
+            draft="$(python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("isDraft")).lower())' <<<"$release")"
+            if [ "$draft" != "true" ]; then
+              echo "::error::Release $TAG is already published; this workflow never overwrites a published release."
+              exit 1
+            fi
+            echo "An existing draft release for $TAG will be replaced."
+          fi
+      - name: Check required release secrets
+        shell: bash
+        env:
+          NEXUS_UPDATE_SIGNING_KEY_BASE64: ${{ secrets.NEXUS_UPDATE_SIGNING_KEY_BASE64 }}
+          NEXUS_ANDROID_KEYSTORE_BASE64: ${{ secrets.NEXUS_ANDROID_KEYSTORE_BASE64 }}
+          NEXUS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.NEXUS_ANDROID_KEYSTORE_PASSWORD }}
+          NEXUS_MACOS_CERTIFICATE_BASE64: ${{ secrets.NEXUS_MACOS_CERTIFICATE_BASE64 }}
+          NEXUS_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.NEXUS_MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in \
+            NEXUS_UPDATE_SIGNING_KEY_BASE64 \
+            NEXUS_ANDROID_KEYSTORE_BASE64 \
+            NEXUS_ANDROID_KEYSTORE_PASSWORD \
+            NEXUS_MACOS_CERTIFICATE_BASE64 \
+            NEXUS_MACOS_CERTIFICATE_PASSWORD
+          do
+            if [ -z "${!name:-}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Actions secrets: ${missing[*]}"
+            exit 1
+          fi
+          echo "All required release secrets are configured."
+
+  build:
+    name: Build release artifacts
+    needs: validate
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.validate.outputs.commit }}
+      expected-sha: ${{ needs.validate.outputs.commit }}
+      release: true
+      fuzz-seconds: 30
+    secrets:
+      NEXUS_ANDROID_KEYSTORE_BASE64: ${{ secrets.NEXUS_ANDROID_KEYSTORE_BASE64 }}
+      NEXUS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.NEXUS_ANDROID_KEYSTORE_PASSWORD }}
+      NEXUS_ANDROID_KEY_ALIAS: ${{ secrets.NEXUS_ANDROID_KEY_ALIAS }}
+      NEXUS_ANDROID_KEY_PASSWORD: ${{ secrets.NEXUS_ANDROID_KEY_PASSWORD }}
+      NEXUS_MACOS_CERTIFICATE_BASE64: ${{ secrets.NEXUS_MACOS_CERTIFICATE_BASE64 }}
+      NEXUS_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.NEXUS_MACOS_CERTIFICATE_PASSWORD }}
+      NEXUS_MACOS_SIGN_IDENTITY: ${{ secrets.NEXUS_MACOS_SIGN_IDENTITY }}
+
+  publish:
+    name: Assemble, verify and publish release
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ needs.validate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected commit $EXPECTED_SHA, checked out $actual"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: build-artifacts
+          pattern: Nexus-*
+      - name: Collect release build files
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.validate.outputs.app_version }}
+          PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
+        run: |
+          set -euo pipefail
+          rm -rf release
+          python3 .github/scripts/release_files.py collect \
+            --artifacts build-artifacts --out release \
+            --app-version "$APP_VERSION" --package-version "$PACKAGE_VERSION"
+      - name: Write third-party license lists
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.validate.outputs.app_version }}
+        run: |
+          set -euo pipefail
+          cargo fetch --locked
+          extract="$RUNNER_TEMP/appimage-extract"
+          rm -rf "$extract"
+          mkdir -p "$extract"
+          appimage="$GITHUB_WORKSPACE/release/Nexus-${APP_VERSION}-x86_64.AppImage"
+          chmod +x "$appimage"
+          (cd "$extract" && "$appimage" --appimage-extract >/dev/null)
+          python3 assets/licenses/third_party.py release \
+            --appimage "$extract/squashfs-root"
+      - name: Write release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_notes.py --version "$VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.txt" \
+            --body-file "$RUNNER_TEMP/release-body.md"
+      - name: Sign latest.json and write sidestore.json
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_KEY_B64: ${{ secrets.NEXUS_UPDATE_SIGNING_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_KEY_B64:-}" ]; then
+            echo "::error::NEXUS_UPDATE_SIGNING_KEY_BASE64 is required to sign latest.json."
+            exit 1
+          fi
+          key_file="$RUNNER_TEMP/update-signing.key"
+          python3 - "$key_file" <<'PY'
+          import base64, os, pathlib, sys
+          pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(os.environ["RELEASE_KEY_B64"]))
+          PY
+          chmod 600 "$key_file"
+          NEXUS_RELEASE_KEY="$key_file" ./Scripts/sign-release.sh \
+            release "$VERSION" "$RUNNER_TEMP/release-notes.txt"
+          rm -f "$key_file"
+      - name: Generate and verify SHA256SUMS
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.validate.outputs.app_version }}
+          PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_files.py checksums \
+            --dir release --app-version "$APP_VERSION" --package-version "$PACKAGE_VERSION"
+          python3 .github/scripts/release_files.py check \
+            --dir release --app-version "$APP_VERSION" --package-version "$PACKAGE_VERSION"
+          (cd release && sha256sum --strict --check SHA256SUMS)
+      - name: Create draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          APP_VERSION: ${{ needs.validate.outputs.app_version }}
+        run: |
+          set -euo pipefail
+          if release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft 2>/dev/null)"; then
+            draft="$(python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("isDraft")).lower())' <<<"$release")"
+            if [ "$draft" != "true" ]; then
+              echo "::error::Release $TAG was published; refusing to overwrite it."
+              exit 1
+            fi
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "Nexus $APP_VERSION" \
+            --notes-file "$RUNNER_TEMP/release-body.md"
+      - name: Upload release files to draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Re-download uploaded files and verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          APP_VERSION: ${{ needs.validate.outputs.app_version }}
+          PACKAGE_VERSION: ${{ needs.validate.outputs.package_version }}
+        run: |
+          set -euo pipefail
+          verify="$RUNNER_TEMP/verify-release"
+          rm -rf "$verify"
+          mkdir -p "$verify"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$verify" --pattern '*'
+          cmp release/SHA256SUMS "$verify/SHA256SUMS"
+          python3 .github/scripts/release_files.py check \
+            --dir "$verify" --app-version "$APP_VERSION" --package-version "$PACKAGE_VERSION"
+          (cd "$verify" && sha256sum --strict --check SHA256SUMS)
+          for file in release/*; do
+            name="$(basename "$file")"
+            cmp "$file" "$verify/$name"
+          done
+          target/release/nexus release-verify "$verify" >/dev/null
+      - name: Publish release
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          state="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')"
+          if [ "$state" != "false" ]; then
+            echo "::error::Release $TAG is still a draft after publishing."
+            exit 1
+          fi
+          echo "Published $TAG"
+      - name: Keep the verified draft for inspection
+        if: ${{ inputs.dry_run }}
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          echo "dry_run=true: draft release $TAG was verified but not published."

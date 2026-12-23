@@ -91,6 +91,19 @@ class SidestoreSourceTest(unittest.TestCase):
             ["com.apple.security.application-groups"])
         self.assertEqual(app["appPermissions"]["privacy"], PRIVACY)
 
+    def test_signed_manifest_with_three_part_tag_uses_release_tag_url(self):
+        ipa = make_ipa(self.folder, name="Nexus-1.4.ipa", version="1.4")
+        (self.folder / "latest.json").write_text(
+            json.dumps(manifest_for(ipa, version="1.4.0")), encoding="utf-8")
+
+        source = make_source.build_source(self.folder)
+
+        entry = source["apps"][0]["versions"][0]
+        self.assertEqual(entry["version"], "1.4")
+        self.assertEqual(
+            entry["downloadURL"],
+            "https://github.com/Un1u6ky/nexus/releases/download/v1.4.0/Nexus-1.4.ipa")
+
     def test_source_without_manifest_uses_the_ipa(self):
         make_ipa(self.folder)
 
