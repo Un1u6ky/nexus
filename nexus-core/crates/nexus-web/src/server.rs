@@ -3283,10 +3283,8 @@ fn system_host_aliases(canonical: &str) -> Vec<String> {
             aliases.push(name);
         }
     };
-    if let Ok(output) = std::process::Command::new("hostname").output() {
-        if let Ok(text) = String::from_utf8(output.stdout) {
-            add(&text);
-        }
+    if let Some(text) = system_hostname() {
+        add(&text);
     }
     #[cfg(target_os = "macos")]
     if let Ok(output) = std::process::Command::new("scutil").args(["--get", "LocalHostName"]).output() {
@@ -3295,6 +3293,19 @@ fn system_host_aliases(canonical: &str) -> Vec<String> {
         }
     }
     aliases
+}
+
+/// The machine's own hostname without starting a console program, which stalls the window for seconds on Windows.
+fn system_hostname() -> Option<String> {
+    #[cfg(windows)]
+    {
+        return std::env::var("COMPUTERNAME").ok().filter(|name| !name.trim().is_empty());
+    }
+    #[cfg(not(windows))]
+    {
+        let output = std::process::Command::new("hostname").output().ok()?;
+        String::from_utf8(output.stdout).ok()
+    }
 }
 
 fn unique_hostname(name: &str, ca_fingerprint: &str) -> String {
