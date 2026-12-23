@@ -127,6 +127,7 @@ public sealed partial class MainWindow
             featureRenderQueued = false;
             RenderFeatures();
             RenderSettingsExtra();
+            RenderQuietSettings();
             if (mode == "device")
             {
                 RenderDevicePage();
@@ -1277,9 +1278,6 @@ public sealed partial class MainWindow
                 awaySummary.Text = hub.Away.Enabled
                     ? hub.TrustedPhones().FirstOrDefault(phone => phone.Id == hub.Away.Phone)?.Name ?? L.T("On")
                     : L.T("Off");
-                break;
-            case SettingsPage.Quiet:
-                RenderQuietSettings();
                 break;
             case SettingsPage.Away:
                 syncingAway = true;

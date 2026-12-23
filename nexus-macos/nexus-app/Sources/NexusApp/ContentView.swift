@@ -9,6 +9,7 @@ import NexusMediaStreaming
 import NexusMessages
 import NexusNotifications
 import NexusPhotoLibrary
+import NexusQuietMode
 import NexusRemoteDesktop
 import NexusClipboardSync
 import NexusCore
@@ -623,7 +624,11 @@ struct ContentView: View {
             case .callsMessages:
                 CallsMessagesPage(hub: hub, only: target?.deviceId)
             case .notifications:
-                NotificationsScreen(model: hub.notifications)
+                NotificationsScreen(model: hub.notifications) {
+                    Section("Quiet mode") {
+                        QuietModeSettings(quiet: hub.quiet)
+                    }
+                }
             case .fileTransfer:
                 FileTransferScreen(
                     devices: model.devices,

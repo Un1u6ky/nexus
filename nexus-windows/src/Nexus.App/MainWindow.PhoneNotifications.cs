@@ -89,6 +89,7 @@ public sealed partial class MainWindow
 
     private void RenderPhoneNotifications()
     {
+        RenderQuietSettings();
         PhoneNotificationsStatus.Text = !phoneSettings.Enabled
             ? "Off. Turn it on to see the iPhone's notifications here."
             : phoneSettings.DeviceId is null

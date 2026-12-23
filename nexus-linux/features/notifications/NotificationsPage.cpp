@@ -41,6 +41,7 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     QScrollArea* scroll = nullptr;
     auto* column = scrollColumn(scroll, parent);
     detail_ = scroll;
+    column_ = column;
     column->addWidget(noteLabel("Notifications from an Android phone show here and as a banner."));
     popups_ = new Switch;
     bool on = true;
@@ -105,11 +106,6 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     connect(typerStop_, &QTimer::timeout, typer_, &DesktopPortal::stop);
     QDBusConnection::sessionBus().connect("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", this, SLOT(actionInvoked(uint, QString)));
     QDBusConnection::sessionBus().connect("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", this, SLOT(notificationClosed(uint, uint)));
-
-    groups_ = new QVBoxLayout;
-    groups_->setContentsMargins(0, 0, 0, 0);
-    groups_->setSpacing(12);
-    column->addLayout(groups_);
 
     auto* header = new QHBoxLayout;
     header->addWidget(sectionTitle("On this PC"), 1);
@@ -415,8 +411,8 @@ QString NotificationsPage::iphoneDevicePath() const {
 }
 
 void NotificationsPage::addGroup(const QString& title, QWidget* group) {
-    groups_->addWidget(sectionTitle(title));
-    groups_->addWidget(group);
+    column_->insertWidget(0, group);
+    column_->insertWidget(0, sectionTitle(title));
 }
 
 void NotificationsPage::shown() {

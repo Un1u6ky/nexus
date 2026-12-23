@@ -15,12 +15,13 @@ public sealed partial class MainWindow
         quietShare = RowSwitch(L.T("Share Do Not Disturb"), hub.Quiet.Enabled);
         quietLocal = RowSwitch(L.T("Do not disturb"), false);
         quietStatus = Small("");
-        SettingsQuiet.Children.Add(SettingRow("Share Do Not Disturb", "Keep Do Not Disturb in sync with trusted devices.", quietShare));
-        SettingsQuiet.Children.Add(SettingRow("Do not disturb", "Silence notifications on this PC.", quietLocal));
-        SettingsQuiet.Children.Add(quietStatus);
+        NotificationsQuiet.Children.Add(GroupTitle(L.T("Quiet mode")));
+        NotificationsQuiet.Children.Add(SettingRow("Share Do Not Disturb", "Keep Do Not Disturb in sync with trusted devices.", quietShare));
+        NotificationsQuiet.Children.Add(SettingRow("Do not disturb", "Silence notifications on this PC.", quietLocal));
+        NotificationsQuiet.Children.Add(quietStatus);
         quietShare.Toggled += (_, _) => { if (!renderingQuiet) hub.Quiet.SetEnabled(quietShare.IsOn); };
         quietLocal.Toggled += (_, _) => { if (!renderingQuiet) hub.Quiet.SetLocal(quietLocal.IsOn); };
-        UiText.Translate(SettingsQuiet);
+        UiText.Translate(NotificationsQuiet);
         RenderQuietSettings();
     }
 

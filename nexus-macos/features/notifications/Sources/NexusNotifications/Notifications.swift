@@ -195,17 +195,20 @@ public final class NotificationsModel: ObservableObject {
     }
 }
 
-public struct NotificationsScreen: View {
+public struct NotificationsScreen<Top: View>: View {
     @ObservedObject var model: NotificationsModel
+    private let top: Top
     @State private var replying: UUID?
     @State private var draft = ""
 
-    public init(model: NotificationsModel) {
+    public init(model: NotificationsModel, @ViewBuilder top: () -> Top) {
         self.model = model
+        self.top = top()
     }
 
     public var body: some View {
         Form {
+            top
             Section {
                 Toggle("Show notifications from other devices", isOn: $model.showBanners)
                     .onChange(of: model.showBanners) { _, on in if on { model.askPermission() } }
@@ -282,5 +285,11 @@ public struct NotificationsScreen: View {
         model.reply(to: item, text: text)
         replying = nil
         draft = ""
+    }
+}
+
+public extension NotificationsScreen where Top == EmptyView {
+    init(model: NotificationsModel) {
+        self.init(model: model) { EmptyView() }
     }
 }

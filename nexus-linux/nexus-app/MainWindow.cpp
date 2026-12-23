@@ -259,9 +259,10 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
             if (soundPage != nullptr) soundPage->stopWebSound();
         },
         this);
-    // Quiet mode and remote control have pages under Settings; Nexus Web has its own section above it.
+    // Quiet mode sits at the top of Phone › Notifications, remote control in Settings; Nexus Web has its own section above them.
+    notifications_->addGroup("Quiet mode", quiet->detail());
     connect(session_, &Session::changed, quiet, &QuietPage::render);
-    settings_ = buildSettings(remote, quiet);
+    settings_ = buildSettings(remote);
     details_->addWidget(settings_);
     web_ = web;
     QScrollArea* webScroll = nullptr;
@@ -895,7 +896,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     QApplication::quit();
 }
 
-QStackedWidget* MainWindow::buildSettings(RemotePage* remote, QuietPage* quiet) {
+QStackedWidget* MainWindow::buildSettings(RemotePage* remote) {
     auto* stack = new QStackedWidget(details_);
     QScrollArea* scroll = nullptr;
     auto* general = scrollColumn(scroll, stack);
@@ -1038,10 +1039,6 @@ QStackedWidget* MainWindow::buildSettings(RemotePage* remote, QuietPage* quiet) 
 
     column->addStretch();
     connect(stack, &QStackedWidget::currentChanged, this, [this] { renderAway(); });
-
-    auto* quietSettings = category(links, "quiet", "Quiet mode", Glyph::Moon);
-    quietSettings->addWidget(quiet->detail());
-    quietSettings->addStretch();
 
     // What Nexus adds to the system, and what to do when it is missing.
     column = category(links, "drivers", "Drivers and plug-ins", Glyph::Plug);

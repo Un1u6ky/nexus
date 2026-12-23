@@ -36,7 +36,7 @@ public:
     QString section() const override { return "phone"; }
     QString tab() const override { return "notifications"; }
     Glyph glyph() const override { return Glyph::Bell; }
-    // A group of another feature under the phone's settings, above the list: Quiet mode.
+    // A group of another feature at the top of the phone's notifications page: Quiet mode.
     void addGroup(const QString& title, QWidget* group);
     QWidget* detail() override { return detail_; }
     void shown() override;
@@ -92,7 +92,7 @@ private:
     QLabel* nearby_ = nullptr;
     QPushButton* clear_ = nullptr;
     QVBoxLayout* items_ = nullptr;
-    QVBoxLayout* groups_ = nullptr;
+    QVBoxLayout* column_ = nullptr;
     QLabel* note_ = nullptr;
     QTimer* noteTimer_ = nullptr;
     // The notification whose reply field is open (peer id and notification id), and what is typed in it.

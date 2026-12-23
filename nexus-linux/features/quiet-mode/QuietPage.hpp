@@ -21,7 +21,7 @@ public:
     QuietPage(Session* session, QWidget* parent);
 
     QString title() const override { return "Quiet mode"; }
-    // The rows stand on their own page under Settings.
+    // The rows stand at the top of Phone › Notifications.
     QString section() const override { return {}; }
     QString tab() const override { return "quiet"; }
     Glyph glyph() const override { return Glyph::Moon; }

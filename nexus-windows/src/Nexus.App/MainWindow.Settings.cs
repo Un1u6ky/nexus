@@ -7,14 +7,13 @@ namespace Nexus.App;
 
 public sealed partial class MainWindow
 {
-    private enum SettingsPage { WindowSections, Remote, Away, Quiet, Drivers, About }
+    private enum SettingsPage { WindowSections, Remote, Away, Drivers, About }
 
     private static readonly Dictionary<SettingsPage, (string Title, string Glyph)> SettingsPages = new()
     {
         [SettingsPage.WindowSections] = ("Sections in the Nexus window", "\uE8A9"),
         [SettingsPage.Remote] = ("Phone remote", "\uE8EA"),
         [SettingsPage.Away] = ("Lock when away", "\uE72E"),
-        [SettingsPage.Quiet] = ("Quiet mode", "\uE708"),
         [SettingsPage.Drivers] = ("Drivers and plug-ins", "\uE950"),
         [SettingsPage.About] = ("About", "\uE946"),
     };
@@ -173,7 +172,6 @@ public sealed partial class MainWindow
         SettingsWindowSections.Visibility = Show(SettingsPage.WindowSections);
         SettingsRemote.Visibility = Show(SettingsPage.Remote);
         SettingsAway.Visibility = Show(SettingsPage.Away);
-        SettingsQuiet.Visibility = Show(SettingsPage.Quiet);
         SettingsDrivers.Visibility = Show(SettingsPage.Drivers);
         SettingsAbout.Visibility = Show(SettingsPage.About);
 
