@@ -1,6 +1,7 @@
 #include "NotificationsPage.hpp"
 
 #include "AncsClient.hpp"
+#include "Core.hpp"
 #include "CodeClipboard.hpp"
 #include "DesktopNotify.hpp"
 #include "DesktopPortal.hpp"
@@ -16,6 +17,8 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -254,6 +257,19 @@ void NotificationsPage::iphonePosted(const IphoneNotification& item) {
     // What was on the iPhone before the connection does not pop up. What it delivers silently (a Focus
     // is on) does: otherwise it was seen only inside Nexus.
     if (fresh && !item.preExisting) {
+        iphonePublished_.insert(item.uid);
+        QJsonObject message;
+        message.insert("feature", "notifications");
+        message.insert("kind", "post");
+        message.insert("id", QString::fromStdString(row.id));
+        message.insert("app", QString::fromStdString(row.app));
+        message.insert("title", QString::fromStdString(row.title));
+        message.insert("body", QString::fromStdString(row.body));
+        message.insert("time", static_cast<qint64>(row.time));
+        message.insert("reply", false);
+        if (auto* core = session_->core()) {
+            core->webPublishPhoneNotification(iphoneDeviceId().toStdString(), QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)).toStdString());
+        }
         arrived(iphonePath_ + "\n" + QString::number(item.uid), row, item.call);
         if (!detail_->isVisible()) {
             emit unreadChanged(++unread_);
@@ -264,6 +280,15 @@ void NotificationsPage::iphonePosted(const IphoneNotification& item) {
 
 void NotificationsPage::iphoneRemoved(quint32 uid) {
     iphoneItems_.remove(uid);
+    if (iphonePublished_.remove(uid)) {
+        QJsonObject message;
+        message.insert("feature", "notifications");
+        message.insert("kind", "dismiss");
+        message.insert("id", QString::fromStdString(iphoneId(uid)));
+        if (auto* core = session_->core()) {
+            core->webPublishPhoneNotification(iphoneDeviceId().toStdString(), QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)).toStdString());
+        }
+    }
     if (list_.dismiss(iphoneId(uid), iphoneName_.toStdString())) {
         notify::close(shown_.take(iphonePath_ + "\n" + QString::number(uid)));
         fill();
@@ -272,6 +297,19 @@ void NotificationsPage::iphoneRemoved(quint32 uid) {
 
 // The iPhone numbers its notifications anew after a reconnect, so the old ones go.
 void NotificationsPage::iphoneCleared() {
+    if (!iphonePublished_.isEmpty()) {
+        const QString deviceId = iphoneDeviceId();
+        for (const quint32 uid : iphonePublished_) {
+            QJsonObject message;
+            message.insert("feature", "notifications");
+            message.insert("kind", "dismiss");
+            message.insert("id", QString::fromStdString(iphoneId(uid)));
+            if (auto* core = session_->core()) {
+                core->webPublishPhoneNotification(deviceId.toStdString(), QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)).toStdString());
+            }
+        }
+        iphonePublished_.clear();
+    }
     iphoneItems_.clear();
     if (list_.dropPrefix("ancs-")) {
         fill();
@@ -429,8 +467,7 @@ void NotificationsPage::sendReply(const PhoneNotification& item, const QString& 
     fill();
 }
 
-// The Bluetooth iPhone is matched to a confirmed iPhone by name, or is the only one, as on Windows.
-bool NotificationsPage::iphoneAllowed() const {
+QString NotificationsPage::iphoneDeviceId() const {
     QString match;
     int iphones = 0;
     QString only;
@@ -444,7 +481,12 @@ bool NotificationsPage::iphoneAllowed() const {
             match = only;
         }
     }
-    const QString id = !match.isEmpty() ? match : iphones == 1 ? only : QString();
+    return !match.isEmpty() ? match : iphones == 1 ? only : QString();
+}
+
+// The Bluetooth iPhone is matched to a confirmed iPhone by name, or is the only one, as on Windows.
+bool NotificationsPage::iphoneAllowed() const {
+    const QString id = iphoneDeviceId();
     return id.isEmpty() || session_->allows(DevicePermissions::Kind::Notifications, id);
 }
 

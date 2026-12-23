@@ -225,6 +225,13 @@ struct BridgeHub {
 }
 
 impl BridgeHub {
+    fn publish_app_event(&self, event: NexusEvent) {
+        let callback = self.event_callback.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(sender) = callback {
+            let _ = sender.send(event);
+        }
+    }
+
     fn publish_event(&self, event: NexusEvent) {
         // Web gets the event first: it may hard-link a clipboard image before the app removes the original.
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -976,6 +983,18 @@ pub unsafe extern "C" fn nexus_send_file(core: *mut NexusCore, peer: *const Nexu
             Ok(path) => path,
             Err(err) => return fail(err),
         };
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if let Some(result) = (*core).web_deliver_file(uuid_from(&*peer), std::path::Path::new(path)) {
+            return match result {
+                Ok(hash) => {
+                    if !out_sha256.is_null() {
+                        *out_sha256 = cstring(&hash).into_raw();
+                    }
+                    ok()
+                }
+                Err(err) => fail(err),
+            };
+        }
         match (*core).node.send_file(uuid_from(&*peer), std::path::Path::new(path)) {
             Ok(hash) => {
                 if !out_sha256.is_null() {
@@ -1006,6 +1025,13 @@ pub unsafe extern "C" fn nexus_send_drag(core: *mut NexusCore, peer: *const Nexu
                 Err(err) => return fail(err),
             }
         }
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if let Some(result) = (*core).web_deliver_drag(uuid_from(&*peer), &list) {
+            return match result {
+                Ok(()) => ok(),
+                Err(err) => fail(err),
+            };
+        }
         match (*core).node.send_drag(uuid_from(&*peer), uuid_from(&*drag_id), &list) {
             Ok(_) => ok(),
             Err(err) => fail(err),
@@ -1026,6 +1052,13 @@ pub unsafe extern "C" fn nexus_send_clipboard(core: *mut NexusCore, peer: *const
             Ok(text) => text,
             Err(err) => return fail(err),
         };
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if let Some(result) = (*core).web_deliver_clipboard(uuid_from(&*peer), text) {
+            return match result {
+                Ok(()) => ok(),
+                Err(err) => fail(err),
+            };
+        }
         match (*core).node.send_clipboard(uuid_from(&*peer), text) {
             Ok(()) => ok(),
             Err(err) => fail(err),
@@ -1041,6 +1074,10 @@ pub unsafe extern "C" fn nexus_request_device_status(core: *mut NexusCore, peer:
     guard(|| {
         if core.is_null() || peer.is_null() {
             return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if (*core).web_is_browser(uuid_from(&*peer)) {
+            return ok();
         }
         match (*core).node.request_device_status(uuid_from(&*peer)) {
             Ok(()) => ok(),
@@ -1100,6 +1137,13 @@ pub unsafe extern "C" fn nexus_send_clipboard_image(
             return fail(NexusError::InvalidArgument("null argument".into()));
         }
         let data = if len == 0 { &[] } else { std::slice::from_raw_parts(bytes, len) };
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if let Some(result) = (*core).web_deliver_clipboard_image(uuid_from(&*peer), data) {
+            return match result {
+                Ok(()) => ok(),
+                Err(err) => fail(err),
+            };
+        }
         match (*core).node.send_clipboard_image(uuid_from(&*peer), data) {
             Ok(()) => ok(),
             Err(err) => fail(err),
@@ -1157,6 +1201,10 @@ pub unsafe extern "C" fn nexus_ping(core: *mut NexusCore, peer: *const NexusUuid
     guard(|| {
         if core.is_null() || peer.is_null() {
             return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if (*core).web_is_browser(uuid_from(&*peer)) {
+            return ok();
         }
         from_result((*core).node.ping(uuid_from(&*peer)))
     })
@@ -1271,6 +1319,10 @@ pub unsafe extern "C" fn nexus_find_send(core: *mut NexusCore, peer: *const Nexu
             return fail(NexusError::InvalidArgument("null argument".into()));
         }
         let bytes = std::slice::from_raw_parts(packet, len);
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if (*core).web_is_browser(uuid_from(&*peer)) {
+            return ok();
+        }
         match (*core).node.send_find(uuid_from(&*peer), bytes) {
             Ok(()) => ok(),
             Err(err) => fail(err),
@@ -1407,6 +1459,18 @@ pub unsafe extern "C" fn nexus_send_feature(core: *mut NexusCore, peer: *const N
             Ok(json) => json.to_string(),
             Err(err) => return fail(err),
         };
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            let peer_id = uuid_from(&*peer);
+            if peer_id == (*core).node.identity().device_id {
+                if let Some(result) = (*core).web_publish_device_state(&json) {
+                    return from_result(result);
+                }
+            }
+            if let Some(result) = (*core).web_deliver_feature(peer_id, &json) {
+                return from_result(result);
+            }
+        }
         from_result((*core).node.send_feature(uuid_from(&*peer), &json))
     })
 }
@@ -1445,6 +1509,10 @@ pub unsafe extern "C" fn nexus_write_handoff(core: *mut NexusCore, peer: *const 
             Ok(json) => json.to_string(),
             Err(err) => return fail(err),
         };
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if let Some(result) = (*core).web_deliver_feature(uuid_from(&*peer), &json) {
+            return from_result(result);
+        }
         from_result((*core).node.write_handoff(uuid_from(&*peer), &json))
     })
 }
@@ -1626,6 +1694,13 @@ pub unsafe extern "C" fn nexus_trusted_text(core: *mut NexusCore, out_text: *mut
                 record.device_id, record.name, record.public_key_fingerprint, record.platform
             ));
         }
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        for browser in (*core).web_browsers() {
+            lines.push(format!(
+                "{}\t{}\tweb:{}\ttrusted\tweb",
+                browser.device_id, browser.name, browser.device_id
+            ));
+        }
         *out_text = cstring(&lines.join("\n")).into_raw();
         ok()
     })
@@ -1656,7 +1731,12 @@ pub unsafe extern "C" fn nexus_remove_trust(core: *mut NexusCore, device: *const
         if core.is_null() || device.is_null() {
             return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        from_result((*core).node.remove_trust(uuid_from(&*device)))
+        let id = uuid_from(&*device);
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if let Some(result) = (*core).web_forget_browser(id) {
+            return from_result(result);
+        }
+        from_result((*core).node.remove_trust(id))
     })
 }
 
@@ -1669,7 +1749,12 @@ pub unsafe extern "C" fn nexus_block(core: *mut NexusCore, device: *const NexusU
         if core.is_null() || device.is_null() {
             return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        from_result((*core).node.block(uuid_from(&*device)))
+        let id = uuid_from(&*device);
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if let Some(result) = (*core).web_forget_browser(id) {
+            return from_result(result);
+        }
+        from_result((*core).node.block(id))
     })
 }
 
@@ -1700,8 +1785,8 @@ pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut Nex
             return fail(NexusError::InvalidArgument("null argument".into()));
         }
         match (*core).node.discover() {
-            Ok(peers) => {
-                let trusts: Vec<c_int> = peers
+            Ok(mut peers) => {
+                let mut trusts: Vec<c_int> = peers
                     .iter()
                     .map(|peer| match (*core).node.trust_label(peer.device_id, &peer.fingerprint).as_str() {
                         "trusted" => 1,
@@ -1709,6 +1794,12 @@ pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut Nex
                         _ => 0,
                     })
                     .collect();
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                {
+                    let (web_peers, web_trusts) = (*core).web_peer_list();
+                    peers.extend(web_peers);
+                    trusts.extend(web_trusts);
+                }
                 *out_list = peer_list(&peers, &trusts);
                 ok()
             }
@@ -1839,7 +1930,13 @@ pub unsafe extern "C" fn nexus_connect_device(core: *mut NexusCore, device: *con
         if core.is_null() || device.is_null() || out_id.is_null() {
             return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        match (*core).node.connect_device(uuid_from(&*device)) {
+        let id = uuid_from(&*device);
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if (*core).web_is_browser(id) {
+            *out_id = uuid_of(id);
+            return ok();
+        }
+        match (*core).node.connect_device(id) {
             Ok(id) => {
                 *out_id = uuid_of(id);
                 ok()

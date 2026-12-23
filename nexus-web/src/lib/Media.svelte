@@ -2,6 +2,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import workletUrl from '../audio-worklet.js?url';
   import { ApiError, closeMedia, mediaDevices, openMedia, type MediaDevice, type MediaEvent } from './api';
+  import Icon from './Icon.svelte';
   import { translate, type Language, type MessageKey } from './i18n';
   import { errorKey, readHeader } from './vision';
 
@@ -11,7 +12,7 @@
 
   $: t = (key: MessageKey, values: Record<string, string> = {}) => translate(language, key, values);
 
-  // ---------- Phone → browser (existing) ----------
+  // ---------- Phone → browser ----------
   let phones: MediaDevice[] = [];
   let phone = '';
   let wantCamera = true;
@@ -81,6 +82,7 @@
   let soundError = '';
   let soundNotice = '';
   let soundVolume = 0.8;
+  let muteSource = false;
   let soundLevel = 0;
   let soundLevelTimer: ReturnType<typeof setInterval> | null = null;
   let soundLimitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -105,7 +107,7 @@
     void checkCameraSupport();
   });
 
-  async function start() {
+  async function startPhone() {
     if (!picked || busy || running || (!video && !audio)) return;
     busy = true;
     mediaError = '';
@@ -121,7 +123,7 @@
     }
   }
 
-  async function stop() {
+  async function stopPhone() {
     if (busy) return;
     busy = true;
     try {
@@ -281,7 +283,7 @@
           pendingStart = null;
           pending.reject('core');
         }
-        if (capturing) stopCapture(false);
+        if (capturing || captureCamera || captureMicrophone || captureStream) void stopCapture(false);
         if (listening) stopComputerSound(false, true);
       };
     });
@@ -290,10 +292,15 @@
 
   function onMediaText(raw: string) {
     try {
-      const message = JSON.parse(raw) as { type?: string; state?: string; reason?: string; code?: string; width?: number; height?: number; sound?: boolean; channels?: number };
+      const message = JSON.parse(raw) as { type?: string; state?: string; reason?: string; code?: string; width?: number; height?: number; sound?: boolean; channels?: number; source?: string };
       if (message.type === 'error') {
         const code = message.code || 'core';
-        if (capturing) captureError = code;
+        if (pendingStart) {
+          const pending = pendingStart;
+          pendingStart = null;
+          pending.reject(code);
+        }
+        if (capturing || captureBusy) captureError = code;
         else if (listening) soundError = code;
         return;
       }
@@ -308,21 +315,14 @@
       }
       if (message.state === 'stopped') {
         const reason = message.reason || 'stop';
-        const source = (message as { source?: string }).source;
         if (pendingStart) {
           const pending = pendingStart;
           pendingStart = null;
           pending.reject(reason === 'media_busy' ? 'media_busy' : 'core');
         }
-        if (source === 'camera') {
-          if (capturing || captureBusy || captureStream) {
-            if (reason === 'media_busy') captureError = 'media_busy';
-            void stopCapture(false);
-          }
-          return;
-        }
-        if (capturing || captureBusy) {
+        if (capturing || captureBusy || captureStream) {
           if (reason === 'media_busy') captureError = 'media_busy';
+          else if (reason === 'permission') captureError = 'permission';
           void stopCapture(false);
         }
         if (listening) {
@@ -367,8 +367,71 @@
     try {
       await Promise.race([response, timeout]);
     } finally {
-      pendingStart = null;
+      if (pendingStart) pendingStart = null;
     }
+  }
+
+  function sendMediaAction(payload: Record<string, unknown>) {
+    const ws = mediaSocket;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try { ws.send(JSON.stringify({ type: 'media', ...payload })); } catch (_error) { /* closed */ }
+  }
+
+  function mediaErrorCode(error: unknown, camera: boolean, microphone: boolean): string {
+    if (typeof error === 'string') return error;
+    const name = error && typeof error === 'object' && 'name' in error ? String((error as { name?: unknown }).name) : '';
+    if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+      if (microphone && !camera) return 'microphone_permission';
+      return 'camera_permission';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') return 'no_device';
+    if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') return 'device_busy';
+    if (name === 'NotSupportedError' || name === 'TypeError') return 'not_supported';
+    return 'capture_failed';
+  }
+
+  type LegacyNavigator = Navigator & {
+    getUserMedia?: (constraints: MediaStreamConstraints, success: (stream: MediaStream) => void, failure: (error: unknown) => void) => void;
+    webkitGetUserMedia?: (constraints: MediaStreamConstraints, success: (stream: MediaStream) => void, failure: (error: unknown) => void) => void;
+  };
+
+  function hasUserMedia(): boolean {
+    if (typeof navigator.mediaDevices?.getUserMedia === 'function') return true;
+    const legacy = navigator as LegacyNavigator;
+    return typeof legacy.getUserMedia === 'function' || typeof legacy.webkitGetUserMedia === 'function';
+  }
+
+  /// getUserMedia with the legacy Safari callback form when the modern promise API is missing.
+  function requestUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream> {
+    if (typeof navigator.mediaDevices?.getUserMedia === 'function') return navigator.mediaDevices.getUserMedia(constraints);
+    const legacy = navigator as LegacyNavigator;
+    const call = legacy.getUserMedia || legacy.webkitGetUserMedia;
+    if (!call) return Promise.reject(new DOMException('getUserMedia is unavailable', 'NotSupportedError'));
+    return new Promise<MediaStream>((resolve, reject) => call.call(navigator, constraints, resolve, reject));
+  }
+
+  /// Created inside the click handler so iOS Safari keeps the audio session tied to the user gesture.
+  function makeMicrophoneContext(): AudioContext {
+    try {
+      return new AudioContext({ sampleRate: 48000 });
+    } catch (_error) {
+      return new AudioContext();
+    }
+  }
+
+  function resampleTo48k(samples: Float32Array, inputRate: number): Float32Array {
+    if (Math.abs(inputRate - 48000) < 1) return samples;
+    const step = inputRate / 48000;
+    const length = Math.max(1, Math.round(samples.length / step));
+    const out = new Float32Array(length);
+    for (let index = 0; index < length; index += 1) {
+      const position = index * step;
+      const left = Math.min(samples.length - 1, Math.floor(position));
+      const right = Math.min(samples.length - 1, left + 1);
+      const fraction = position - left;
+      out[index] = samples[left] + (samples[right] - samples[left]) * fraction;
+    }
+    return out;
   }
 
   // ---------- Browser capture ----------
@@ -399,87 +462,138 @@
     cameraUnsupported = true;
   }
 
-  async function startCapture(camera: boolean, microphone: boolean) {
-    if (capturing || captureBusy) return;
+  async function startCamera() {
+    if (captureBusy || captureCamera) return;
     captureError = '';
     captureNotice = '';
-    if (!window.isSecureContext) {
-      captureError = 'secure';
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      captureError = 'no_capture';
-      return;
-    }
-    if (camera) {
+    if (!window.isSecureContext) { captureError = 'secure'; return; }
+    if (!hasUserMedia()) { captureError = 'not_supported'; return; }
+    if (cameraUnsupported) {
       await checkCameraSupport();
-      if (cameraUnsupported) {
-        if (!microphone) {
-          captureError = 'camera_unsupported';
-          return;
-        }
-        captureNotice = t('mediaCameraUnsupported');
-        camera = false;
-      }
+      if (cameraUnsupported) { captureError = 'camera_unsupported'; return; }
     }
     captureBusy = true;
+    const generation = ++captureGeneration;
+    let stream: MediaStream | null = null;
     try {
-      const generation = ++captureGeneration;
-      await sendStartRequest(camera, microphone, 1920, 1080);
-      if (generation !== captureGeneration) {
-        captureBusy = false;
-        return;
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: camera ? { width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } } : false,
-        audio: microphone ? { sampleRate: 48000, channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+      // getUserMedia runs immediately in the click handler: Safari needs the user gesture.
+      stream = await requestUserMedia({
+        video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } },
+        audio: false,
       });
       if (generation !== captureGeneration) {
-        for (const track of stream.getTracks()) {
-          try { track.stop(); } catch (_error) { /* ignore */ }
-        }
-        captureBusy = false;
+        for (const track of stream.getTracks()) track.stop();
         return;
       }
-      captureStream = stream;
-      captureCamera = camera;
-      captureMicrophone = microphone;
-      capturing = true;
-      if (camera) await startCameraEncoding(stream);
-      if (microphone) await startMicrophoneEncoding(stream);
-      if (captureMicrophone && captureLimitTimer) clearTimeout(captureLimitTimer);
-      captureLimitTimer = setTimeout(() => {
-        if (capturing && captureMicrophone) {
-          stopCapture(true);
-          captureNotice = t('mediaCaptureLimit');
-        }
-      }, 5 * 60 * 1000);
-    } catch (error) {
-      const code = typeof error === 'string' ? error : error instanceof DOMException ? 'no_capture' : 'core';
-      captureError = code;
-      await releaseCapture();
-      if (mediaSocket && mediaSocket.readyState === WebSocket.OPEN) {
-        mediaSocket.send(JSON.stringify({ type: 'media', action: 'stop' }));
+      const track = stream.getVideoTracks()[0];
+      if (!track) {
+        for (const item of stream.getTracks()) item.stop();
+        captureError = 'no_device';
+        return;
       }
+      await sendStartRequest(true, captureMicrophone, 1920, 1080);
+      if (generation !== captureGeneration) {
+        track.stop();
+        return;
+      }
+      captureStream ??= new MediaStream();
+      captureStream.addTrack(track);
+      captureCamera = true;
+      capturing = true;
+      await startCameraEncoding(track);
+      if (!captureMicrophone && captureLimitTimer) clearTimeout(captureLimitTimer);
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      captureError = mediaErrorCode(error, true, false);
+      const wasOtherSource = captureMicrophone;
+      if (!wasOtherSource) sendMediaAction({ action: 'stop' });
+      maybeCloseSocket();
     } finally {
       captureBusy = false;
     }
   }
 
-  async function startCameraEncoding(stream: MediaStream) {
+  async function startMicrophone() {
+    if (captureBusy || captureMicrophone) return;
+    captureError = '';
+    captureNotice = '';
+    if (!window.isSecureContext) { captureError = 'secure'; return; }
+    if (!hasUserMedia()) { captureError = 'not_supported'; return; }
+    captureBusy = true;
+    const generation = ++captureGeneration;
+    let stream: MediaStream | null = null;
+    try {
+      // The audio context and the permission request both start inside the click handler: iOS Safari
+      // otherwise leaves the context suspended or loses the permission tie after a network wait.
+      const context = makeMicrophoneContext();
+      micContext = context;
+      void context.resume().catch(() => undefined);
+      try {
+        stream = await requestUserMedia({
+          video: false,
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        });
+      } catch (error) {
+        const name = error && typeof error === 'object' && 'name' in error ? String((error as { name?: unknown }).name) : '';
+        if (name !== 'OverconstrainedError' && name !== 'TypeError') throw error;
+        stream = await requestUserMedia({ video: false, audio: true });
+      }
+      if (generation !== captureGeneration) {
+        for (const track of stream.getTracks()) track.stop();
+        await releaseMicrophoneParts();
+        return;
+      }
+      const track = stream.getAudioTracks()[0];
+      if (!track) {
+        for (const item of stream.getTracks()) item.stop();
+        await releaseMicrophoneParts();
+        captureError = 'no_device';
+        return;
+      }
+      // Build the audio graph before waiting on the server so the worklet loads while the tab has focus.
+      await startMicrophoneEncoding(track, context);
+      if (context.state === 'suspended') await context.resume().catch(() => undefined);
+      await sendStartRequest(captureCamera, true, 1920, 1080);
+      if (generation !== captureGeneration) {
+        track.stop();
+        await releaseMicrophoneParts();
+        return;
+      }
+      captureStream ??= new MediaStream();
+      captureStream.addTrack(track);
+      captureMicrophone = true;
+      capturing = true;
+      if (captureLimitTimer) clearTimeout(captureLimitTimer);
+      captureLimitTimer = setTimeout(() => {
+        if (capturing && captureMicrophone) {
+          void stopMicrophone();
+          captureNotice = t('mediaCaptureLimit');
+        }
+      }, 5 * 60 * 1000);
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      await releaseMicrophoneParts();
+      captureError = mediaErrorCode(error, false, true);
+      if (!captureCamera) sendMediaAction({ action: 'stop' });
+      maybeCloseSocket();
+    } finally {
+      captureBusy = false;
+    }
+  }
+
+  async function startCameraEncoding(track: MediaStreamTrack) {
     const element = previewVideo;
     if (!element) return;
-    element.srcObject = new MediaStream(stream.getVideoTracks());
+    const previewStream = new MediaStream([track]);
+    element.srcObject = previewStream;
     element.muted = true;
     element.playsInline = true;
     await element.play().catch(() => undefined);
     await tick();
-    const settings = stream.getVideoTracks()[0]?.getSettings();
-    const width = Math.min(1920, Math.max(2, settings?.width ?? 1280)) & ~1;
-    const height = Math.min(1080, Math.max(2, settings?.height ?? 720)) & ~1;
-    if (mediaSocket && mediaSocket.readyState === WebSocket.OPEN) {
-      mediaSocket.send(JSON.stringify({ type: 'media', action: 'size', width, height }));
-    }
+    const settings = track.getSettings();
+    const width = Math.min(1920, Math.max(2, settings.width ?? 1280)) & ~1;
+    const height = Math.min(1080, Math.max(2, settings.height ?? 720)) & ~1;
+    sendMediaAction({ action: 'size', width, height });
     captureCanvas = document.createElement('canvas');
     captureCanvas.width = width;
     captureCanvas.height = height;
@@ -504,7 +618,7 @@
         if (payload.length <= 2 * 1024 * 1024) sendBinary(3, Math.round(chunk.timestamp), chunk.type === 'key' ? 1 : 0, payload);
       },
       error: () => {
-        if (capturing) captureError = 'no_encoder';
+        if (captureCamera) captureError = 'no_encoder';
       },
     });
     videoEncoder.configure({
@@ -518,7 +632,7 @@
     } as VideoEncoderConfig);
     const canvasContext = captureCanvas.getContext('2d');
     frameTimer = setInterval(() => {
-      if (!capturing || !videoEncoder || !previewVideo || !captureCanvas || !canvasContext) return;
+      if (!captureCamera || !videoEncoder || !previewVideo || !captureCanvas || !canvasContext) return;
       if (previewVideo.readyState < 2) return;
       canvasContext.drawImage(previewVideo, 0, 0, width, height);
       const now = Math.round((performance.timeOrigin + performance.now()) * 1000);
@@ -533,10 +647,8 @@
     }, 1000 / 30);
   }
 
-  async function startMicrophoneEncoding(stream: MediaStream) {
-    const track = stream.getAudioTracks()[0];
-    if (!track) return;
-    const audioContext = new AudioContext({ sampleRate: 48000 });
+  async function startMicrophoneEncoding(track: MediaStreamTrack, preparedContext?: AudioContext) {
+    const audioContext = preparedContext ?? makeMicrophoneContext();
     micContext = audioContext;
     if (audioContext.state === 'suspended') await audioContext.resume().catch(() => undefined);
     const source = audioContext.createMediaStreamSource(new MediaStream([track]));
@@ -549,11 +661,13 @@
     gain.gain.value = 0;
     micGain = gain;
     gain.connect(audioContext.destination);
+    const inputRate = audioContext.sampleRate || 48000;
     const emit = (samples: Float32Array) => {
-      if (!capturing || !captureMicrophone) return;
-      const pcm = new Int16Array(samples.length);
-      for (let index = 0; index < samples.length; index += 1) {
-        const value = Math.max(-1, Math.min(1, samples[index]));
+      if (!captureMicrophone) return;
+      const converted = resampleTo48k(samples, inputRate);
+      const pcm = new Int16Array(converted.length);
+      for (let index = 0; index < converted.length; index += 1) {
+        const value = Math.max(-1, Math.min(1, converted[index]));
         pcm[index] = value < 0 ? Math.round(value * 32768) : Math.round(value * 32767);
       }
       const bytes = new Uint8Array(pcm.buffer);
@@ -618,16 +732,27 @@
     }
   }
 
-  async function stopCapture(sendStop = true) {
-    captureGeneration += 1;
-    const hadCapture = capturing || !!captureStream;
-    capturing = false;
-    captureCamera = false;
-    captureMicrophone = false;
+  function releaseCameraParts() {
     if (frameTimer) {
       clearInterval(frameTimer);
       frameTimer = null;
     }
+    if (videoEncoder) {
+      try {
+        if (videoEncoder.state === 'configured') videoEncoder.close();
+      } catch (_error) { /* closed */ }
+      videoEncoder = null;
+    }
+    if (captureStream) {
+      for (const track of captureStream.getVideoTracks()) {
+        try { track.stop(); captureStream.removeTrack(track); } catch (_error) { /* ignore */ }
+      }
+    }
+    if (previewVideo) previewVideo.srcObject = null;
+    captureCanvas = null;
+  }
+
+  async function releaseMicrophoneParts() {
     if (micLevelTimer) {
       clearInterval(micLevelTimer);
       micLevelTimer = null;
@@ -636,23 +761,6 @@
       clearTimeout(captureLimitTimer);
       captureLimitTimer = null;
     }
-    if (videoEncoder) {
-      try {
-        if (videoEncoder.state === 'configured') videoEncoder.close();
-      } catch (_error) { /* closed */ }
-      videoEncoder = null;
-    }
-    await releaseCapture();
-    if (hadCapture && sendStop && mediaSocket && mediaSocket.readyState === WebSocket.OPEN) {
-      mediaSocket.send(JSON.stringify({ type: 'media', action: 'stop' }));
-    }
-    if (hadCapture && mediaSocket && mediaSocket.readyState === WebSocket.OPEN) {
-      // The server answers with a stopped message for the capture; the socket stays for sound.
-    }
-    maybeCloseSocket();
-  }
-
-  async function releaseCapture() {
     if (micNode) {
       try { micNode.disconnect(); } catch (_error) { /* ignore */ }
       micNode = null;
@@ -673,18 +781,50 @@
       try { await micContext.close(); } catch (_error) { /* closed */ }
       micContext = null;
     }
-    const stream = captureStream;
-    captureStream = null;
-    if (stream) {
-      for (const track of stream.getTracks()) {
-        try { track.stop(); } catch (_error) { /* ignore */ }
+    if (captureStream) {
+      for (const track of captureStream.getAudioTracks()) {
+        try { track.stop(); captureStream.removeTrack(track); } catch (_error) { /* ignore */ }
       }
     }
-    if (previewVideo) {
-      previewVideo.srcObject = null;
-    }
     micLevel = 0;
-    captureCanvas = null;
+  }
+
+  async function stopCamera() {
+    if (!captureCamera) return;
+    captureGeneration += 1;
+    captureCamera = false;
+    releaseCameraParts();
+    if (captureMicrophone) sendMediaAction({ action: 'start', camera: false, microphone: true, width: 1920, height: 1080 });
+    else await stopCapture(true);
+    maybeCloseSocket();
+  }
+
+  async function stopMicrophone() {
+    if (!captureMicrophone) return;
+    captureGeneration += 1;
+    captureMicrophone = false;
+    await releaseMicrophoneParts();
+    if (captureCamera) sendMediaAction({ action: 'start', camera: true, microphone: false, width: 1920, height: 1080 });
+    else await stopCapture(true);
+    maybeCloseSocket();
+  }
+
+  async function stopCapture(sendStop = true) {
+    captureGeneration += 1;
+    const hadCapture = capturing || captureCamera || captureMicrophone || !!captureStream;
+    capturing = false;
+    captureCamera = false;
+    captureMicrophone = false;
+    releaseCameraParts();
+    await releaseMicrophoneParts();
+    if (captureStream) {
+      for (const track of captureStream.getTracks()) {
+        try { track.stop(); } catch (_error) { /* ignore */ }
+      }
+      captureStream = null;
+    }
+    if (hadCapture && sendStop) sendMediaAction({ action: 'stop' });
+    maybeCloseSocket();
   }
 
   // ---------- Computer sound ----------
@@ -710,7 +850,7 @@
       soundGain = gain;
       soundAnalyser = analyser;
       const ws = await ensureSocket();
-      ws.send(JSON.stringify({ type: 'media', action: 'sound', start: true }));
+      ws.send(JSON.stringify({ type: 'media', action: 'sound', start: true, mute: muteSource }));
       listening = true;
       soundNextTime = 0;
       if (soundLimitTimer) clearTimeout(soundLimitTimer);
@@ -741,9 +881,7 @@
   function stopComputerSound(sendStop: boolean, fromServer: boolean) {
     if (!listening && !soundContext) return;
     listening = false;
-    if (sendStop && mediaSocket && mediaSocket.readyState === WebSocket.OPEN) {
-      mediaSocket.send(JSON.stringify({ type: 'media', action: 'sound', start: false }));
-    }
+    if (sendStop) sendMediaAction({ action: 'sound', start: false });
     if (soundLimitTimer) {
       clearTimeout(soundLimitTimer);
       soundLimitTimer = null;
@@ -777,15 +915,20 @@
     if (soundGain) soundGain.gain.value = soundVolume;
   }
 
+  function toggleMuteSource() {
+    muteSource = !muteSource;
+    if (listening) sendMediaAction({ action: 'sound', start: true, mute: muteSource });
+  }
+
   function maybeCloseSocket() {
-    if (capturing || listening) return;
+    if (capturing || captureCamera || captureMicrophone || listening || captureBusy) return;
     const ws = mediaSocket;
     mediaSocket = null;
     try { ws?.close(); } catch (_error) { /* closed */ }
   }
 
   function onPageHide() {
-    if (capturing) void stopCapture(true);
+    if (capturing || captureCamera || captureMicrophone) void stopCapture(true);
     if (listening) stopComputerSound(true, false);
   }
 
@@ -796,15 +939,10 @@
     }
     if (document.visibilityState === 'hidden') {
       hiddenTimer = setTimeout(() => {
-        if (capturing) void stopCapture(true);
+        if (capturing || captureCamera || captureMicrophone) void stopCapture(true);
         if (listening) stopComputerSound(true, false);
       }, 30_000);
     }
-  }
-
-  function stopEverything() {
-    if (capturing) void stopCapture(true);
-    if (listening) stopComputerSound(true, false);
   }
 
   onDestroy(() => {
@@ -814,7 +952,7 @@
     if (hiddenTimer) clearTimeout(hiddenTimer);
     if (captureLimitTimer) clearTimeout(captureLimitTimer);
     if (soundLimitTimer) clearTimeout(soundLimitTimer);
-    if (capturing) void stopCapture(true);
+    if (capturing || captureCamera || captureMicrophone) void stopCapture(true);
     if (listening) stopComputerSound(true, false);
     const ws = mediaSocket;
     mediaSocket = null;
@@ -825,9 +963,59 @@
   });
 </script>
 
-<div class="page-stack">
+<div class="page-stack media-page">
+  <section class="card media-device-card">
+    <div class="media-card-head">
+      <div class="platform-icon media-icon"><Icon name="camera" size={22} /></div>
+      <div>
+        <h3>{t('mediaThisDevice')}</h3>
+        <p class="secondary section-note">{t('mediaThisDeviceHint')}</p>
+      </div>
+    </div>
+    {#if !window.isSecureContext}
+      <p class="warning">{t('mediaSecureRequired')}</p>
+    {/if}
+    <div class="media-capture-grid">
+      <div class="media-preview-box">
+        <video bind:this={previewVideo} class:visible={capturing && captureCamera} class="media-preview" autoplay playsinline muted aria-label={t('mediaCameraPreview')}></video>
+        {#if !capturing || !captureCamera}
+          <div class="media-placeholder"><Icon name="camera" size={30} /><span>{t('mediaPreviewPlaceholder')}</span></div>
+        {/if}
+        <span class="media-caption"><Icon name="camera" size={15} />{t('mediaDeviceCamera')} · {captureCamera ? t('mediaCameraOn') : t('mediaCameraOff')}</span>
+      </div>
+      <div class="media-meter-box">
+        <div class="media-meter-head"><Icon name="mic" size={18} /><span>{t('mediaDeviceMicrophone')}</span></div>
+        <div class="level-bar"><div class="level-fill" style={`width:${Math.round((captureMicrophone ? micLevel : 0) * 100)}%`}></div></div>
+        <span class="secondary small">{captureMicrophone ? t('mediaMicrophoneOn') : t('mediaMicrophoneOff')}</span>
+      </div>
+    </div>
+    {#if cameraUnsupported}<p class="warning">{t('mediaCameraUnsupported')}</p>{/if}
+    {#if captureErrorText}<p class="error">{captureErrorText}</p>{/if}
+    {#if captureNotice}<p class="notice">{captureNotice}</p>{/if}
+    <div class="media-capture-actions">
+      {#if captureCamera}
+        <button class="secondary-button stop-button" on:click={stopCamera} disabled={captureBusy}><Icon name="camera" size={17} />{t('mediaCameraStop')}</button>
+      {:else}
+        <button class="primary" on:click={startCamera} disabled={captureBusy || cameraUnsupported}><Icon name="camera" size={17} />{t('mediaCameraStart')}</button>
+      {/if}
+      {#if captureMicrophone}
+        <button class="secondary-button stop-button" on:click={stopMicrophone} disabled={captureBusy}><Icon name="mic" size={17} />{t('mediaMicrophoneStop')}</button>
+      {:else}
+        <button class="primary" on:click={startMicrophone} disabled={captureBusy}><Icon name="mic" size={17} />{t('mediaMicrophoneStart')}</button>
+      {/if}
+    </div>
+    <p class="secondary small media-help">{t('mediaPermissionsHelp')}</p>
+    <p class="secondary small media-help">{t('mediaThisDeviceSoundHint')}</p>
+  </section>
+
   <section class="card">
-    <div class="section-heading"><h3>{t('mediaPhone')}</h3></div>
+    <div class="media-card-head">
+      <div class="platform-icon browser"><Icon name="media" size={22} /></div>
+      <div>
+        <h3>{t('mediaPhoneTitle')}</h3>
+        <p class="secondary section-note">{t('mediaPhoneHint')}</p>
+      </div>
+    </div>
     {#if phones.length === 0}
       <p class="secondary section-note">{t('mediaNone')}</p>
     {:else}
@@ -838,25 +1026,33 @@
             {#each phones as item}<option value={item.deviceId}>{item.name}</option>{/each}
           </select>
         </label>
-        <label class="setting-row">
-          <span>{t('mediaVideo')}</span>
-          <input type="checkbox" bind:checked={wantCamera} disabled={running || !picked?.camera} />
-        </label>
-        <label class="setting-row">
-          <span>{t('mediaAudio')}</span>
-          <input type="checkbox" bind:checked={wantAudio} disabled={running || !picked?.microphone} />
-        </label>
+        <div class="media-toggle-row">
+          <label class="check-chip">
+            <input type="checkbox" bind:checked={wantCamera} disabled={running || !picked?.camera} />
+            <span>{t('mediaVideo')}</span>
+          </label>
+          <label class="check-chip">
+            <input type="checkbox" bind:checked={wantAudio} disabled={running || !picked?.microphone} />
+            <span>{t('mediaAudio')}</span>
+          </label>
+        </div>
         <div class="clipboard-actions">
           {#if mediaNotice}<span class="notice">{mediaNotice}</span>{/if}
           {#if running}
-            <button class="secondary-button" on:click={stop} disabled={busy}>{t('mediaStop')}</button>
+            <button class="secondary-button" on:click={stopPhone} disabled={busy}>{t('mediaStop')}</button>
           {:else}
-            <button class="primary" on:click={start} disabled={busy || (!video && !audio)}>{busy ? t('sending') : t('mediaStart')}</button>
+            <button class="primary" on:click={startPhone} disabled={busy || (!video && !audio)}>{busy ? t('sending') : t('mediaStart')}</button>
           {/if}
         </div>
       </div>
     {/if}
     {#if mediaError}<p class="error">{mediaError}</p>{/if}
+    {#if running && video}
+      <div class="media-phone-stage">
+        <canvas bind:this={canvas} class="media-canvas active"></canvas>
+      </div>
+    {/if}
+    {#if videoError}<p class="error">{videoError}</p>{/if}
     <div class="transfer-meta">
       <button class="secondary-button" on:click={playing ? stopSound : startSound}>{playing ? t('stopSound') : t('playSound')}</button>
       {#if format}<span>{format}</span>{/if}
@@ -864,58 +1060,34 @@
   </section>
 
   <section class="card">
-    <div class="section-heading"><h3>{t('mediaBrowserTitle')}</h3></div>
-    <p class="secondary section-note">{t('mediaBrowserHelp')}</p>
-    {#if !window.isSecureContext}
-      <p class="warning">{t('mediaSecureRequired')}</p>
-    {/if}
-    <div class="media-capture-grid">
-      <div class="media-preview-box">
-        <video bind:this={previewVideo} class:visible={capturing && captureCamera} class="media-preview" aria-label={t('mediaCameraPreview')}></video>
-        <span class="secondary small">{t('mediaDeviceCamera')}</span>
-      </div>
-      <div class="media-meter-box">
-        <div class="level-bar"><div class="level-fill" style={`width:${Math.round((capturing && captureMicrophone ? micLevel : 0) * 100)}%`}></div></div>
-        <span class="secondary small">{t('mediaMicLevel')}</span>
+    <div class="media-card-head">
+      <div class="platform-icon computer"><Icon name="volume" size={22} /></div>
+      <div>
+        <h3>{t('mediaComputerSound')}</h3>
+        <p class="secondary section-note">{t('mediaSoundHelp')}</p>
       </div>
     </div>
-    {#if cameraUnsupported}<p class="warning">{t('mediaCameraUnsupported')}</p>{/if}
-    {#if captureErrorText}<p class="error">{captureErrorText}</p>{/if}
-    {#if captureNotice}<p class="notice">{captureNotice}</p>{/if}
-    <div class="clipboard-actions">
-      {#if capturing}
-        <button class="secondary-button" on:click={() => stopCapture(true)}>{t('mediaCaptureStop')}</button>
-      {:else}
-        <button class="secondary-button" on:click={() => startCapture(true, false)} disabled={captureBusy || cameraUnsupported}>{t('mediaCameraStart')}</button>
-        <button class="secondary-button" on:click={() => startCapture(false, true)} disabled={captureBusy}>{t('mediaMicrophoneStart')}</button>
-      {/if}
-    </div>
-  </section>
-
-  <section class="card">
-    <div class="section-heading"><h3>{t('mediaComputerSound')}</h3></div>
-    <p class="secondary section-note">{t('mediaSoundHelp')}</p>
     {#if soundErrorText}<p class="error">{soundErrorText}</p>{/if}
     {#if soundNotice}<p class="notice">{soundNotice}</p>{/if}
     <div class="sound-controls">
-      <label class="setting-row">
-        <span>{t('mediaSoundVolume')}</span>
-        <input type="range" min="0" max="1" step="0.01" bind:value={soundVolume} on:input={updateSoundVolume} />
-      </label>
-      <div class="level-bar"><div class="level-fill" style={`width:${Math.round((listening ? soundLevel : 0) * 100)}%`}></div></div>
+      <div class="sound-volume-row">
+        <label class="setting-row">
+          <span>{t('mediaSoundVolume')}</span>
+          <input type="range" min="0" max="1" step="0.01" bind:value={soundVolume} on:input={updateSoundVolume} />
+        </label>
+        <div class="level-bar"><div class="level-fill" style={`width:${Math.round((listening ? soundLevel : 0) * 100)}%`}></div></div>
+      </div>
       <div class="clipboard-actions">
         {#if listening}
-          <button class="secondary-button" on:click={() => stopComputerSound(true, false)} disabled={soundBusy}>{t('mediaSoundStop')}</button>
+          <button class="secondary-button stop-button" on:click={() => stopComputerSound(true, false)} disabled={soundBusy}>{t('mediaSoundStop')}</button>
         {:else}
           <button class="primary" on:click={startComputerSound} disabled={soundBusy || !window.isSecureContext}>{t('mediaSoundPlay')}</button>
         {/if}
       </div>
+      <label class="check-chip">
+        <input type="checkbox" checked={muteSource} on:change={toggleMuteSource} />
+        <span>{t('mediaSoundMuteSource')}</span>
+      </label>
     </div>
-  </section>
-
-  <section class="card">
-    <div class="section-heading"><h3>{t('camera')}</h3></div>
-    <canvas bind:this={canvas} class="media-canvas"></canvas>
-    {#if videoError}<p class="error">{videoError}</p>{/if}
   </section>
 </div>

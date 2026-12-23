@@ -30,6 +30,7 @@ std::string platformName(const std::string& platform) {
     if (name == "ios") return "iPhone";
     if (name == "android") return "Android";
     if (name == "linux") return "Linux";
+    if (name == "web") return "Web";
     return "Computer";
 }
 

@@ -22,6 +22,7 @@ public sealed partial class PlatformLook : IValueConverter
         DevicePlatform.Linux => "",
         DevicePlatform.Ios => "",
         DevicePlatform.Android => "",
+        DevicePlatform.Web => "\uE774",
         _ => "",
     };
 
@@ -33,6 +34,7 @@ public sealed partial class PlatformLook : IValueConverter
         DevicePlatform.Linux => Windows.UI.Color.FromArgb(255, 233, 84, 32),
         DevicePlatform.Ios => Windows.UI.Color.FromArgb(255, 10, 132, 255),
         DevicePlatform.Android => Windows.UI.Color.FromArgb(255, 61, 180, 105),
+        DevicePlatform.Web => Windows.UI.Color.FromArgb(255, 48, 148, 152),
         _ => Windows.UI.Color.FromArgb(255, 142, 142, 147),
     };
 

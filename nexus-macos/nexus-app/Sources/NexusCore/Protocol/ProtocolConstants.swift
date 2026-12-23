@@ -24,6 +24,7 @@ public enum DevicePlatform: String, Codable, Sendable, CaseIterable {
     case linux
     case ios
     case android
+    case web
 
     public var label: String {
         switch self {
@@ -32,6 +33,7 @@ public enum DevicePlatform: String, Codable, Sendable, CaseIterable {
         case .linux: return String(localized: "Linux")
         case .ios: return "iOS"
         case .android: return "Android"
+        case .web: return "Web"
         }
     }
 
@@ -41,6 +43,7 @@ public enum DevicePlatform: String, Codable, Sendable, CaseIterable {
         case .windows: return "pc"
         case .ios: return "iphone"
         case .android: return "smartphone"
+        case .web: return "globe"
         case .linux: return nil
         }
     }

@@ -229,6 +229,8 @@ public final class MediaStreamingModel: ObservableObject {
     private let webLock = NSLock()
     private var webSend: ((UInt64, Data) -> Void)?
     private var webFailed: ((String) -> Void)?
+    /// The browser listening to this Mac asked to mute the speakers here.
+    private var webMute = false
     /// The phone whose sound plays on this Mac now, by name.
     @Published public private(set) var hearing: String?
     @Published public var hearingStatus: String?
@@ -272,9 +274,21 @@ public final class MediaStreamingModel: ObservableObject {
         webLock.lock()
         webSend = send
         webFailed = failed
+        webMute = false
         webLock.unlock()
-        if capturing || starting { return }
+        if capturing || starting {
+            applyMute()
+            return
+        }
         startCapture()
+    }
+
+    /// Mutes this Mac while a browser listens to its sound, when the browser's switch is on.
+    public func setWebMute(_ on: Bool) {
+        webLock.lock()
+        webMute = on
+        webLock.unlock()
+        applyMute()
     }
 
     /// Removes the browser listener; the capture keeps running for a phone and stops otherwise.
@@ -282,6 +296,7 @@ public final class MediaStreamingModel: ObservableObject {
         webLock.lock()
         webSend = nil
         webFailed = nil
+        webMute = false
         webLock.unlock()
         if playing == nil {
             starting = false
@@ -289,8 +304,8 @@ public final class MediaStreamingModel: ObservableObject {
                 capture.stop()
                 capturing = false
             }
-            applyMute()
         }
+        applyMute()
     }
 
     private func startCapture() {
@@ -323,14 +338,22 @@ public final class MediaStreamingModel: ObservableObject {
         let failed = webFailed
         webSend = nil
         webFailed = nil
+        webMute = false
         webLock.unlock()
+        applyMute()
         failed?(message)
     }
 
     /// Mutes this Mac while its sound plays on the phone and the switch is on, and brings the earlier
-    /// state back when the switch goes off or the stream ends. The switch works on a running stream.
+    /// state back when the switch goes off or the stream ends. The browser listening to this Mac can
+    /// ask for the same mute through its own switch. The switch works on a running stream.
     private func applyMute() {
-        let step = StreamMute.step(playing: capturing && playing != nil, enabled: muteHere, remembered: wasMuted, current: SystemVolume.muted ?? false)
+        webLock.lock()
+        let listening = webSend != nil
+        let browserMute = webMute
+        webLock.unlock()
+        let muted = (playing != nil && muteHere) || (listening && browserMute)
+        let step = StreamMute.step(playing: capturing && muted, enabled: true, remembered: wasMuted, current: SystemVolume.muted ?? false)
         switch step {
         case .mute(let remember):
             wasMuted = remember
@@ -399,7 +422,9 @@ public final class MediaStreamingModel: ObservableObject {
         let failed = webFailed
         webSend = nil
         webFailed = nil
+        webMute = false
         webLock.unlock()
+        applyMute()
         if let failed {
             failed(reason ?? "stop")
         }

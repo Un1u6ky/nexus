@@ -53,6 +53,13 @@ pub fn validate_input(text: &str) -> Option<String> {
                 }
                 out.insert("delta".into(), json!(number.clamp(-10_000.0, 10_000.0)));
             }
+            if let Some(delta_x) = object.get("deltaX") {
+                let number = delta_x.as_f64()?;
+                if !number.is_finite() {
+                    return None;
+                }
+                out.insert("deltaX".into(), json!(number.clamp(-10_000.0, 10_000.0)));
+            }
             if let Some(list) = object.get("modifiers") {
                 out.insert("modifiers".into(), json!(modifiers(list)?));
             }
@@ -129,6 +136,7 @@ mod tests {
         assert!(button.contains("\"pressed\":true"));
         assert!(validate_input(r#"{"kind":"pointer","action":"button","button":9,"pressed":true}"#).is_none());
         assert!(validate_input(r#"{"kind":"pointer","action":"wheel","delta":-3}"#).is_some());
+        assert!(validate_input(r#"{"kind":"pointer","action":"wheel","delta":-3,"deltaX":2.5}"#).unwrap().contains("\"deltaX\":2.5"));
     }
 
     #[test]

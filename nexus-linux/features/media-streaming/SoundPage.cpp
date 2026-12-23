@@ -152,7 +152,9 @@ void SoundPage::startWebSound(std::function<void(std::uint64_t, const std::uint8
         webFailed_ = std::move(failed);
     }
     webActive_ = true;
+    webMute_ = false;
     ++webGeneration_;
+    applyMute();
     if (capture_.running()) {
         return;
     }
@@ -165,6 +167,7 @@ void SoundPage::startWebSound(std::function<void(std::uint64_t, const std::uint8
 void SoundPage::stopWebSound() {
     ++webGeneration_;
     webActive_ = false;
+    webMute_ = false;
     {
         std::lock_guard<std::mutex> guard(webLock_);
         webSamples_ = {};
@@ -173,11 +176,18 @@ void SoundPage::stopWebSound() {
     if (!phoneActive_.load()) {
         capture_.stop();
     }
+    applyMute();
     render();
 }
 
+void SoundPage::setWebMute(bool on) {
+    webMute_ = on;
+    applyMute();
+}
+
 void SoundPage::applyMute() {
-    switch (nextMuteStep(!sendingTo_.isEmpty(), muteHere_, remembered_)) {
+    const bool wantsMute = (!sendingTo_.isEmpty() && muteHere_) || (webActive_ && webMute_);
+    switch (nextMuteStep(wantsMute, true, remembered_)) {
     case MuteStep::Mute: {
         QProcess get;
         get.start("wpctl", {"get-volume", "@DEFAULT_AUDIO_SINK@"});

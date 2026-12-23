@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Nexus.ClipboardSync;
@@ -24,6 +25,7 @@ public sealed partial class MainWindow
     private string phoneNote = "";
     private int phoneVersion;
     private int shownPhoneVersion = -1;
+    private readonly HashSet<uint> publishedPhoneNotifications = new();
 
     private void LoadPhoneNotifications()
     {
@@ -326,15 +328,47 @@ public sealed partial class MainWindow
         return named.Count == 1 ? named[0].DeviceId : iphones.Count == 1 ? iphones[0].DeviceId : null;
     }
 
+    private void PublishPhoneToWeb(Guid owner, Dictionary<string, object> envelope)
+    {
+        model.WebPublishPhoneNotification(owner, JsonSerializer.Serialize(envelope));
+    }
+
+    private void PublishPhoneDismiss(Guid owner, uint uid)
+    {
+        PublishPhoneToWeb(owner, new Dictionary<string, object>
+        {
+            ["feature"] = "notifications",
+            ["kind"] = "dismiss",
+            ["id"] = $"ancs-{uid}",
+        });
+    }
+
     private void PhonePosted(PhoneNotification item)
     {
+        var owner = AncsOwner();
         // Notifications on this PC is off on that iPhone's page: its notifications are not shown here.
-        if (AncsOwner() is Guid owner && !hub.Permissions.Allows(DevicePermissions.Kind.Notifications, owner))
+        if (owner is Guid ownerId && !hub.Permissions.Allows(DevicePermissions.Kind.Notifications, ownerId))
         {
             return;
         }
 
         var fresh = phoneNotifications.Put(item);
+        // The phone sends notifications to the computer and its browsers; the computer never sends its own.
+        if (fresh)
+        {
+            publishedPhoneNotifications.Add(item.Uid);
+            PublishPhoneToWeb(owner ?? Guid.Empty, new Dictionary<string, object>
+            {
+                ["feature"] = "notifications",
+                ["kind"] = "post",
+                ["id"] = item.Tag,
+                ["app"] = item.App,
+                ["title"] = item.Heading,
+                ["body"] = item.Body,
+                ["time"] = item.Date.ToUnixTimeSeconds(),
+                ["reply"] = false,
+            });
+        }
         // The code is ready to paste before the notification is read, as on the Mac.
         if (fresh && item.Code is { } code)
         {
@@ -352,6 +386,10 @@ public sealed partial class MainWindow
 
     private void PhoneRemoved(uint uid)
     {
+        if (publishedPhoneNotifications.Remove(uid))
+        {
+            PublishPhoneDismiss(AncsOwner() ?? Guid.Empty, uid);
+        }
         if (phoneNotifications.Find(uid) is { } item)
         {
             phoneNotifications.Remove(uid);
@@ -363,6 +401,15 @@ public sealed partial class MainWindow
 
     private void PhoneCleared()
     {
+        if (publishedPhoneNotifications.Count > 0)
+        {
+            var owner = AncsOwner() ?? Guid.Empty;
+            foreach (var uid in publishedPhoneNotifications)
+            {
+                PublishPhoneDismiss(owner, uid);
+            }
+            publishedPhoneNotifications.Clear();
+        }
         phoneNotifications.Clear();
         phoneToasts.RemoveAll();
         phoneVersion++;

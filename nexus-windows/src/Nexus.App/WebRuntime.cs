@@ -4,6 +4,7 @@ using Microsoft.UI.Dispatching;
 using Nexus.RemoteAudio;
 using Nexus.RemoteCamera;
 using Nexus.RemoteDesktop;
+using Nexus.VirtualDisplay;
 
 namespace Nexus.App;
 
@@ -22,6 +23,7 @@ public sealed class WebRuntime : IDisposable
     int screenWidth = 1920;
     int screenHeight = 1080;
     int screenFps = 60;
+    bool screenVirtual;
     long lastAdapt = Environment.TickCount64;
     MicrophonePlayback? webMicrophone;
     CameraSurface? webCamera;
@@ -70,6 +72,7 @@ public sealed class WebRuntime : IDisposable
             switch (action)
             {
                 case "start":
+                    screenVirtual = TryFlag(root, "virtual", out var virtualRequested) && virtualRequested;
                     StartScreen(Quality(root, "width", 1920), Quality(root, "height", 1080), Quality(root, "fps", 60));
                     break;
                 case "stop":
@@ -83,7 +86,7 @@ public sealed class WebRuntime : IDisposable
                     }
                     break;
                 case "quality":
-                    StartScreen(Quality(root, "width", screenWidth), Quality(root, "height", screenHeight), Quality(root, "fps", screenFps));
+                    StartScreen(Quality(root, "width", screenWidth), Quality(root, "height", screenHeight), Quality(root, "fps", screenFps), screenVirtual);
                     break;
                 case "stats":
                     Adapt(root);
@@ -134,26 +137,37 @@ public sealed class WebRuntime : IDisposable
         var next = Lower(screenWidth, screenHeight, screenFps);
         if (next != (screenWidth, screenHeight, screenFps))
         {
-            StartScreen(next.Width, next.Height, next.Fps);
+            StartScreen(next.Width, next.Height, next.Fps, screenVirtual);
         }
     }
 
-    void StartScreen(int width, int height, int fps)
+    void StartScreen(int width, int height, int fps, bool virtualDisplay = false)
     {
         var size = Step(width, height, fps);
         StopScreen();
+        screenVirtual = virtualDisplay;
         screenWidth = size.Width;
         screenHeight = size.Height;
         screenFps = size.Fps;
         DesktopCapture created;
         try
         {
-            // Always the real main display: a virtual monitor would show an empty desktop.
-            created = new DesktopCapture(screenFps, null, screenWidth, screenHeight, h264: true);
+            if (virtualDisplay)
+            {
+                var rate = screenFps >= 120 ? 120 : 60;
+                var monitor = DisplayDriver.AddMonitor(screenWidth, screenHeight, rate);
+                created = new DesktopCapture(screenFps, monitor, screenWidth, screenHeight, h264: true);
+            }
+            else
+            {
+                // The real main display unless the browser asked for its own virtual monitor.
+                created = new DesktopCapture(screenFps, null, screenWidth, screenHeight, h264: true);
+            }
         }
         catch (Exception error)
         {
-            model.WebReportError("no_screen_recording", error.Message);
+            DisplayDriver.RemoveMonitor();
+            model.WebReportError(virtualDisplay ? "core" : "no_screen_recording", error.Message);
             return;
         }
         lock (screenGate)
@@ -209,6 +223,10 @@ public sealed class WebRuntime : IDisposable
             thread.Join(500);
         }
         old?.Dispose();
+        if (screenVirtual)
+        {
+            DisplayDriver.RemoveMonitor();
+        }
     }
 
     [DllImport("user32.dll")]
@@ -277,6 +295,16 @@ public sealed class WebRuntime : IDisposable
 
     void HandleSound(string action)
     {
+        if (action == "mute")
+        {
+            hub.Streaming.SetWebMute(true);
+            return;
+        }
+        if (action == "unmute")
+        {
+            hub.Streaming.SetWebMute(false);
+            return;
+        }
         if (action == "start")
         {
             if (soundOn)
@@ -441,7 +469,13 @@ sealed class WebInput : IDisposable
             case "wheel":
                 if (root.TryGetProperty("delta", out var deltaValue) && deltaValue.ValueKind == JsonValueKind.Number)
                 {
-                    DesktopInput.Scroll((short)Math.Clamp(Math.Round(deltaValue.GetDouble() * 10), short.MinValue, short.MaxValue));
+                    var vertical = (int)Math.Clamp(Math.Round(deltaValue.GetDouble() * 10), short.MinValue, short.MaxValue);
+                    var horizontal = 0;
+                    if (root.TryGetProperty("deltaX", out var deltaXValue) && deltaXValue.ValueKind == JsonValueKind.Number)
+                    {
+                        horizontal = (int)Math.Clamp(Math.Round(deltaXValue.GetDouble() * 10), short.MinValue, short.MaxValue);
+                    }
+                    DesktopInput.Wheel(horizontal, vertical);
                 }
                 break;
         }

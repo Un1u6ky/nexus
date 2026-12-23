@@ -36,10 +36,11 @@ public:
     using SoundSamples = std::function<void(std::uint64_t, const std::uint8_t*, std::size_t)>;
     using SoundFailed = std::function<void(QString)>;
     using SoundStart = std::function<void(SoundSamples, SoundFailed)>;
+    using SoundMute = std::function<void(bool)>;
     using SoundStop = std::function<void()>;
 
     WebRuntime(Session* session, MicrophonePush pushMicrophone, MicrophoneReset resetMicrophone,
-        SoundStart startSound, SoundStop stopSound, QObject* parent = nullptr);
+        SoundStart startSound, SoundMute muteSound, SoundStop stopSound, QObject* parent = nullptr);
     ~WebRuntime() override;
 
 public slots:
@@ -49,7 +50,7 @@ public slots:
     void soundEvent(const QString& action);
 
 private:
-    void startScreen(int width, int height, int fps);
+    void startScreen(int width, int height, int fps, bool virtualDisplay = false);
     void openScreenPortal();
     void bindScreenStream();
     void stopScreen();
@@ -70,6 +71,7 @@ private:
     MicrophonePush pushMicrophone_;
     MicrophoneReset resetMicrophone_;
     SoundStart startSound_;
+    SoundMute muteSound_;
     SoundStop stopSound_;
     DesktopPortal* portal_ = nullptr;
     ScreenStream stream_;
@@ -82,6 +84,7 @@ private:
     std::atomic<bool> screenRunning_{false};
     std::atomic<bool> keyframeWanted_{true};
     bool screenActive_ = false;
+    bool screenVirtual_ = false;
     int screenWidth_ = 1920;
     int screenHeight_ = 1080;
     int screenFps_ = 60;

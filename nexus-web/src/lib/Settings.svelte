@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import type { PublicInfo, SessionState } from './api';
+  import { chooseDownloadFolder, downloadFolderName, folderPickerSupported, forgetDownloadFolder } from './downloads';
   import { translate, type Language, type MessageKey } from './i18n';
   import type { Theme } from './theme';
 
@@ -19,8 +21,36 @@
   export let onDisconnect: () => void;
 
   let confirming = false;
+  let downloadFolder: string | null = null;
+  let downloadFolderError = '';
+  const pickerSupported = folderPickerSupported();
+  let folderBusy = false;
   $: t = (key: MessageKey) => translate(language, key);
   $: isAppleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  onMount(async () => {
+    downloadFolder = await downloadFolderName();
+  });
+
+  async function chooseFolder() {
+    if (folderBusy) return;
+    folderBusy = true;
+    downloadFolderError = '';
+    try {
+      const name = await chooseDownloadFolder();
+      if (name) downloadFolder = name;
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) downloadFolderError = t('downloadFolderFailed');
+    } finally {
+      folderBusy = false;
+    }
+  }
+
+  async function resetFolder() {
+    await forgetDownloadFolder();
+    downloadFolder = null;
+    downloadFolderError = '';
+  }
 </script>
 
 <div class="page-stack settings-stack">
@@ -49,6 +79,24 @@
       {#if installAvailable}<button class="secondary-button" on:click={onInstall} disabled={installing}>{installing ? t('installing') : t('install')}</button>{/if}
     {/if}
     <div class="cache-note"><span class:online={pwaReady} class="status-dot"></span><span>{pwaReady ? t('offlineReady') : t('serviceWorkerPending')}</span></div>
+  </section>
+
+  <section class="card">
+    <h3>{t('downloads')}</h3>
+    {#if pickerSupported}
+      <div class="setting-row">
+        <span>{t('downloadFolder')}</span>
+        <strong>{downloadFolder ?? t('downloadFolderDefault')}</strong>
+      </div>
+      <p class="secondary setting-note">{t('downloadFolderHint')}</p>
+      <div class="button-row">
+        {#if downloadFolder}<button class="secondary-button" on:click={resetFolder} disabled={folderBusy}>{t('resetFolder')}</button>{/if}
+        <button class="secondary-button" on:click={chooseFolder} disabled={folderBusy}>{downloadFolder ? t('changeFolder') : t('chooseFolder')}</button>
+      </div>
+      {#if downloadFolderError}<p class="error">{downloadFolderError}</p>{/if}
+    {:else}
+      <p class="secondary setting-note">{t('downloadFolderUnsupported')}</p>
+    {/if}
   </section>
 
   <section class="card">

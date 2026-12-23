@@ -19,6 +19,18 @@ export function errorKey(code: string | undefined): MessageKey {
       return 'errorNoEncoder';
     case 'no_capture':
       return 'errorNoCapture';
+    case 'camera_permission':
+      return 'errorCameraPermission';
+    case 'microphone_permission':
+      return 'errorMicrophonePermission';
+    case 'no_device':
+      return 'errorNoDevice';
+    case 'device_busy':
+      return 'errorDeviceBusy';
+    case 'not_supported':
+      return 'errorNotSupported';
+    case 'capture_failed':
+      return 'errorCaptureFailed';
     case 'no_accessibility':
       return 'screenNoAccessibility';
     case 'no_screen_recording':

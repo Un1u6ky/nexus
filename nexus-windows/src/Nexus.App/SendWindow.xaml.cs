@@ -261,6 +261,7 @@ public sealed class SendTarget
                 DevicePlatform.Ios => "iPhone",
                 DevicePlatform.Android => "Android",
                 DevicePlatform.Linux => "Linux",
+                DevicePlatform.Web => "Web",
                 _ => "Computer",
             };
             // Bound straight to the row, so the window walk never reaches it: translated here.

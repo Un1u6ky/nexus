@@ -1281,6 +1281,7 @@ public sealed partial class MainWindow : Window
         DevicePlatform.Ios => "iPhone",
         DevicePlatform.Android => "Android",
         DevicePlatform.Linux => "Linux",
+        DevicePlatform.Web => "Web",
         _ => "Computer",
     };
 
@@ -1588,6 +1589,7 @@ public sealed partial class MainWindow : Window
     /// "not on this network" while the copy had reached the others.
     private Guid[] ClipboardPeers() => model.Devices
         .Where(device => device.Trust == TrustState.Trusted && device.Online && device.Transports.Contains(TransportKind.LocalNetwork))
+        .Where(device => device.Platform != DevicePlatform.Web || device.Capabilities.Contains(Capability.Clipboard))
         .Where(device => hub.Permissions.Allows(DevicePermissions.Kind.Clipboard, device.DeviceId))
         .Select(device => device.DeviceId)
         .ToArray();

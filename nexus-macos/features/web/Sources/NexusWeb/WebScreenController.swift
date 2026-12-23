@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import NexusVirtualDisplay
 
 /// Handles the WebScreen events from Nexus Web: starts and stops the screen stream, changes quality,
 /// refreshes the keyframe, and steps down the bitrate when the browser reports loss. It always captures
@@ -16,6 +17,8 @@ public final class WebScreenController {
     private var active = false
     private var run = 0
     private var lastAdapt = Date.distantPast
+    private let virtualScreen = VirtualScreen()
+    private var virtualDisplay = false
 
     public init(
         sendFrame: @escaping (Data, UInt64, Bool, UInt16, UInt16, UInt16) -> Void,
@@ -37,6 +40,7 @@ public final class WebScreenController {
         switch action {
         case "start":
             let next = normalized(width, height, fps)
+            virtualDisplay = (value["virtual"] as? Bool) ?? false
             start(width: next.width, height: next.height, fps: next.fps)
         case "stop":
             stop()
@@ -46,6 +50,10 @@ public final class WebScreenController {
             let next = normalized(width, height, fps)
             guard active else { return }
             quality = next
+            if virtualDisplay {
+                start(width: next.width, height: next.height, fps: next.fps)
+                return
+            }
             let capture = captureSize(for: next.width, height: next.height)
             Task { [weak self] in
                 guard let self else { return }
@@ -101,6 +109,7 @@ public final class WebScreenController {
         run += 1
         let token = run
         quality = (width, height, fps)
+        let virtual = virtualDisplay
         guard CGPreflightScreenCaptureAccess() else {
             _ = CGRequestScreenCaptureAccess()
             active = false
@@ -113,8 +122,22 @@ public final class WebScreenController {
             self.stream?.stop()
             self.stream = nil
             guard self.run == token else { return }
-            let display = CGMainDisplayID()
-            let capture = self.captureSize(for: width, height: height)
+            let capture: (width: Int, height: Int)
+            let display: UInt32
+            if virtual {
+                capture = (width: max(2, width) & ~1, height: max(2, height) & ~1)
+                do {
+                    display = try await self.virtualScreen.create(width: capture.width, height: capture.height, rate: fps)
+                } catch {
+                    self.fail(error)
+                    return
+                }
+            } else {
+                self.virtualScreen.remove()
+                display = CGMainDisplayID()
+                capture = self.captureSize(for: width, height: height)
+            }
+            guard self.run == token else { return }
             let stream = WebScreenStream(onFrame: self.sendFrame)
             stream.onFailure = { [weak self] error in
                 Task { @MainActor in self?.fail(error) }
@@ -156,6 +179,10 @@ public final class WebScreenController {
         }
         guard next != quality else { return }
         quality = next
+        if virtualDisplay {
+            start(width: next.0, height: next.1, fps: next.2)
+            return
+        }
         let target = next
         let capture = captureSize(for: target.0, height: target.1)
         Task { [weak self] in
@@ -171,6 +198,7 @@ public final class WebScreenController {
         run += 1
         stream?.stop()
         stream = nil
+        virtualScreen.remove()
         if active {
             active = false
             onStateChange?()

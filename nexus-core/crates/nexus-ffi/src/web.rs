@@ -169,6 +169,155 @@ impl NexusCore {
     }
 }
 
+impl NexusCore {
+    pub(crate) fn web_browsers(&self) -> Vec<nexus_web::BrowserInfo> {
+        let guard = self.web.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.as_ref().map(WebServer::browsers).unwrap_or_default()
+    }
+
+    pub(crate) fn web_is_browser(&self, id: uuid::Uuid) -> bool {
+        let guard = self.web.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.as_ref().is_some_and(|server| server.is_browser(id))
+    }
+
+    /// Connected paired browsers as virtual peers for the desktop device list. They are trusted devices
+    /// served by Nexus Web: the app sends files, clipboard and handoff through the matching FFI calls,
+    /// which route them to the browser instead of opening an NXS1 connection.
+    pub(crate) fn web_peer_list(&self) -> (Vec<nexus_core::PeerInfo>, Vec<std::os::raw::c_int>) {
+        let guard = self.web.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(server) = guard.as_ref() else {
+            return (Vec::new(), Vec::new());
+        };
+        let port = server.status().https_port;
+        let mut peers = Vec::new();
+        let mut trusts = Vec::new();
+        for browser in server.browsers() {
+            if !browser.connected && browser.active_sessions == 0 {
+                continue;
+            }
+            let permissions = &browser.permissions;
+            let mut capabilities = Vec::new();
+            if permissions.files {
+                capabilities.push("file-transfer".to_string());
+            }
+            if permissions.clipboard {
+                capabilities.push("clipboard".to_string());
+            }
+            if permissions.handoff {
+                capabilities.push("handoff".to_string());
+            }
+            peers.push(nexus_core::PeerInfo {
+                device_id: browser.device_id,
+                name: browser.name,
+                platform: "web".into(),
+                fingerprint: format!("web:{}", browser.device_id),
+                capabilities,
+                common: Vec::new(),
+                host: "127.0.0.1".into(),
+                port,
+                endpoints: Vec::new(),
+                bluetooth: false,
+                lan: true,
+            });
+            trusts.push(1);
+        }
+        (peers, trusts)
+    }
+
+    fn web_browser_call<T>(&self, target: uuid::Uuid, call: impl FnOnce(&WebServer) -> Result<T, nexus_web::WebError>) -> Option<Result<T, NexusError>> {
+        let guard = self.web.lock().unwrap_or_else(PoisonError::into_inner);
+        let server = guard.as_ref()?;
+        if !server.is_browser(target) {
+            return None;
+        }
+        Some(call(server).map_err(web_error))
+    }
+
+    pub(crate) fn web_deliver_clipboard(&self, target: uuid::Uuid, text: &str) -> Option<Result<(), NexusError>> {
+        let from = self.node.identity().device_id;
+        self.web_browser_call(target, |server| server.deliver_clipboard(target, from, text))
+    }
+
+    pub(crate) fn web_deliver_clipboard_image(&self, target: uuid::Uuid, bytes: &[u8]) -> Option<Result<(), NexusError>> {
+        let from = self.node.identity().device_id;
+        self.web_browser_call(target, |server| server.deliver_clipboard_image(target, from, bytes).map(|_| ()))
+    }
+
+    pub(crate) fn web_deliver_file(&self, target: uuid::Uuid, path: &std::path::Path) -> Option<Result<String, NexusError>> {
+        let from = self.node.identity().device_id;
+        let result = self.web_browser_call(target, |server| {
+            if !path.is_file() {
+                return Err(nexus_web::WebError::InvalidArgument("Only a file can be sent to a browser device.".into()));
+            }
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("file");
+            let (id, sha, bytes) = server.deliver_file(target, from, path)?;
+            let _ = id;
+            Ok((sha, bytes, name.to_string()))
+        });
+        match result {
+            None => None,
+            Some(Err(error)) => Some(Err(error)),
+            Some(Ok((sha, bytes, name))) => {
+                let transfer_id = uuid::Uuid::new_v4();
+                let host_id = self.node.identity().device_id;
+                self.bridge.publish_app_event(NexusEvent::TransferProgress {
+                    device_id: target,
+                    transfer_id,
+                    name: name.clone(),
+                    bytes_done: bytes,
+                    bytes_total: bytes,
+                    speed_bps: 0,
+                    eta_ms: 0,
+                });
+                self.bridge.publish_app_event(NexusEvent::TransferCompleted { transfer_id, sha256: sha.clone(), paths: Vec::new() });
+                let _ = host_id;
+                Some(Ok(sha))
+            }
+        }
+    }
+
+    pub(crate) fn web_deliver_drag(&self, target: uuid::Uuid, paths: &[std::path::PathBuf]) -> Option<Result<(), NexusError>> {
+        let guard = self.web.lock().unwrap_or_else(PoisonError::into_inner);
+        let server = guard.as_ref()?;
+        if !server.is_browser(target) {
+            return None;
+        }
+        let from = self.node.identity().device_id;
+        for path in paths {
+            if let Err(error) = server.deliver_file(target, from, path) {
+                return Some(Err(web_error(error)));
+            }
+        }
+        Some(Ok(()))
+    }
+
+    pub(crate) fn web_deliver_feature(&self, target: uuid::Uuid, json: &str) -> Option<Result<(), NexusError>> {
+        let from = self.node.identity().device_id;
+        let feature = serde_json::from_str::<Value>(json).ok()
+            .and_then(|value| value.get("feature").and_then(Value::as_str).map(str::to_string))?;
+        self.web_browser_call(target, |server| server.deliver_feature(target, from, &feature, json))
+    }
+
+    pub(crate) fn web_forget_browser(&self, target: uuid::Uuid) -> Option<Result<(), NexusError>> {
+        self.web_browser_call(target, |server| server.revoke(target))
+    }
+
+    /// Passes the controlled computer's volume and mute state back to browsers. The native feature hub
+    /// answers browser-originated `device-control` / `media-control` requests by sending a `state` message to
+    /// this device's own id; with Nexus Web running that answer belongs to the browser, not to NXS1.
+    pub(crate) fn web_publish_device_state(&self, json: &str) -> Option<Result<(), NexusError>> {
+        let value: Value = serde_json::from_str(json).ok()?;
+        let feature = value.get("feature").and_then(Value::as_str)?;
+        let kind = value.get("kind").and_then(Value::as_str)?;
+        if !matches!(feature, "device-control" | "media-control") || kind != "state" {
+            return None;
+        }
+        let guard = self.web.lock().unwrap_or_else(PoisonError::into_inner);
+        let server = guard.as_ref()?;
+        Some(server.publish_device_state(json).map_err(web_error))
+    }
+}
+
 fn web_error(error: nexus_web::WebError) -> NexusError {
     match error {
         nexus_web::WebError::InvalidArgument(message) | nexus_web::WebError::Rejected(message) => NexusError::InvalidArgument(message),
@@ -525,6 +674,37 @@ pub unsafe extern "C" fn nexus_web_revoke(core: *mut NexusCore, device: *const N
         match (*core).web_with_server(|server| server.revoke(id).map_err(web_error)) {
             Ok(()) => ok(),
             Err(error) => fail(error),
+        }
+    })
+}
+
+/// Forwards one phone notification the desktop app received outside the core (iPhone ANCS on Windows
+/// and Linux) to Nexus Web browsers that allow notifications. `json` is the notifications feature
+/// envelope (post, dismiss, or error) for the phone `device`; a zero UUID when the iPhone is unknown.
+/// Returns OK when Nexus Web is off or the phone's notifications are turned off for the browser.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_web_publish_phone_notification(core: *mut NexusCore, device: *const NexusUuid, json: *const c_char) -> NexusResult {
+    guard(|| {
+        if core.is_null() || device.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let json = match c_str(json) {
+            Ok(json) if !json.is_empty() => json,
+            Ok(_) => return fail(NexusError::InvalidArgument("empty phone notification".into())),
+            Err(error) => return fail(error),
+        };
+        let core = &*core;
+        let guard = core.web.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(server) = guard.as_ref() else {
+            return ok();
+        };
+        match server.publish_phone_notification(uuid_from(&*device), json) {
+            Ok(()) => ok(),
+            Err(error) => fail(web_error(error)),
         }
     })
 }

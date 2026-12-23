@@ -29,12 +29,15 @@ public sealed partial class MainWindow
         webTimer.Interval = TimeSpan.FromSeconds(1);
         webTimer.Tick += (_, _) =>
         {
-            if (section != "web" || !web.IsOn)
+            if (!web.IsOn)
             {
                 return;
             }
             web.Refresh();
-            UpdateWebCodeNote();
+            if (section == "web")
+            {
+                UpdateWebCodeNote();
+            }
         };
         webTimer.Start();
     }

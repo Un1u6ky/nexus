@@ -1,4 +1,4 @@
-const CACHE = 'nexus-web-shell-v6';
+const CACHE = 'nexus-web-shell-v8';
 const STATIC = new Set(['/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/precache.json']);
 
 self.addEventListener('install', (event) => {

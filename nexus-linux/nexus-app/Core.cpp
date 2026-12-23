@@ -308,6 +308,17 @@ bool Core::webReportError(const std::string& code, const std::string& message) {
     return core_ != nullptr && check(nexus_web_report_error(core_, code.c_str(), message.c_str()));
 }
 
+bool Core::webPublishPhoneNotification(const std::string& deviceId, const std::string& json) {
+    if (core_ == nullptr) {
+        return false;
+    }
+    NexusUuid uuid{};
+    if (!deviceId.empty() && !fillUuid(deviceId, &uuid)) {
+        return false;
+    }
+    return check(nexus_web_publish_phone_notification(core_, &uuid, json.c_str()));
+}
+
 NexusCore* Core::raw() const {
     return core_;
 }

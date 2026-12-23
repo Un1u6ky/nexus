@@ -26,12 +26,28 @@ struct MediaPage: View {
             switch area {
             case .remoteCamera:
                 Section {
+                    if model.browserCameraActive {
+                        HStack(spacing: 12) {
+                            RowIcon(symbol: "camera.fill", color: .pink)
+                            Text("Camera in use by a browser")
+                            Spacer()
+                            Button("Stop") { model.stopBrowserMedia() }
+                        }
+                    }
                     cameraRow
                 } footer: {
                     sharedSessionNote
                 }
             case .remoteAudio:
                 Section {
+                    if model.browserMicrophoneActive {
+                        HStack(spacing: 12) {
+                            RowIcon(symbol: "mic.fill", color: .red)
+                            Text("Microphone in use by a browser")
+                            Spacer()
+                            Button("Stop") { model.stopBrowserMedia() }
+                        }
+                    }
                     microphoneRow
                 } footer: {
                     sharedSessionNote

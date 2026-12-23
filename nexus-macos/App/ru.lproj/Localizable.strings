@@ -879,6 +879,7 @@
 "Waiting for details." = "Жду сведения.";
 "Waiting for the other device to allow this connection." = "Жду, пока другое устройство разрешит подключение.";
 "Waiting…" = "Ожидание…";
+"Web" = "Веб";
 "What this Mac plays goes to the phone, so the phone and its headphones work as a speaker on the same network. Nexus's own sounds stay here. It needs Screen & System Audio Recording, as Remote desktop does. The phone keeps playing in the background and shows play and pause on its lock screen." = "Звук этого Mac уходит на телефон, и телефон с наушниками работают как колонка в той же сети. Звуки самого Nexus остаются здесь. Нужно разрешение «Запись экрана и системного звука», как для удалённого стола. Телефон играет и в фоне и показывает паузу на экране блокировки.";
 "When this is off, a link from another device goes to the clipboard instead." = "Если выключено, ссылка с другого устройства попадёт в буфер.";
 "Where should received files go?" = "Куда сохранять полученные файлы?";

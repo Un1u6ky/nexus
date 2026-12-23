@@ -161,6 +161,8 @@ public static extern void nexus_core_destroy(IntPtr core);
 - `nexus_web_disconnect(core, device)` закрывает все сессии браузера, сохраняя его доверие: браузер сможет переподключиться со своим сохранённым credential.
 - `nexus_web_revoke(core, device)` навсегда удаляет браузер: сессии закрываются, сохранённый credential перестаёт работать.
 
+Пока сервер запущен, подключённые сопряжённые браузеры также входят в ответы `nexus_discover` и `nexus_trusted_text` как доверенные устройства платформы `web` (возможности по их разрешениям: `file-transfer`, `clipboard`, `handoff`). Для такого идентификатора `nexus_connect_device` возвращает его же, `nexus_send_file`, `nexus_send_drag`, `nexus_send_clipboard`, `nexus_send_clipboard_image`, `nexus_send_feature` и `nexus_write_handoff` доставляют данные в сессии браузера через Nexus Web с проверкой его разрешений, а `nexus_remove_trust` и `nexus_block` отзывают браузер. Если `nexus_send_feature` отправляет на собственный id состояние `device-control`/`media-control` (`kind:"state"`), пока сервер Nexus Web запущен, ядро передаёт его в сервер для страницы Control вместо NXS1. Записи в `trust.json` и NXS1-сеанса при этом не появляется.
+
 
 Остальные функции и события Nexus Web:
 
@@ -170,7 +172,8 @@ public static extern void nexus_core_destroy(IntPtr core);
 - `nexus_web_sound_audio(core, timestamp_us, data, len)` отдаёт блок системного звука для слушающих браузеров: Int16 стерео 48 кГц, до 1 МБ; сервер копирует блок в очередь каждой слушающей сессии (256 сообщений, видео — 4 кадра, старые кадры отбрасываются).
 - `nexus_web_report_error(core, code, message)` сообщает открытым браузерам причину отказа: `permission`, `session`, `core`, `too_many`, `no_accessibility`, `no_screen_recording`, `media_busy`, `no_encoder`, `no_capture`.
 - `nexus_web_stop_browser_media(core)` останавливает веб-источник камеры/микрофона и захват звука для браузеров из нативного окна.
-- События: `NEXUS_EVENT_WEB_SCREEN` (`22`, `message` — JSON управления экраном: `start`, `stop`, `keyframe`, `quality`, `stats`), `NEXUS_EVENT_WEB_INPUT` (`23`, `message` — проверенный JSON `control`/`pointer`/`key`), `NEXUS_EVENT_WEB_MEDIA` (`25`, `message` — `{"camera":true,"microphone":true}` или `false`), `NEXUS_EVENT_WEB_SOUND` (`26`, `message` — `start` или `stop`). У всех `device_id` нулевой.
+- `nexus_web_publish_phone_notification(core, device, json)` передаёт открытым браузерам уведомление телефона, полученное приложением вне ядра (ANCS iPhone на Windows и Linux): `json` — конверт фичи `notifications` (`post`, `dismiss` или `error`), `device` — UUID телефона или нулевой UUID, если его не удалось сопоставить. Действует политика приложения и разрешение браузера `notifications`; при выключенном Nexus Web вызов ничего не делает. Уведомления самого компьютера браузерам не передаются.
+- События: `NEXUS_EVENT_WEB_SCREEN` (`22`, `message` — JSON управления экраном: `start` с `virtual`, `stop`, `keyframe`, `quality`, `stats`), `NEXUS_EVENT_WEB_INPUT` (`23`, `message` — проверенный JSON `control`/`pointer`/`key`), `NEXUS_EVENT_WEB_MEDIA` (`25`, `message` — `{"camera":true,"microphone":true}` или `false`), `NEXUS_EVENT_WEB_SOUND` (`26`, `message` — `start`, `stop`, `mute` или `unmute`). У всех `device_id` нулевой.
 
 Ошибки — `NEXUS_INVALID_ARGUMENT` (нулевой указатель, неизвестное разрешение, неизвестный браузер, сервер выключен для операций с браузерами, одинаковые порты) или `NEXUS_IO` (порт занят, не удалось сохранить состояние, mDNS без LAN-адреса). Указатель `device` — 16 байт UUID, как у остальных функций с `NexusUuid`.
 
@@ -323,6 +326,8 @@ The `nexus_web_*` functions exist only on macOS, Windows, and Linux; iPhone and 
 - `nexus_web_disconnect(core, device)` closes every session of the browser and keeps its trust, so it can reconnect with its saved credential.
 - `nexus_web_revoke(core, device)` removes the browser for good: sessions end and the saved credential stops working.
 
+While the server runs, connected paired browsers also appear in `nexus_discover` and `nexus_trusted_text` as trusted `web` devices (capabilities follow their permissions: `file-transfer`, `clipboard`, `handoff`). For such an id `nexus_connect_device` returns the same id, while `nexus_send_file`, `nexus_send_drag`, `nexus_send_clipboard`, `nexus_send_clipboard_image`, `nexus_send_feature`, and `nexus_write_handoff` deliver to the browser sessions through Nexus Web under its permissions, and `nexus_remove_trust` and `nexus_block` revoke the browser. When `nexus_send_feature` sends a `device-control`/`media-control` state (`kind:"state"`) to this device's own id while Nexus Web is running, the core passes it to the server for the Control page instead of NXS1. No `trust.json` record or NXS1 session is created.
+
 
 Other Nexus Web functions and events:
 
@@ -331,8 +336,9 @@ Other Nexus Web functions and events:
 - `nexus_web_camera_frame(core, timestamp_us, keyframe, width, height, data, len)` takes browser camera H.264 Annex-B: up to 2 MB and 1920×1080. The frame reaches the app as `NEXUS_MEDIA_VIDEO`.
 - `nexus_web_sound_audio(core, timestamp_us, data, len)` gives a computer sound block to listening browsers: Int16 stereo 48 kHz, up to 1 MB; the server copies it into each listening session's queue (256 messages, 4 video frames, old frames are dropped).
 - `nexus_web_report_error(core, code, message)` tells open browsers why an action was refused: `permission`, `session`, `core`, `too_many`, `no_accessibility`, `no_screen_recording`, `media_busy`, `no_encoder`, `no_capture`.
-- `nexus_web_stop_browser_media(core)` stops the browser camera/microphone source and browser sound capture from the native panel.
-- Events: `NEXUS_EVENT_WEB_SCREEN` (`22`, `message` is screen control JSON: `start`, `stop`, `keyframe`, `quality`, `stats`), `NEXUS_EVENT_WEB_INPUT` (`23`, `message` is validated `control`/`pointer`/`key` JSON), `NEXUS_EVENT_WEB_MEDIA` (`25`, `message` is `{"camera":true,"microphone":true}` or the false form), `NEXUS_EVENT_WEB_SOUND` (`26`, `message` is `start` or `stop`). All have a zero `device_id`.
+- `nexus_web_stop_browser_media(core)` stops the browser camera/microphone source and browser sound capture from the native panel or the Media page.
+- `nexus_web_publish_phone_notification(core, device, json)` passes a phone notification the app received outside the core (iPhone ANCS on Windows and Linux) to open browsers: `json` is the `notifications` feature envelope (`post`, `dismiss`, or `error`), `device` is the phone's UUID or the nil UUID when it cannot be matched. The app policy and the browser's `notifications` permission apply; when Nexus Web is off it does nothing. The computer's own notifications are never sent to browsers.
+- Events: `NEXUS_EVENT_WEB_SCREEN` (`22`, `message` is screen control JSON: `start` with `virtual`, `stop`, `keyframe`, `quality`, `stats`), `NEXUS_EVENT_WEB_INPUT` (`23`, `message` is validated `control`/`pointer`/`key` JSON), `NEXUS_EVENT_WEB_MEDIA` (`25`, `message` is `{"camera":true,"microphone":true}` or the false form), `NEXUS_EVENT_WEB_SOUND` (`26`, `message` is `start`, `stop`, `mute`, or `unmute`). All have a zero `device_id`.
 
 Errors are `NEXUS_INVALID_ARGUMENT` (null pointer, unknown permission, unknown browser, server off for browser operations, equal ports) or `NEXUS_IO` (port in use, state could not be saved, mDNS with no LAN address). The `device` pointer is 16 UUID bytes, like the other functions that take a `NexusUuid`.
 

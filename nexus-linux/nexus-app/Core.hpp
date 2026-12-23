@@ -55,6 +55,7 @@ public:
     bool webScreenFrame(const std::uint8_t* data, std::size_t size, std::uint64_t timestampUs, bool keyframe, std::uint16_t width, std::uint16_t height, std::uint16_t fps);
     bool webSoundAudio(std::uint64_t timestampUs, const std::uint8_t* data, std::size_t size);
     bool webReportError(const std::string& code, const std::string& message);
+    bool webPublishPhoneNotification(const std::string& deviceId, const std::string& json);
     // The last error. Threads that send in the background set it too, so it is a copy taken under a lock.
     std::string error() const;
 

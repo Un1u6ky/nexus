@@ -1,11 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ApiError, cancelTransfer, fileDevices, uploadFile, type NexusDevice, type TransferEvent } from './api';
+  import { ApiError, cancelTransfer, fileDevices, uploadFile, type NexusDevice, type SharedFileEvent, type TransferEvent } from './api';
+  import { downloadFolderName, saveIntoDownloadFolder } from './downloads';
+  import Icon from './Icon.svelte';
   import { translate, type Language, type MessageKey } from './i18n';
 
   export let language: Language;
   /// Transfer events from the computer, newest first.
   export let events: TransferEvent[] = [];
+  /// Files sent to this browser device by the computer or another browser.
+  export let fileEvents: SharedFileEvent[] = [];
 
   type Phase = 'uploading' | 'sending' | 'done' | 'failed' | 'cancelled';
 
@@ -28,9 +32,20 @@
   let busy = false;
   let input: HTMLInputElement | null = null;
   let abort: (() => void) | null = null;
+  let downloadNotice = '';
 
   $: t = (key: MessageKey, values: Record<string, string> = {}) => translate(language, key, values);
-  $: deviceName = (id: string) => devices.find((device) => device.deviceId === id)?.name ?? id.slice(0, 8);
+  $: deviceName = (id: string) => {
+    const device = devices.find((item) => item.deviceId === id);
+    if (!device) return id.slice(0, 8);
+    if (device.platform === 'web') return `${device.name} · ${t('webBrowser')}`;
+    return device.name;
+  };
+  $: deviceLabel = (device: NexusDevice) => {
+    if (device.host) return `${device.name} · ${t('thisComputer')}`;
+    if (device.platform === 'web') return `${device.name} · ${t('webBrowser')}`;
+    return device.name;
+  };
 
   onMount(async () => {
     try {
@@ -103,9 +118,61 @@
     }
     return row.phase;
   }
+
+  function browserDownload(href: string, name: string) {
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = name;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  async function downloadFile(href: string, name: string) {
+    downloadNotice = '';
+    // Only fetch the whole file when a chosen folder can receive it; otherwise let the browser
+    // stream its normal download without holding the file in memory.
+    if (await downloadFolderName()) {
+      try {
+        const response = await fetch(href, { credentials: 'same-origin' });
+        if (response.ok) {
+          const blob = await response.blob();
+          const folder = await saveIntoDownloadFolder(blob, name);
+          if (folder) {
+            downloadNotice = t('savedToFolder', { name: folder });
+            return;
+          }
+        }
+      } catch (_error) {
+        // The normal link download below still works when fetching for the chosen folder fails.
+      }
+    }
+    browserDownload(href, name);
+  }
+
+  function clock(at: number): string {
+    return new Date(at * 1000).toLocaleTimeString(language === 'ru' ? 'ru-RU' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+  }
 </script>
 
 <div class="page-stack">
+  {#if downloadNotice}<p class="notice">{downloadNotice}</p>{/if}
+  {#if fileEvents.length > 0}
+    <section class="card received-files-card">
+      <div class="section-heading"><h3>{t('receivedFiles')}</h3><span class="count-badge">{fileEvents.length}</span></div>
+      {#each fileEvents as file}
+        <article class="clipboard-event">
+          <header><strong>{file.name}</strong><span>{deviceName(file.deviceId)} · {clock(file.at)}</span></header>
+          <div class="transfer-meta">
+            <span>{size(file.bytes)}</span>
+            <button class="primary download-button" on:click={() => downloadFile(`/api/v1/files/inbox/${file.id}`, file.name)}><Icon name="files" size={17} />{t('download')}</button>
+          </div>
+        </article>
+      {/each}
+    </section>
+  {/if}
+
   <section class="card">
     <div class="section-heading"><h3>{t('sendFile')}</h3></div>
     {#if devices.length === 0}
@@ -115,7 +182,7 @@
         <label class="setting-row">
           <span>{t('sendTo')}</span>
           <select bind:value={selected} disabled={busy}>
-            {#each devices as device}<option value={device.deviceId}>{device.host ? `${device.name} · ${t('thisComputer')}` : device.name}</option>{/each}
+            {#each devices as device}<option value={device.deviceId}>{deviceLabel(device)}</option>{/each}
           </select>
         </label>
         <input bind:this={input} type="file" disabled={busy} aria-label={t('chooseFile')} />
@@ -181,7 +248,7 @@
           {:else if event.state === 'completed'}
             <div class="transfer-meta">
               <span>{t('transferDone')}{#if event.sha256} · SHA-256 {event.sha256.slice(0, 16)}…{/if}</span>
-              {#if event.downloadable}<a class="secondary-button" href={`/api/v1/files/received/${event.transferId}`} download>{t('download')}</a>{/if}
+              {#if event.downloadable}<button class="secondary-button" on:click={() => downloadFile(`/api/v1/files/received/${event.transferId}`, event.name ?? 'file')}>{t('download')}</button>{/if}
             </div>
           {:else if event.state === 'cancelled'}
             <p class="secondary">{t('transferCancelled')}</p>

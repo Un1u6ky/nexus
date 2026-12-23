@@ -29,7 +29,7 @@ export interface HostInfo {
   webAccess: boolean;
 }
 
-export type Section = 'overview' | 'devices' | 'files' | 'clipboard' | 'handoff' | 'notifications' | 'media' | 'screen' | 'remote' | 'settings';
+export type Section = 'overview' | 'devices' | 'files' | 'clipboard' | 'handoff' | 'notifications' | 'media' | 'screen' | 'remote' | 'control' | 'settings';
 
 export interface SessionState {
   type: 'state';
@@ -47,6 +47,9 @@ export interface NexusDevice {
   platform: string;
   /// The computer that runs Nexus Web; text or files sent to it stay on it.
   host: boolean;
+  /// A paired browser: content sent to it arrives in that browser.
+  browser?: boolean;
+  current?: boolean;
 }
 
 export interface WebBrowserDevice {
@@ -94,6 +97,49 @@ export interface TransferEvent {
   message?: string;
   /// True when the computer saved the file and the browser may download it.
   downloadable?: boolean;
+  at: number;
+}
+
+/// A file sent to this browser by the computer or another browser.
+export interface SharedFileEvent {
+  type: 'event';
+  kind: 'file';
+  id: string;
+  deviceId: string;
+  name: string;
+  bytes: number;
+  at: number;
+}
+
+/// A link or text sent to this browser through Handoff.
+export interface HandoffEvent {
+  type: 'event';
+  kind: 'handoff';
+  deviceId: string;
+  url?: string | null;
+  text?: string | null;
+  at: number;
+}
+
+/// A command the desktop app sends to the browser (for example a media source toggle).
+export interface CommandEvent {
+  type: 'event';
+  kind: 'command';
+  action: string;
+  json: string;
+  at: number;
+}
+
+/// The controlled computer's current volume and mute state, reported by the native app.
+export interface DeviceState {
+  volume: number | null;
+  muted: boolean | null;
+  actions: string[];
+}
+
+export interface DeviceStateEvent extends DeviceState {
+  type: 'event';
+  kind: 'device-state';
   at: number;
 }
 
@@ -259,6 +305,16 @@ export async function deviceCommand(action: string, value?: number): Promise<voi
   });
 }
 
+/// The last volume and mute state this computer reported.
+export async function deviceState(): Promise<DeviceState> {
+  return request<DeviceState>('/api/v1/device/state');
+}
+
+/// Asks the native app for fresh volume and mute state; the answer arrives as a `device-state` event.
+export async function requestDeviceState(): Promise<void> {
+  await request<void>('/api/v1/device/state', { method: 'POST' });
+}
+
 export interface MediaDevice {
   deviceId: string;
   name: string;
@@ -298,14 +354,6 @@ export async function sendClipboard(deviceId: string, text: string): Promise<voi
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ deviceId, text }),
-  });
-}
-
-export async function sendClipboardImage(deviceId: string, image: Blob): Promise<void> {
-  await request<void>(`/api/v1/clipboard/image?device=${encodeURIComponent(deviceId)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': image.type || 'image/png' },
-    body: image,
   });
 }
 

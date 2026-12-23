@@ -209,6 +209,7 @@ struct DeviceDetailScreen: View {
 
     private var online: Bool { device?.online ?? false }
     private var phone: Bool { record.platform == .ios || record.platform == .android }
+    private var web: Bool { record.platform == .web }
     private var id: UUID { record.deviceId }
 
     var body: some View {
@@ -250,8 +251,10 @@ struct DeviceDetailScreen: View {
                 }
 
                 HStack(spacing: 10) {
-                    ActionTile(title: ringing ? String(localized: "Stop") : String(localized: "Find"), symbol: ringing ? "stop.fill" : "speaker.wave.2.fill", enabled: online) {
-                        if ringing { stopSound() } else { play() }
+                    if !web {
+                        ActionTile(title: ringing ? String(localized: "Stop") : String(localized: "Find"), symbol: ringing ? "stop.fill" : "speaker.wave.2.fill", enabled: online) {
+                            if ringing { stopSound() } else { play() }
+                        }
                     }
                     if pageVisibility.shows(.fileTransfer) {
                         ActionTile(title: String(localized: "Files"), symbol: "square.and.arrow.up", enabled: device?.canSendFiles ?? false, action: sendFiles)
@@ -266,7 +269,7 @@ struct DeviceDetailScreen: View {
                         if pageVisibility.shows(.remoteAudio) {
                             ActionTile(title: String(localized: "Microphone"), symbol: "mic", enabled: online) { openArea(.remoteAudio) }
                         }
-                    } else {
+                    } else if !web {
                         if pageVisibility.shows(.remoteDesktop) {
                             ActionTile(title: String(localized: "Screen"), symbol: "display", enabled: online) { openArea(.remoteDesktop) }
                         }
@@ -276,6 +279,7 @@ struct DeviceDetailScreen: View {
                     }
                 }
 
+                if !web {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Permissions")
                         .font(.headline)
@@ -300,6 +304,7 @@ struct DeviceDetailScreen: View {
                             }
                         }
                     }
+                }
                 }
 
                 HStack {
@@ -496,6 +501,7 @@ struct DeviceTileIcon: View {
         case .linux: return .orange
         case .ios: return .indigo
         case .android: return .green
+        case .web: return .teal
         }
     }
 }

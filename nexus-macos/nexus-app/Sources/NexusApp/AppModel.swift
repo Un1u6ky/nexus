@@ -159,6 +159,9 @@ final class AppModel: ObservableObject {
     private var lastVideo = Date.distantPast
     private var cameraSilence: DispatchWorkItem?
     @Published var cameraState = String(localized: "Off")
+    /// A browser is sending its camera or microphone to this Mac as Nexus Camera/Microphone.
+    @Published var browserCameraActive = false
+    @Published var browserMicrophoneActive = false
     /// Why the camera or the microphone did not start, shown under its row on its Media tab.
     @Published var cameraError: String?
     @Published var microphoneError: String?
@@ -760,15 +763,24 @@ final class AppModel: ObservableObject {
         webSoundOn = false
         features.streaming.stopWebSound()
         webMedia.stop()
+        browserCameraActive = false
+        browserMicrophoneActive = false
     }
 
     private func webMediaStateChanged(camera: Bool, microphone: Bool) {
+        browserCameraActive = camera
+        browserMicrophoneActive = microphone
         if !microphone && audioConnection == String(localized: "Not connected") && !sendingMicrophone {
             SystemMicrophone.release()
         }
         if !camera && !cameraWanted {
             cameraPlayback.reset()
         }
+    }
+
+    /// Stops a browser's camera/microphone source from the Media page.
+    func stopBrowserMedia() {
+        web.stopBrowserMedia()
     }
 
     func stopRemoteAudio() {
@@ -1280,6 +1292,7 @@ final class AppModel: ObservableObject {
         devices.filter { device in
             device.trust == .trusted
                 && features.permissions.allows(.clipboard, device.deviceId)
+                && (device.platform != .web || device.capabilities.contains(.clipboard))
                 && device.online
                 && device.transports.contains(.localNetwork)
                 && device.lanService?.host?.isEmpty == false
@@ -1880,6 +1893,7 @@ final class AppModel: ObservableObject {
 
     func refresh() {
         guard let client else { return }
+        web.refresh()
         direct?.poll()
         // The poll runs every second. Publishing a list that did not change redraws the open page each time,
         // and on the Clipboard page every such redraw leaves a tracking record behind in SwiftUI.
@@ -2186,9 +2200,14 @@ final class AppModel: ObservableObject {
         case .webMedia(let json):
             webMedia.handle(json: json)
         case .webSound(let action):
-            if action == "start" {
+            switch action {
+            case "start":
                 startBrowserSound()
-            } else {
+            case "mute":
+                features.streaming.setWebMute(true)
+            case "unmute":
+                features.streaming.setWebMute(false)
+            default:
                 webSoundOn = false
                 features.streaming.stopWebSound()
             }

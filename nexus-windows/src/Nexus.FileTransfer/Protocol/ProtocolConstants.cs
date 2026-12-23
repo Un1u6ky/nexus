@@ -18,6 +18,7 @@ public enum DevicePlatform
     Linux = 3,
     Ios = 4,
     Android = 5,
+    Web = 6,
 }
 
 public static class DevicePlatforms
@@ -29,6 +30,7 @@ public static class DevicePlatforms
         DevicePlatform.Linux => "linux",
         DevicePlatform.Ios => "ios",
         DevicePlatform.Android => "android",
+        DevicePlatform.Web => "web",
         _ => throw new ArgumentOutOfRangeException(nameof(platform)),
     };
 
@@ -41,6 +43,7 @@ public static class DevicePlatforms
             "linux" => DevicePlatform.Linux,
             "ios" => DevicePlatform.Ios,
             "android" => DevicePlatform.Android,
+            "web" => DevicePlatform.Web,
             _ => 0,
         };
         return platform != 0;

@@ -586,6 +586,8 @@ public sealed class SessionModel : IDisposable, IWebBackend
 
     Guid ConnectForSend(NexusClient core, NearbyDevice device)
     {
+        // A browser paired through Nexus Web is delivered by the core through its local HTTPS session.
+        if (device.Platform == DevicePlatform.Web) return device.DeviceId;
         if (core.DirectActive(device.DeviceId)) return device.DeviceId;
         if (device.CanTryDirect && direct != null)
         {
@@ -883,6 +885,18 @@ public sealed class SessionModel : IDisposable, IWebBackend
         try
         {
             client?.WebReportError(code, message);
+        }
+        catch (NexusException)
+        {
+        }
+    }
+
+    /// Forwards an iPhone notification received over ANCS to Nexus Web browsers that allow notifications.
+    public void WebPublishPhoneNotification(Guid device, string json)
+    {
+        try
+        {
+            client?.WebPublishPhoneNotification(device, json);
         }
         catch (NexusException)
         {

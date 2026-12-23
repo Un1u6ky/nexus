@@ -159,7 +159,7 @@ RU = {
     "Nearby via Bluetooth": "Рядом по Bluetooth", "On the local network": "В локальной сети",
     "On the local network · %@": "В локальной сети · %@", "Not heard yet": "Пока не слышно", "Not heard for %lld s": "Не слышно %lld с", "Not heard for %@ s": "Не слышно %@ с",
     "60 Hz": "60 Гц", "120 Hz": "120 Гц", "60 fps": "60 кадр/с", "120 fps": "120 кадр/с",
-    "Linux": "Linux", "Other computer": "Другой компьютер", "This Mac": "Этот Mac", "This iPhone": "Этот iPhone",
+    "Linux": "Linux", "Web": "Веб", "Other computer": "Другой компьютер", "This Mac": "Этот Mac", "This iPhone": "Этот iPhone",
     "This screen": "Этот экран", "Search history": "Поиск в истории", "Name, number, or email": "Имя, номер или почта",
     "Blocked device": "Заблокированное устройство", "Pair": "Сопряжение", "Incoming file": "Входящий файл",
     "Show in Finder": "Показать в Finder", "Show in Files": "Показать в «Файлах»",

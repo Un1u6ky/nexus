@@ -35,3 +35,4 @@ export const notificationsKey = 'notifications';
 export const transfersKey = 'transfers';
 export const serverUrlsKey = 'server-urls';
 export const bootstrapUrlsKey = 'bootstrap-urls';
+export const handoffHistoryKey = 'handoff-history';

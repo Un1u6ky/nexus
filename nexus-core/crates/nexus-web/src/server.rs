@@ -65,7 +65,9 @@ enum ServerEvent {
     Disconnect(Uuid),
     Permissions(Uuid),
     /// A clipboard text from a trusted device, for browsers the owner allowed to see it.
+    /// `target` is `None` for a broadcast and `Some(browser)` for a delivery to one browser.
     Clipboard {
+        target: Option<Uuid>,
         device_id: Uuid,
         /// `None` when the text is over the browser limit; `bytes` still says how large it was.
         text: Option<String>,
@@ -95,11 +97,40 @@ enum ServerEvent {
     },
     /// A feature message from a device as it arrived; the browser reads the JSON itself.
     Notification {
+        target: Option<Uuid>,
         device_id: Uuid,
         json: String,
     },
+    /// A file sent to a browser device from this computer or another browser.
+    BrowserFile {
+        target: Uuid,
+        device_id: Uuid,
+        id: Uuid,
+        name: String,
+        bytes: u64,
+    },
+    /// A link or text sent to a browser device from this computer.
+    Handoff {
+        target: Uuid,
+        device_id: Uuid,
+        url: Option<String>,
+        text: Option<String>,
+    },
+    /// A request from the desktop app to the browser (for example to start a source).
+    Command {
+        target: Uuid,
+        action: String,
+        json: String,
+    },
+    /// The controlled computer's current volume, mute state, and allowed actions.
+    DeviceState {
+        volume: Option<f64>,
+        muted: Option<bool>,
+        actions: Vec<String>,
+    },
     /// A clipboard image from a device, kept under `id` for the browser to fetch.
     ClipboardImage {
+        target: Option<Uuid>,
         device_id: Uuid,
         id: Uuid,
         bytes: u64,
@@ -212,7 +243,7 @@ impl WebEventSink {
         }
         images.insert(id, kept);
         drop(images);
-        let _ = self.state.events.send(ServerEvent::ClipboardImage { device_id, id, bytes });
+        let _ = self.state.events.send(ServerEvent::ClipboardImage { target: None, device_id, id, bytes });
     }
 
     /// Passes the phone microphone and camera to browsers. The sound stream stays out: it belongs
@@ -267,7 +298,7 @@ fn server_event(event: &NexusEvent) -> Option<ServerEvent> {
     match event {
         NexusEvent::ClipboardReceived { device_id, text } => {
             let (text, bytes) = if text.len() <= MAX_WEB_CLIPBOARD { (Some(text.clone()), text.len()) } else { (None, text.len()) };
-            Some(ServerEvent::Clipboard { device_id: *device_id, text, bytes })
+            Some(ServerEvent::Clipboard { target: None, device_id: *device_id, text, bytes })
         }
         NexusEvent::TransferProgress { device_id, transfer_id, name, bytes_done, bytes_total, speed_bps, eta_ms } => Some(ServerEvent::TransferProgress {
             device_id: *device_id,
@@ -283,6 +314,7 @@ fn server_event(event: &NexusEvent) -> Option<ServerEvent> {
         NexusEvent::TransferCancelled { transfer_id } => Some(ServerEvent::TransferCancelled { transfer_id: *transfer_id }),
         // Only the notification feature goes to the browser; other feature messages stay with the app.
         NexusEvent::FeatureReceived { device_id, feature, json } if feature == "notifications" => Some(ServerEvent::Notification {
+            target: None,
             device_id: *device_id,
             json: json.chars().take(MAX_WEB_NOTIFICATION).collect(),
         }),
@@ -337,12 +369,38 @@ impl PairFailures {
     }
 }
 
+#[derive(Debug, Clone)]
+struct BrowserFileOffer {
+    path: PathBuf,
+    name: String,
+    bytes: u64,
+    device_id: Uuid,
+}
+
 /// The browser camera/microphone source currently accepted by the desktop app.
 #[derive(Debug, Clone)]
 struct WebMediaSource {
     owner: Option<u64>,
     camera: bool,
     microphone: bool,
+}
+
+/// The last state the controlled computer reported for the Control page.
+#[derive(Debug, Clone, Default)]
+struct DeviceStateSnapshot {
+    volume: Option<f64>,
+    muted: Option<bool>,
+    actions: Vec<String>,
+}
+
+impl DeviceStateSnapshot {
+    fn to_json(&self) -> Value {
+        json!({
+            "volume": self.volume,
+            "muted": self.muted,
+            "actions": self.actions,
+        })
+    }
 }
 
 struct AppState {
@@ -368,6 +426,9 @@ struct AppState {
     input_active: AtomicUsize,
     input_dropped: AtomicU64,
     sound_notice: AtomicBool,
+    sound_muted: AtomicBool,
+    /// The latest volume/mute state reported by the app for the Control page.
+    device_state: Mutex<Option<DeviceStateSnapshot>>,
     /// Clipboard images from devices, by id, kept for the browser to fetch.
     received_images: Mutex<HashMap<Uuid, PathBuf>>,
     ca: LocalCa,
@@ -390,6 +451,8 @@ struct AppState {
     upload_locks: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
     /// Files the computer received, by transfer id, offered to the browser for download.
     received: Mutex<HashMap<Uuid, Vec<PathBuf>>>,
+    /// Files sent to a browser device, offered for download by its id.
+    browser_files: Mutex<HashMap<Uuid, BrowserFileOffer>>,
     /// The phone microphone format, from the last Ready notice.
     media_format: Mutex<(u32, u32)>,
     /// The codec and avcC description sent to the browser, so it is sent again only when they change.
@@ -469,11 +532,29 @@ impl AppState {
         }
     }
 
-    /// Starts the browser camera/microphone source or returns why it is already busy.
+    /// Starts or updates the browser camera/microphone source. Another owner cannot take it over.
     fn start_web_source(&self, owner: Option<u64>, camera: bool, microphone: bool) -> Result<(), String> {
         let mut source = self.web_source.lock().unwrap_or_else(PoisonError::into_inner);
-        if source.is_some() {
-            return Err("The camera or microphone is already in use.".into());
+        if let Some(current) = source.as_ref() {
+            if current.owner != owner {
+                return Err("The camera or microphone is already in use.".into());
+            }
+            if current.camera == camera && current.microphone == microphone {
+                return Ok(());
+            }
+            let json = serde_json::json!({ "camera": camera, "microphone": microphone }).to_string();
+            if let Some(host) = &self.host_media {
+                host(&json)?;
+            }
+            if camera || microphone {
+                *source = Some(WebMediaSource { owner, camera, microphone });
+            } else {
+                *source = None;
+            }
+            return Ok(());
+        }
+        if !camera && !microphone {
+            return Ok(());
         }
         if self.node.as_ref().is_some_and(|node| node.media_busy()) {
             return Err("This computer is already sharing its camera or microphone with a device.".into());
@@ -528,8 +609,16 @@ impl AppState {
     }
 
     fn stop_sound_capture(&self) {
+        self.sound_muted.store(false, Ordering::Release);
         if self.media.clear_sound() && self.sound_notice.swap(false, Ordering::AcqRel) {
             self.send_sound_event("stop");
+        }
+    }
+
+    fn announce_sound_mute(&self, muted: bool) {
+        let previous = self.sound_muted.swap(muted, Ordering::AcqRel);
+        if previous != muted && self.media.sound_listeners() > 0 {
+            self.send_sound_event(if muted { "mute" } else { "unmute" });
         }
     }
 
@@ -628,6 +717,8 @@ impl WebServer {
             input_active: AtomicUsize::new(0),
             input_dropped: AtomicU64::new(0),
             sound_notice: AtomicBool::new(false),
+            sound_muted: AtomicBool::new(false),
+            device_state: Mutex::new(None),
             policy: config.policy.clone(),
             received_images: Mutex::new(HashMap::new()),
             ca,
@@ -644,6 +735,7 @@ impl WebServer {
             started_transfers: Mutex::new(HashSet::new()),
             upload_locks: Mutex::new(HashMap::new()),
             received: Mutex::new(HashMap::new()),
+            browser_files: Mutex::new(HashMap::new()),
             media_format: Mutex::new((0, 0)),
             video_config: Mutex::new(None),
             qr_svg,
@@ -788,6 +880,173 @@ impl WebServer {
         Ok(())
     }
 
+    /// Every browser paired through Nexus Web, for the desktop app's device list.
+    pub fn browsers(&self) -> Vec<BrowserInfo> {
+        self.state.store.lock().unwrap_or_else(PoisonError::into_inner).list()
+    }
+
+    pub fn browser(&self, device_id: Uuid) -> Option<BrowserInfo> {
+        self.state.store.lock().unwrap_or_else(PoisonError::into_inner).browser(device_id)
+    }
+
+    pub fn is_browser(&self, device_id: Uuid) -> bool {
+        self.browser(device_id).is_some()
+    }
+
+    fn check_browser_permission(&self, target: Uuid, allowed: impl Fn(&Permissions) -> bool, message: &str) -> Result<(), WebError> {
+        let browser = self.browser(target).ok_or_else(|| WebError::InvalidArgument("Unknown browser.".into()))?;
+        if !allowed(&browser.permissions) {
+            return Err(WebError::Rejected(message.into()));
+        }
+        Ok(())
+    }
+
+    fn deliver_clipboard_text(&self, target: Uuid, from: Uuid, text: &str) -> Result<(), WebError> {
+        self.check_browser_permission(target, |permissions| permissions.clipboard, "The clipboard is not allowed for this browser.")?;
+        if text.is_empty() || text.len() > MAX_WEB_CLIPBOARD {
+            return Err(WebError::InvalidArgument("The clipboard text is empty or too long.".into()));
+        }
+        let _ = self.state.events.send(ServerEvent::Clipboard { target: Some(target), device_id: from, text: Some(text.to_string()), bytes: text.len() });
+        Ok(())
+    }
+
+    pub fn deliver_clipboard(&self, target: Uuid, from: Uuid, text: &str) -> Result<(), WebError> {
+        self.deliver_clipboard_text(target, from, text)
+    }
+
+    pub fn deliver_clipboard_image(&self, target: Uuid, from: Uuid, bytes: &[u8]) -> Result<Uuid, WebError> {
+        self.check_browser_permission(target, |permissions| permissions.clipboard, "The clipboard is not allowed for this browser.")?;
+        if bytes.is_empty() || bytes.len() > MAX_WEB_IMAGE {
+            return Err(WebError::InvalidArgument("The image is empty or too large.".into()));
+        }
+        let folder = self.state.config.data_dir.join("web").join("clipboard-in");
+        std::fs::create_dir_all(&folder).map_err(|error| WebError::Io(error.to_string()))?;
+        let id = Uuid::new_v4();
+        let path = folder.join(id.to_string());
+        std::fs::write(&path, bytes).map_err(|error| WebError::Io(error.to_string()))?;
+        {
+            let mut images = self.state.received_images.lock().unwrap_or_else(PoisonError::into_inner);
+            while images.len() >= MAX_RECEIVED_IMAGES {
+                let Some(oldest) = images.keys().next().copied() else { break };
+                if let Some(old) = images.remove(&oldest) {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
+            images.insert(id, path);
+        }
+        let _ = self.state.events.send(ServerEvent::ClipboardImage { target: Some(target), device_id: from, id, bytes: bytes.len() as u64 });
+        Ok(id)
+    }
+
+    fn store_browser_file(&self, target: Uuid, from: Uuid, name: &str, source: &std::path::Path) -> Result<(Uuid, String, u64), WebError> {
+        self.check_browser_permission(target, |permissions| permissions.files, "Files are not allowed for this browser.")?;
+        let metadata = std::fs::metadata(source).map_err(|error| WebError::Io(error.to_string()))?;
+        if !metadata.is_file() {
+            return Err(WebError::InvalidArgument("Only a file can be sent to a browser.".into()));
+        }
+        let safe = safe_file_name(name).ok_or_else(|| WebError::InvalidArgument("The file name is not valid.".into()))?;
+        let bytes = metadata.len();
+        let sha256 = hash_file(source).map_err(WebError::Io)?;
+        let id = Uuid::new_v4();
+        let folder = self.state.config.data_dir.join("web").join("inbox").join(id.to_string());
+        std::fs::create_dir_all(&folder).map_err(|error| WebError::Io(error.to_string()))?;
+        let destination = folder.join(&safe);
+        std::fs::copy(source, &destination).map_err(|error| WebError::Io(error.to_string()))?;
+        {
+            let mut files = self.state.browser_files.lock().unwrap_or_else(PoisonError::into_inner);
+            while files.len() >= MAX_RECEIVED_OFFERS {
+                let Some(oldest) = files.keys().next().copied() else { break };
+                if let Some(old) = files.remove(&oldest) {
+                    if let Some(parent) = old.path.parent() {
+                        let _ = std::fs::remove_dir_all(parent);
+                    }
+                }
+            }
+            files.insert(id, BrowserFileOffer { path: destination, name: safe.clone(), bytes, device_id: target });
+        }
+        let _ = self.state.events.send(ServerEvent::BrowserFile { target, device_id: from, id, name: safe, bytes });
+        Ok((id, sha256, bytes))
+    }
+
+    pub fn deliver_file(&self, target: Uuid, from: Uuid, path: &std::path::Path) -> Result<(Uuid, String, u64), WebError> {
+        self.store_browser_file(target, from, path.file_name().and_then(|name| name.to_str()).unwrap_or("file"), path)
+    }
+
+    pub fn deliver_handoff(&self, target: Uuid, from: Uuid, json: &str) -> Result<(), WebError> {
+        self.check_browser_permission(target, |permissions| permissions.handoff, "Handoff is not allowed for this browser.")?;
+        let value: Value = serde_json::from_str(json).map_err(|_| WebError::InvalidArgument("The handoff message is not JSON.".into()))?;
+        let url = value.get("url").and_then(Value::as_str).filter(|url| !url.is_empty()).map(str::to_string);
+        let text = value.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
+        if url.is_none() && text.is_none() {
+            return Err(WebError::InvalidArgument("The handoff message is empty.".into()));
+        }
+        let _ = self.state.events.send(ServerEvent::Handoff { target, device_id: from, url, text });
+        Ok(())
+    }
+
+    pub fn deliver_feature(&self, target: Uuid, from: Uuid, feature: &str, json: &str) -> Result<(), WebError> {
+        match feature {
+            // Notifications travel only from a phone to the computer and the browser; never from the computer.
+            "handoff" => self.deliver_handoff(target, from, json),
+            _ => Err(WebError::InvalidArgument("That feature is not available in a browser.".into())),
+        }
+    }
+
+    /// Forwards a phone notification the desktop app received outside the core (an iPhone's ANCS
+    /// notification on Windows and Linux) to browsers that allow notifications. The app has already
+    /// checked the device's permission; the policy check keeps a turned-off device from reaching them.
+    pub fn publish_phone_notification(&self, device_id: Uuid, json: &str) -> Result<(), WebError> {
+        if json.is_empty() || json.len() > MAX_WEB_NOTIFICATION {
+            return Err(WebError::InvalidArgument("The phone notification is empty or too large.".into()));
+        }
+        serde_json::from_str::<Value>(json).map_err(|_| WebError::InvalidArgument("The phone notification is not JSON.".into()))?;
+        if device_id != Uuid::nil() && !self.state.allows(WebPolicyKind::Notifications, device_id) {
+            return Ok(());
+        }
+        let _ = self.state.events.send(ServerEvent::Notification {
+            target: None,
+            device_id,
+            json: json.to_string(),
+        });
+        Ok(())
+    }
+
+    /// Stores and broadcasts the controlled computer's latest volume and mute state. The app reports it
+    /// after a command or state request through `nexus_send_feature` to its own id. Only device-control
+    /// state is accepted; anything else is ignored by the caller.
+    pub fn publish_device_state(&self, json: &str) -> Result<(), WebError> {
+        let value: Value = serde_json::from_str(json).map_err(|_| WebError::InvalidArgument("The device state is not JSON.".into()))?;
+        let feature = value.get("feature").and_then(Value::as_str).unwrap_or("");
+        let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
+        if !matches!(feature, "device-control" | "media-control") || kind != "state" {
+            return Err(WebError::InvalidArgument("That feature message is not a device state.".into()));
+        }
+        let snapshot = DeviceStateSnapshot {
+            volume: value.get("volume").and_then(Value::as_f64).map(|volume| volume.clamp(0.0, 1.0)),
+            muted: value.get("muted").and_then(Value::as_bool),
+            actions: value.get("actions")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(Value::as_str).map(|action| action.chars().take(32).collect()).collect())
+                .unwrap_or_default(),
+        };
+        *self.state.device_state.lock().unwrap_or_else(PoisonError::into_inner) = Some(snapshot.clone());
+        let _ = self.state.events.send(ServerEvent::DeviceState { volume: snapshot.volume, muted: snapshot.muted, actions: snapshot.actions });
+        Ok(())
+    }
+
+    pub fn command_browser(&self, target: Uuid, action: &str, json: &str) -> Result<(), WebError> {
+        if !self.is_browser(target) {
+            return Err(WebError::InvalidArgument("Unknown browser.".into()));
+        }
+        let action: String = action.chars().filter(|character| character.is_ascii_alphanumeric() || *character == '-' || *character == '_').take(32).collect();
+        if action.is_empty() {
+            return Err(WebError::InvalidArgument("The command is empty.".into()));
+        }
+        let safe: String = json.chars().filter(|character| !character.is_control()).take(2048).collect();
+        let _ = self.state.events.send(ServerEvent::Command { target, action, json: safe });
+        Ok(())
+    }
+
     pub fn stop(&mut self) {
         self.state.stop_all_browser_actions();
         if let Some(daemon) = self.mdns.take() {
@@ -802,6 +1061,15 @@ impl WebServer {
         for path in images.values() {
             let _ = std::fs::remove_file(path);
         }
+        // Files sent to browsers belong to this run only.
+        let files = std::mem::take(&mut *self.state.browser_files.lock().unwrap_or_else(PoisonError::into_inner));
+        for offer in files.values() {
+            if let Some(parent) = offer.path.parent() {
+                let _ = std::fs::remove_dir_all(parent);
+            }
+        }
+        let inbox = self.state.config.data_dir.join("web").join("inbox");
+        let _ = std::fs::remove_dir_all(inbox);
     }
 }
 
@@ -834,9 +1102,11 @@ fn app_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/files/devices", get(file_devices))
         .route("/api/v1/files/{id}/cancel", post(cancel_transfer))
         .route("/api/v1/files/received/{id}", get(download_received))
+        .route("/api/v1/files/inbox/{id}", get(download_browser_file))
         .route("/api/v1/devices", get(trusted_devices))
         .route("/api/v1/browsers", get(web_browsers))
         .route("/api/v1/device/command", post(device_command))
+        .route("/api/v1/device/state", get(device_state).post(request_device_state))
         .route("/api/v1/notifications/reply", post(reply_notification))
         .route("/api/v1/media/devices", get(media_devices))
         .route("/api/v1/media/open", post(media_open))
@@ -1082,8 +1352,9 @@ fn clipboard_allowed(state: &Arc<AppState>, device_id: Uuid) -> bool {
     permission_allowed(state, device_id, |permissions| permissions.clipboard)
 }
 
-/// The host first, then every trusted device. Both the clipboard and the file pages pick from it.
-async fn devices_payload(state: &Arc<AppState>) -> Result<Value, Response> {
+/// The host first, then every trusted device and every paired browser. Both the clipboard and the file
+/// pages pick from it; a browser is a target too, so a browser can receive from this computer or another browser.
+async fn devices_payload(state: &Arc<AppState>, current: Option<Uuid>) -> Result<Value, Response> {
     // The computer running the server is a target too: text or files sent to it stay on it.
     let mut list = vec![json!({
         "deviceId": state.config.device_id,
@@ -1098,6 +1369,17 @@ async fn devices_payload(state: &Arc<AppState>) -> Result<Value, Response> {
         list.extend(devices.into_iter()
             .filter(|record| record.state == TrustState::Trusted)
             .map(|record| json!({ "deviceId": record.device_id, "name": record.name, "platform": record.platform, "host": false })));
+    }
+    let browsers = state.store.lock().unwrap_or_else(PoisonError::into_inner).list();
+    for browser in browsers {
+        list.push(json!({
+            "deviceId": browser.device_id,
+            "name": browser.name,
+            "platform": "web",
+            "host": false,
+            "browser": true,
+            "current": current == Some(browser.device_id),
+        }));
     }
     Ok(json!({ "devices": list }))
 }
@@ -1128,7 +1410,7 @@ async fn clipboard_devices(State(state): State<Arc<AppState>>, headers: HeaderMa
     if !clipboard_allowed(&state, browser.device_id) {
         return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow the clipboard for this browser.").into_response();
     }
-    match devices_payload(&state).await {
+    match devices_payload(&state, Some(browser.device_id)).await {
         Ok(value) => Json(value).into_response(),
         Err(response) => response,
     }
@@ -1141,7 +1423,7 @@ async fn file_devices(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
     if !permission_allowed(&state, browser.device_id, |permissions| permissions.files) {
         return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow file transfer for this browser.").into_response();
     }
-    match devices_payload(&state).await {
+    match devices_payload(&state, Some(browser.device_id)).await {
         Ok(value) => Json(value).into_response(),
         Err(response) => response,
     }
@@ -1154,7 +1436,7 @@ async fn trusted_devices(State(state): State<Arc<AppState>>, headers: HeaderMap)
     if !permission_allowed(&state, browser.device_id, |permissions| permissions.device_info) {
         return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not share device information with this browser.").into_response();
     }
-    match devices_payload(&state).await {
+    match devices_payload(&state, Some(browser.device_id)).await {
         Ok(value) => Json(value).into_response(),
         Err(response) => response,
     }
@@ -1178,6 +1460,19 @@ async fn send_clipboard(State(state): State<Arc<AppState>>, headers: HeaderMap, 
         return api_error(StatusCode::BAD_REQUEST, "clipboard", "The clipboard text is empty or too long.").into_response();
     }
     let device = request.device_id;
+    if state.store.lock().unwrap_or_else(PoisonError::into_inner).browser(device).is_some() {
+        let target = state.store.lock().unwrap_or_else(PoisonError::into_inner).browser(device).unwrap();
+        if !target.permissions.clipboard {
+            return api_error(StatusCode::FORBIDDEN, "permission", "The clipboard is not allowed for that browser.").into_response();
+        }
+        let _ = state.events.send(ServerEvent::Clipboard {
+            target: Some(device),
+            device_id: browser.device_id,
+            text: Some(request.text.clone()),
+            bytes: request.text.len(),
+        });
+        return StatusCode::NO_CONTENT.into_response();
+    }
     if !state.allows(WebPolicyKind::Clipboard, device) {
         return api_error(StatusCode::FORBIDDEN, "permission", "The clipboard is turned off for this device.").into_response();
     }
@@ -1433,6 +1728,45 @@ async fn finish_upload(State(state): State<Arc<AppState>>, headers: HeaderMap, P
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, "file", "The upload could not be read.").into_response();
         }
     };
+    let browser_target = state.store.lock().unwrap_or_else(PoisonError::into_inner).browser(meta.device);
+    if let Some(target) = browser_target {
+        if !target.permissions.files {
+            let _ = tokio::fs::remove_dir_all(&folder).await;
+            return api_error(StatusCode::FORBIDDEN, "permission", "Files are not allowed for that browser.").into_response();
+        }
+        let id = Uuid::new_v4();
+        let destination_dir = state.config.data_dir.join("web").join("inbox").join(id.to_string());
+        if let Err(error) = tokio::fs::create_dir_all(&destination_dir).await {
+            let _ = tokio::fs::remove_dir_all(&folder).await;
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "file", &error.to_string()).into_response();
+        }
+        let destination = destination_dir.join(&meta.name);
+        let moved = tokio::fs::copy(&staged, &destination).await;
+        let _ = tokio::fs::remove_dir_all(&folder).await;
+        if let Err(error) = moved {
+            let _ = tokio::fs::remove_dir_all(&destination_dir).await;
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "file", &error.to_string()).into_response();
+        }
+        {
+            let mut files = state.browser_files.lock().unwrap_or_else(PoisonError::into_inner);
+            while files.len() >= MAX_RECEIVED_OFFERS {
+                let Some(oldest) = files.keys().next().copied() else { break };
+                if let Some(old) = files.remove(&oldest) {
+                    if let Some(parent) = old.path.parent() {
+                        let _ = std::fs::remove_dir_all(parent);
+                    }
+                }
+            }
+            files.insert(id, BrowserFileOffer { path: destination, name: meta.name.clone(), bytes: length, device_id: meta.device });
+        }
+        let _ = state.events.send(ServerEvent::BrowserFile { target: meta.device, device_id: browser.device_id, id, name: meta.name.clone(), bytes: length });
+        return Json(json!({
+            "transferId": id,
+            "name": meta.name,
+            "bytes": length,
+            "sha256": sha256,
+        })).into_response();
+    }
     if meta.device == state.config.device_id {
         let Some(save_dir) = state.config.save_dir.clone() else {
             let _ = tokio::fs::remove_dir_all(&folder).await;
@@ -1678,7 +2012,7 @@ async fn handoff_devices(State(state): State<Arc<AppState>>, headers: HeaderMap)
     if !permission_allowed(&state, browser.device_id, |permissions| permissions.handoff) {
         return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow Handoff for this browser.").into_response();
     }
-    match devices_payload(&state).await {
+    match devices_payload(&state, Some(browser.device_id)).await {
         Ok(value) => Json(value).into_response(),
         Err(response) => response,
     }
@@ -1697,6 +2031,16 @@ async fn handoff(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(re
         return api_error(StatusCode::BAD_REQUEST, "handoff", "Send a web, mail, phone, or message link, or a short text.").into_response();
     };
     let json = payload.to_string();
+    if state.store.lock().unwrap_or_else(PoisonError::into_inner).browser(request.device_id).is_some() {
+        let target = state.store.lock().unwrap_or_else(PoisonError::into_inner).browser(request.device_id).unwrap();
+        if !target.permissions.handoff {
+            return api_error(StatusCode::FORBIDDEN, "permission", "Handoff is not allowed for that browser.").into_response();
+        }
+        let url = payload.get("url").and_then(Value::as_str).map(str::to_string);
+        let text = payload.get("text").and_then(Value::as_str).map(str::to_string);
+        let _ = state.events.send(ServerEvent::Handoff { target: request.device_id, device_id: browser.device_id, url, text });
+        return StatusCode::NO_CONTENT.into_response();
+    }
     if request.device_id == state.config.device_id {
         let Some(send) = state.host_feature.clone() else {
             return api_error(StatusCode::SERVICE_UNAVAILABLE, "core", "Nexus is not ready.").into_response();
@@ -1804,6 +2148,35 @@ async fn download_received(State(state): State<Arc<AppState>>, headers: HeaderMa
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+async fn download_browser_file(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Response {
+    let Some(browser) = authenticate_headers(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "session", "The session has expired.").into_response();
+    };
+    if !permission_allowed(&state, browser.device_id, |permissions| permissions.files) {
+        return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow file transfer for this browser.").into_response();
+    }
+    let Some(offer) = state.browser_files.lock().unwrap_or_else(PoisonError::into_inner).get(&id).cloned() else {
+        return api_error(StatusCode::NOT_FOUND, "file", "That file is no longer offered.").into_response();
+    };
+    if offer.device_id != browser.device_id {
+        return api_error(StatusCode::FORBIDDEN, "file", "That file belongs to another browser.").into_response();
+    }
+    let Ok(file) = tokio::fs::File::open(&offer.path).await else {
+        return api_error(StatusCode::NOT_FOUND, "file", "That file is gone.").into_response();
+    };
+    let safe: String = offer.name.chars()
+        .map(|character| if character.is_ascii_graphic() && character != '"' && character != '\\' { character } else { '_' })
+        .collect();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime_guess::from_path(&offer.path).first_or_octet_stream().as_ref())
+        .header(header::CONTENT_LENGTH, offer.bytes)
+        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe}\""))
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(file_body(file))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 #[derive(Debug, Deserialize)]
 struct DeviceTarget {
     device: Uuid,
@@ -1824,6 +2197,33 @@ async fn send_clipboard_image(State(state): State<Arc<AppState>>, headers: Heade
     }
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return api_error(StatusCode::BAD_REQUEST, "image", "The image is not a PNG.").into_response();
+    }
+    if state.store.lock().unwrap_or_else(PoisonError::into_inner).browser(query.device).is_some() {
+        let target = state.store.lock().unwrap_or_else(PoisonError::into_inner).browser(query.device).unwrap();
+        if !target.permissions.clipboard {
+            return api_error(StatusCode::FORBIDDEN, "permission", "The clipboard is not allowed for that browser.").into_response();
+        }
+        let folder = state.config.data_dir.join("web").join("clipboard-in");
+        if let Err(error) = tokio::fs::create_dir_all(&folder).await {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "clipboard", &error.to_string()).into_response();
+        }
+        let id = Uuid::new_v4();
+        let path = folder.join(id.to_string());
+        if let Err(error) = tokio::fs::write(&path, &bytes).await {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "clipboard", &error.to_string()).into_response();
+        }
+        {
+            let mut images = state.received_images.lock().unwrap_or_else(PoisonError::into_inner);
+            while images.len() >= MAX_RECEIVED_IMAGES {
+                let Some(oldest) = images.keys().next().copied() else { break };
+                if let Some(old) = images.remove(&oldest) {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
+            images.insert(id, path);
+        }
+        let _ = state.events.send(ServerEvent::ClipboardImage { target: Some(query.device), device_id: browser.device_id, id, bytes: bytes.len() as u64 });
+        return StatusCode::NO_CONTENT.into_response();
     }
     if !state.allows(WebPolicyKind::Clipboard, query.device) {
         return api_error(StatusCode::FORBIDDEN, "permission", "The clipboard is turned off for this device.").into_response();
@@ -1878,6 +2278,35 @@ const MEDIA_ACTIONS: &[&str] = &["play-pause", "next", "previous"];
 struct DeviceCommand {
     action: String,
     value: Option<f64>,
+}
+
+async fn device_state(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let Some(browser) = authenticate_headers(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "session", "The session has expired.").into_response();
+    };
+    if !permission_allowed(&state, browser.device_id, |permissions| permissions.device_control) {
+        return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow device control for this browser.").into_response();
+    }
+    let snapshot = state.device_state.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default();
+    Json(snapshot.to_json()).into_response()
+}
+
+/// Asks the app to re-read this computer's volume and mute state. The answer arrives as a `device-state` event.
+async fn request_device_state(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let Some(browser) = authenticate_headers(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "session", "The session has expired.").into_response();
+    };
+    if !permission_allowed(&state, browser.device_id, |permissions| permissions.device_control) {
+        return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow device control for this browser.").into_response();
+    }
+    let Some(send) = state.host_feature.clone() else {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "core", "Nexus is not ready.").into_response();
+    };
+    let json = json!({ "feature": "device-control", "kind": "state-request" }).to_string();
+    match tokio::task::spawn_blocking(move || send("device-control", &json)).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "core", "Nexus is not ready.").into_response(),
+    }
 }
 
 async fn device_command(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(request): Json<DeviceCommand>) -> Response {
@@ -2052,11 +2481,21 @@ async fn media_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: W
                                         let ready = json!({"type": "media", "state": "ready", "sampleRate": 48000, "channels": 2, "sound": true}).to_string();
                                         let _ = socket.send(Message::Text(ready.into())).await;
                                     }
+                                    if let Some(mute) = value.get("mute").and_then(Value::as_bool) {
+                                        let muted = state.media.set_sound_mute(session_id, mute);
+                                        state.announce_sound_mute(muted);
+                                    }
                                 } else if sound_on {
                                     sound_on = false;
                                     let none = state.media.listen_sound(session_id, false);
-                                    if none && state.sound_notice.swap(false, Ordering::AcqRel) {
-                                        state.send_sound_event("stop");
+                                    if none {
+                                        state.sound_muted.store(false, Ordering::Release);
+                                        if state.sound_notice.swap(false, Ordering::AcqRel) {
+                                            state.send_sound_event("stop");
+                                        }
+                                    } else {
+                                        let muted = state.media.sound_muted();
+                                        state.announce_sound_mute(muted);
                                     }
                                 }
                             }
@@ -2164,8 +2603,14 @@ async fn media_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: W
     }
     if sound_on {
         let none = state.media.listen_sound(session_id, false);
-        if none && state.sound_notice.swap(false, Ordering::AcqRel) {
-            state.send_sound_event("stop");
+        if none {
+            state.sound_muted.store(false, Ordering::Release);
+            if state.sound_notice.swap(false, Ordering::AcqRel) {
+                state.send_sound_event("stop");
+            }
+        } else {
+            let muted = state.media.sound_muted();
+            state.announce_sound_mute(muted);
         }
     }
     state.media.unregister(session_id);
@@ -2222,7 +2667,12 @@ async fn screen_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: 
                                         let _ = socket.send(Message::Text(json!({"type": "error", "code": "permission", "message": "The screen and remote control are not allowed."}).to_string().into())).await;
                                         continue;
                                     }
-                                    let want_screen = value.get("screen").and_then(Value::as_bool).unwrap_or(true) && screen_allowed;
+                                    let wants_screen = value.get("screen").and_then(Value::as_bool).unwrap_or(true);
+                                    if wants_screen && !screen_allowed {
+                                        let _ = socket.send(Message::Text(json!({"type": "error", "code": "permission", "message": "Screen sharing is not allowed."}).to_string().into())).await;
+                                        continue;
+                                    }
+                                    let want_screen = wants_screen && screen_allowed;
                                     let want_input = value.get("input").and_then(Value::as_bool).unwrap_or(true) && input_allowed;
                                     if want_screen {
                                         let (width, height, fps) = normalized_quality(&value);
@@ -2232,7 +2682,8 @@ async fn screen_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: 
                                             session.active.store(true, Ordering::Release);
                                             state.screen_active.fetch_add(1, Ordering::AcqRel);
                                         }
-                                        let event = json!({"kind": "control", "action": "start", "width": width, "height": height, "fps": fps}).to_string();
+                                        let virtual_display = value.get("virtual").and_then(Value::as_bool).unwrap_or(false);
+                                        let event = json!({"kind": "control", "action": "start", "width": width, "height": height, "fps": fps, "virtual": virtual_display}).to_string();
                                         state.send_screen_event(&event);
                                         let _ = socket.send(Message::Text(json!({"type": "screen", "state": "started", "width": width, "height": height, "fps": fps}).to_string().into())).await;
                                     }
@@ -2489,7 +2940,8 @@ async fn event_loop(state: Arc<AppState>, browser: AuthenticatedBrowser, token: 
                         let _ = socket.send(Message::Close(None)).await;
                         break;
                     }
-                    Ok(ServerEvent::Clipboard { device_id, text, bytes }) => {
+                    Ok(ServerEvent::Clipboard { target, device_id, text, bytes }) => {
+                        if target.is_some_and(|target| target != id) { continue; }
                         // The permission is read now, so a browser that lost it stops receiving at once.
                         if permission_allowed(&state, id, |permissions| permissions.clipboard) {
                             let message = json!({
@@ -2511,7 +2963,8 @@ async fn event_loop(state: Arc<AppState>, browser: AuthenticatedBrowser, token: 
                             }
                         }
                     }
-                    Ok(ServerEvent::Notification { device_id, json: payload }) => {
+                    Ok(ServerEvent::Notification { target, device_id, json: payload }) => {
+                        if target.is_some_and(|target| target != id) { continue; }
                         if permission_allowed(&state, id, |permissions| permissions.notifications) {
                             let message = json!({
                                 "type": "event",
@@ -2523,7 +2976,8 @@ async fn event_loop(state: Arc<AppState>, browser: AuthenticatedBrowser, token: 
                             if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
                         }
                     }
-                    Ok(ServerEvent::ClipboardImage { device_id, id: image, bytes }) => {
+                    Ok(ServerEvent::ClipboardImage { target, device_id, id: image, bytes }) => {
+                        if target.is_some_and(|target| target != id) { continue; }
                         if permission_allowed(&state, id, |permissions| permissions.clipboard) {
                             let message = json!({
                                 "type": "event",
@@ -2574,6 +3028,39 @@ async fn event_loop(state: Arc<AppState>, browser: AuthenticatedBrowser, token: 
                             let message = json!({
                                 "type": "event", "kind": "media", "state": "video", "timestamp": timestamp_us,
                                 "keyframe": keyframe, "data": data, "at": unix_now(),
+                            });
+                            if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
+                        }
+                    }
+                    Ok(ServerEvent::BrowserFile { target, device_id, id: file, name, bytes }) if target == id => {
+                        if permission_allowed(&state, id, |permissions| permissions.files) {
+                            let message = json!({
+                                "type": "event", "kind": "file", "id": file,
+                                "deviceId": device_id, "name": name, "bytes": bytes, "at": unix_now(),
+                            });
+                            if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
+                        }
+                    }
+                    Ok(ServerEvent::Handoff { target, device_id, url, text }) if target == id => {
+                        if permission_allowed(&state, id, |permissions| permissions.handoff) {
+                            let message = json!({
+                                "type": "event", "kind": "handoff", "deviceId": device_id,
+                                "url": url, "text": text, "at": unix_now(),
+                            });
+                            if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
+                        }
+                    }
+                    Ok(ServerEvent::Command { target, action, json: payload }) if target == id => {
+                        let message = json!({
+                            "type": "event", "kind": "command", "action": action, "json": payload, "at": unix_now(),
+                        });
+                        if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
+                    }
+                    Ok(ServerEvent::DeviceState { volume, muted, actions }) => {
+                        if permission_allowed(&state, id, |permissions| permissions.device_control) {
+                            let message = json!({
+                                "type": "event", "kind": "device-state",
+                                "volume": volume, "muted": muted, "actions": actions, "at": unix_now(),
                             });
                             if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
                         }
@@ -2641,6 +3128,9 @@ fn sections_for(permissions: &Permissions) -> Vec<&'static str> {
     }
     if permissions.remote_input {
         sections.push("remote");
+    }
+    if permissions.device_control {
+        sections.push("control");
     }
     sections.push("settings");
     sections
@@ -2961,7 +3451,7 @@ mod tests {
             feature: "notifications".into(),
             json: r#"{"kind":"post","id":"n1","title":"Hi","body":"There"}"#.into(),
         }).unwrap() {
-            ServerEvent::Notification { device_id, json } => {
+            ServerEvent::Notification { device_id, json, .. } => {
                 assert_eq!(device_id, id);
                 assert!(json.contains("\"title\":\"Hi\""));
             }
@@ -2982,6 +3472,8 @@ mod tests {
         assert_eq!(sections_for(&permissions), vec!["overview", "devices", "clipboard", "settings"]);
         permissions.handoff = true;
         assert_eq!(sections_for(&permissions), vec!["overview", "devices", "clipboard", "handoff", "settings"]);
+        permissions.device_control = true;
+        assert_eq!(sections_for(&permissions), vec!["overview", "devices", "clipboard", "handoff", "control", "settings"]);
     }
 
     #[test]
@@ -3246,6 +3738,13 @@ mod tests {
                 }
             }
             assert!(got_sound, "sound block reaches the browser");
+            // Muting the computer at its source reaches the app and can be undone.
+            media.send(WsMessage::Text(r#"{"type":"media","action":"sound","start":true,"mute":true}"#.into())).await.unwrap();
+            let (kind, action) = tokio::time::timeout(Duration::from_secs(2), events_rx.recv()).await.unwrap().unwrap();
+            assert_eq!((kind.as_str(), action.as_str()), ("sound", "mute"));
+            media.send(WsMessage::Text(r#"{"type":"media","action":"sound","start":true,"mute":false}"#.into())).await.unwrap();
+            let (kind, action) = tokio::time::timeout(Duration::from_secs(2), events_rx.recv()).await.unwrap().unwrap();
+            assert_eq!((kind.as_str(), action.as_str()), ("sound", "unmute"));
             media.send(WsMessage::Text(r#"{"type":"media","action":"sound","start":false}"#.into())).await.unwrap();
             let (kind, action) = tokio::time::timeout(Duration::from_secs(2), events_rx.recv()).await.unwrap().unwrap();
             assert_eq!((kind.as_str(), action.as_str()), ("sound", "stop"));
@@ -3273,6 +3772,103 @@ mod tests {
             }
             assert!(stopped, "closing the socket stops the browser source");
             let _ = audio_packet.drain(..);
+        });
+        drop(runtime);
+        server_stop(server);
+        std::fs::remove_dir_all(&dir).unwrap();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        nexus_core::discard_device_key(&format!("web-ca-{device_id}"));
+    }
+
+    #[test]
+    fn browser_device_receives_deliveries_and_is_a_target() {
+        let dir = std::env::temp_dir().join(format!("nexus-web-deliver-{}", Uuid::new_v4()));
+        let device_id = Uuid::new_v4();
+        let mut config = WebConfig::new(dir.clone(), device_id, "Test Mac".into(), "macos".into());
+        config.bind = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        config.https_port = 0;
+        config.bootstrap_port = 0;
+        config.advertise = false;
+        let server = WebServer::start(config).unwrap();
+        let status = server.status();
+        let port = status.https_port;
+        let base = format!("https://127.0.0.1:{port}");
+        let certificate = server.certificate_der();
+        let runtime = Runtime::new().unwrap();
+        runtime.block_on(async {
+            let client = reqwest::Client::builder().add_root_certificate(reqwest::Certificate::from_der(&certificate).unwrap()).cookie_store(true).build().unwrap();
+            let paired = client.post(format!("{base}/api/v1/pair"))
+                .header(header::ORIGIN, base.as_str())
+                .json(&json!({"code": status.pairing_code, "name": "iPad"})).send().await.unwrap();
+            let cookie = paired.headers().get_all(header::SET_COOKIE).iter().filter_map(|value| value.to_str().ok()).filter_map(|value| value.split(';').next()).collect::<Vec<_>>().join("; ");
+            let paired = paired.json::<Value>().await.unwrap();
+            let id: Uuid = paired["browser"]["deviceId"].as_str().unwrap().parse().unwrap();
+            server.set_permission(id, "clipboard", true).unwrap();
+            server.set_permission(id, "files", true).unwrap();
+            server.set_permission(id, "handoff", true).unwrap();
+            let devices = client.get(format!("{base}/api/v1/clipboard/devices"))
+                .header(header::ORIGIN, base.as_str()).send().await.unwrap().json::<Value>().await.unwrap();
+            assert!(devices["devices"].as_array().unwrap().iter().any(|item| item["deviceId"] == id.to_string() && item["browser"] == true));
+            let mut events = connect_wss(port, "/api/v1/events", &cookie, &base, &certificate).await.unwrap();
+            // The initial state arrives first, then deliveries targeted at this browser.
+            let _ = tokio::time::timeout(Duration::from_secs(2), events.next()).await.unwrap().unwrap().unwrap();
+            assert!(server.status().browsers.iter().any(|browser| browser.device_id == id && browser.connected), "an open events socket marks the browser connected");
+            server.deliver_clipboard(id, device_id, "hello browser").unwrap();
+            let mut received = Value::Null;
+            for _ in 0..8 {
+                let message = tokio::time::timeout(Duration::from_secs(2), events.next()).await.expect("clipboard timeout").expect("socket closed").expect("socket error");
+                if let WsMessage::Text(text) = message {
+                    let value: Value = serde_json::from_str(&text).unwrap();
+                    if value["kind"] == "clipboard" { received = value; break; }
+                }
+            }
+            assert_eq!(received["kind"], "clipboard", "clipboard delivery");
+            assert_eq!(received["text"], "hello browser");
+            assert_eq!(received["deviceId"], device_id.to_string());
+            let source = dir.join("source.txt");
+            std::fs::write(&source, b"file for browser").unwrap();
+            let (file_id, sha, bytes) = server.deliver_file(id, device_id, &source).unwrap();
+            assert_eq!(bytes, 16);
+            assert_eq!(sha.len(), 64);
+            let mut received = Value::Null;
+            for _ in 0..8 {
+                let message = tokio::time::timeout(Duration::from_secs(2), events.next()).await.expect("file timeout").expect("socket closed").expect("socket error");
+                if let WsMessage::Text(text) = message {
+                    let value: Value = serde_json::from_str(&text).unwrap();
+                    if value["kind"] == "file" { received = value; break; }
+                }
+            }
+            assert_eq!(received["kind"], "file", "file delivery");
+            assert_eq!(received["id"], file_id.to_string());
+            assert_eq!(received["name"], "source.txt");
+            let download = client.get(format!("{base}/api/v1/files/inbox/{file_id}"))
+                .header(header::ORIGIN, base.as_str()).send().await.unwrap();
+            assert_eq!(download.status(), StatusCode::OK);
+            assert_eq!(download.bytes().await.unwrap().as_ref(), b"file for browser");
+            server.set_permission(id, "notifications", true).unwrap();
+            assert!(server.deliver_feature(id, device_id, "notifications", r#"{"kind":"post","id":"from-computer"}"#).is_err());
+            server.publish_phone_notification(device_id, r#"{"feature":"notifications","kind":"post","id":"ancs-1","app":"Messages","title":"Hello","body":"From iPhone","time":1,"reply":false}"#).unwrap();
+            let mut notification = Value::Null;
+            for _ in 0..8 {
+                let message = tokio::time::timeout(Duration::from_secs(2), events.next()).await.expect("notification timeout").expect("socket closed").expect("socket error");
+                if let WsMessage::Text(text) = message {
+                    let value: Value = serde_json::from_str(&text).unwrap();
+                    if value["kind"] == "notification" { notification = value; break; }
+                }
+            }
+            assert_eq!(notification["deviceId"], device_id.to_string());
+            assert!(notification["json"].as_str().unwrap().contains("ancs-1"));
+            server.deliver_handoff(id, device_id, r#"{"feature":"handoff","kind":"open","url":"https://example.com"}"#).unwrap();
+            let mut received = Value::Null;
+            for _ in 0..8 {
+                let message = tokio::time::timeout(Duration::from_secs(2), events.next()).await.expect("handoff timeout").expect("socket closed").expect("socket error");
+                if let WsMessage::Text(text) = message {
+                    let value: Value = serde_json::from_str(&text).unwrap();
+                    if value["kind"] == "handoff" { received = value; break; }
+                }
+            }
+            assert_eq!(received["kind"], "handoff", "handoff delivery");
+            assert_eq!(received["url"], "https://example.com");
         });
         drop(runtime);
         server_stop(server);
@@ -3438,6 +4034,20 @@ mod tests {
                 let volume: Value = serde_json::from_str(&sent_commands[1].1).unwrap();
                 assert_eq!(volume["value"], 0.5);
             }
+            // The Control page reads and refreshes the computer's real volume state.
+            let initial_state = client.get(format!("{base}/api/v1/device/state")).send().await.unwrap();
+            assert_eq!(initial_state.status(), StatusCode::OK);
+            assert_eq!(initial_state.json::<Value>().await.unwrap()["volume"], Value::Null);
+            let request_state = client.post(format!("{base}/api/v1/device/state"))
+                .header(header::ORIGIN, base.as_str()).send().await.unwrap();
+            assert_eq!(request_state.status(), StatusCode::NO_CONTENT);
+            assert_eq!(commands.lock().unwrap().len(), 3);
+            assert_eq!(serde_json::from_str::<Value>(&commands.lock().unwrap()[2].1).unwrap()["kind"], "state-request");
+            server.publish_device_state(r#"{"feature":"device-control","kind":"state","volume":0.35,"muted":true,"actions":["lock","mute"]}"#).unwrap();
+            let refreshed = client.get(format!("{base}/api/v1/device/state")).send().await.unwrap().json::<Value>().await.unwrap();
+            assert_eq!(refreshed["volume"], 0.35);
+            assert_eq!(refreshed["muted"], true);
+            assert_eq!(refreshed["actions"][0], "lock");
             server.set_permission(id, "files", true).unwrap();
             // A file goes up in slices; asking again continues at the saved offset.
             let created = client.post(format!("{base}/api/v1/uploads"))

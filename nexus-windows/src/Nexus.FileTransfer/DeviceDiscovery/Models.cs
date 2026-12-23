@@ -35,6 +35,7 @@ public sealed class NearbyDevice
         DevicePlatform.Macos => "\uE7F8",
         DevicePlatform.Windows => "\uE977",
         DevicePlatform.Linux => "\uE7F4",
+        DevicePlatform.Web => "\uE774",
         _ => "\uE8EA",
     };
 
@@ -57,6 +58,7 @@ public sealed class NearbyDevice
         DevicePlatform.Linux => "Linux",
         DevicePlatform.Ios => "iOS",
         DevicePlatform.Android => "Android",
+        DevicePlatform.Web => "Web",
         _ => platform.ToWire(),
     };
 

@@ -122,9 +122,9 @@ int mouseButton(int button) {
 }
 
 WebRuntime::WebRuntime(Session* session, MicrophonePush pushMicrophone, MicrophoneReset resetMicrophone,
-    SoundStart startSound, SoundStop stopSound, QObject* parent)
+    SoundStart startSound, SoundMute muteSound, SoundStop stopSound, QObject* parent)
     : QObject(parent), session_(session), pushMicrophone_(std::move(pushMicrophone)), resetMicrophone_(std::move(resetMicrophone)),
-      startSound_(std::move(startSound)), stopSound_(std::move(stopSound)) {
+      startSound_(std::move(startSound)), muteSound_(std::move(muteSound)), stopSound_(std::move(stopSound)) {
     portal_ = new DesktopPortal(session_->dataDir() + "/web-portal-token.txt", this);
     connect(portal_, &DesktopPortal::closed, this, &WebRuntime::portalClosed);
     connect(session_, &Session::webScreen, this, &WebRuntime::screenEvent);
@@ -176,7 +176,7 @@ void WebRuntime::screenEvent(const QString& json) {
         int height = value.value("height").toInt(1080);
         int fps = value.value("fps").toInt(60);
         const auto size = quality(width, height, fps);
-        startScreen(std::get<0>(size), std::get<1>(size), std::get<2>(size));
+        startScreen(std::get<0>(size), std::get<1>(size), std::get<2>(size), value.value("virtual").toBool(false));
     } else if (action == "stop") {
         stopScreen();
     } else if (action == "keyframe" || action == "refresh") {
@@ -187,7 +187,11 @@ void WebRuntime::screenEvent(const QString& json) {
         int fps = value.value("fps").toInt(screenFps_);
         const auto size = quality(width, height, fps);
         if (!screenActive_) {
-            startScreen(std::get<0>(size), std::get<1>(size), std::get<2>(size));
+            startScreen(std::get<0>(size), std::get<1>(size), std::get<2>(size), screenVirtual_);
+            return;
+        }
+        if (screenVirtual_) {
+            startScreen(std::get<0>(size), std::get<1>(size), std::get<2>(size), true);
             return;
         }
         std::lock_guard<std::mutex> guard(screenLock_);
@@ -201,6 +205,9 @@ void WebRuntime::screenEvent(const QString& json) {
 }
 
 void WebRuntime::adaptScreen(const QJsonObject& message) {
+    if (screenVirtual_) {
+        return;
+    }
     const int dropped = message.value("dropped").toInt();
     const double latency = message.value("latencyMs").toDouble();
     const int queue = message.value("queue").toInt();
@@ -223,8 +230,9 @@ void WebRuntime::adaptScreen(const QJsonObject& message) {
     keyframeWanted_.store(true);
 }
 
-void WebRuntime::startScreen(int width, int height, int fps) {
+void WebRuntime::startScreen(int width, int height, int fps, bool virtualDisplay) {
     stopScreen();
+    screenVirtual_ = virtualDisplay;
     {
         std::lock_guard<std::mutex> guard(screenLock_);
         screenWidth_ = width;
@@ -245,19 +253,24 @@ void WebRuntime::openScreenPortal() {
         }
         if (!ok) {
             if (auto* core = session_->core()) {
-                core->webReportError("no_screen_recording", error.toStdString());
+                core->webReportError(screenVirtual_ ? "core" : "no_screen_recording", error.toStdString());
             }
             return;
         }
         bindScreenStream();
     };
-    // Always the real primary monitor: a virtual monitor would show an empty desktop.
-    portal_->start(true, done);
+    if (screenVirtual_) {
+        portal_->startVirtual(done);
+    } else {
+        portal_->start(true, done);
+    }
 }
 
 void WebRuntime::bindScreenStream() {
     const int fd = portal_->pipeWireFd();
-    if (fd < 0 || !stream_.open(fd, portal_->node(), screenFps_)) {
+    const int askWidth = screenVirtual_ ? screenWidth_ : 0;
+    const int askHeight = screenVirtual_ ? screenHeight_ : 0;
+    if (fd < 0 || !stream_.open(fd, portal_->node(), screenFps_, askWidth, askHeight)) {
         if (auto* core = session_->core()) {
             core->webReportError("core", "The screen stream could not open.");
         }
@@ -271,10 +284,12 @@ void WebRuntime::bindScreenStream() {
 
 void WebRuntime::stopScreen() {
     if (!screenActive_ && !screenStarting_) {
+        screenVirtual_ = false;
         return;
     }
     screenActive_ = false;
     screenStarting_ = false;
+    screenVirtual_ = false;
     screenRunning_.store(false);
     screenWake_.notify_all();
     if (screenThread_.joinable()) {
@@ -418,6 +433,9 @@ void WebRuntime::releaseInput() {
         portal_->key(key, false);
     }
     heldKeys_.clear();
+    for (const int key : {KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT, KEY_LEFTMETA}) {
+        portal_->key(key, false);
+    }
 }
 
 void WebRuntime::injectInput(const QJsonObject& message) {
@@ -439,7 +457,8 @@ void WebRuntime::injectInput(const QJsonObject& message) {
             portal_->button(button, down);
         } else if (action == "wheel") {
             const double delta = message.value("delta").toDouble();
-            portal_->scroll(0, delta * 10);
+            const double deltaX = message.value("deltaX").toDouble();
+            portal_->scroll(deltaX * 10, delta * 10);
         }
         pointerX_ = x;
         pointerY_ = y;
@@ -456,9 +475,25 @@ void WebRuntime::injectInput(const QJsonObject& message) {
             const int code = keyCode(message.value("code").toString());
             if (code == 0) return;
             const bool down = action == "down";
-            if (down) heldKeys_.insert(code);
-            else heldKeys_.erase(code);
-            portal_->key(code, down);
+            const QJsonArray modifiers = message.value("modifiers").toArray();
+            const auto pressModifiers = [&](bool pressed) {
+                for (const auto& entry : modifiers) {
+                    const QString name = entry.toString().toLower();
+                    if (name == "shift") portal_->key(KEY_LEFTSHIFT, pressed);
+                    else if (name == "control" || name == "ctrl") portal_->key(KEY_LEFTCTRL, pressed);
+                    else if (name == "alt" || name == "option") portal_->key(KEY_LEFTALT, pressed);
+                    else if (name == "cmd" || name == "command" || name == "meta") portal_->key(KEY_LEFTMETA, pressed);
+                }
+            };
+            if (down) {
+                pressModifiers(true);
+                heldKeys_.insert(code);
+                portal_->key(code, true);
+            } else {
+                portal_->key(code, false);
+                pressModifiers(false);
+                heldKeys_.erase(code);
+            }
         }
     }
 }
@@ -511,6 +546,10 @@ void WebRuntime::webMediaNotice(const NexusMediaC& event) {
 
 void WebRuntime::soundEvent(const QString& action) {
     if (closing_) {
+        return;
+    }
+    if (action == "mute" || action == "unmute") {
+        if (muteSound_) muteSound_(action == "mute");
         return;
     }
     if (action == "start") {

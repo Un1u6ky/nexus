@@ -203,6 +203,7 @@ public final class WebInputController: @unchecked Sendable {
     private var active = false
     private var heldButtons: Set<Int> = []
     private var heldKeys: Set<UInt16> = []
+    private var syntheticControl = false
     private var pointer = CGPoint(x: 0.5, y: 0.5)
     private var idleTimer: DispatchWorkItem?
     private var reportedTrust = false
@@ -271,7 +272,8 @@ public final class WebInputController: @unchecked Sendable {
                 injector.button(at: screen, button: button, down: pressed)
             case "wheel":
                 let delta = (value["delta"] as? NSNumber)?.doubleValue ?? 0
-                injector.scroll(deltaX: 0, deltaY: delta * 10)
+                let deltaX = (value["deltaX"] as? NSNumber)?.doubleValue ?? 0
+                injector.scroll(deltaX: deltaX * 10, deltaY: delta * 10)
             default:
                 break
             }
@@ -283,8 +285,32 @@ public final class WebInputController: @unchecked Sendable {
             case "down", "up":
                 guard let name = value["code"] as? String, let code = WebKeyMap.code(for: name) else { return }
                 let down = action == "down"
-                if down { heldKeys.insert(code) } else { heldKeys.remove(code) }
-                injector.key(code: code, down: down, flags: WebKeyMap.flags(modifiers))
+                let flags = WebKeyMap.flags(modifiers)
+                // Mission Control and Spaces listen for hardware arrow combinations: Control must be held
+                // for real and the arrow carries the secondary-function flag, as PhoneTrackpad does.
+                let arrowCodes: Set<UInt16> = [UInt16(kVK_LeftArrow), UInt16(kVK_RightArrow), UInt16(kVK_UpArrow), UInt16(kVK_DownArrow)]
+                if arrowCodes.contains(code), flags.contains(.maskControl) {
+                    var effective = flags
+                    effective.insert(.maskSecondaryFn)
+                    if down {
+                        if !heldKeys.contains(UInt16(kVK_Control)) && !syntheticControl {
+                            syntheticControl = true
+                            injector.key(code: UInt16(kVK_Control), down: true, flags: .maskControl)
+                        }
+                        heldKeys.insert(code)
+                        injector.key(code: code, down: true, flags: effective)
+                    } else {
+                        heldKeys.remove(code)
+                        injector.key(code: code, down: false, flags: effective)
+                        if syntheticControl {
+                            syntheticControl = false
+                            injector.key(code: UInt16(kVK_Control), down: false, flags: [])
+                        }
+                    }
+                } else {
+                    if down { heldKeys.insert(code) } else { heldKeys.remove(code) }
+                    injector.key(code: code, down: down, flags: flags)
+                }
             case "text":
                 guard let text = value["text"] as? String, !text.isEmpty else { return }
                 injector.text(text)
@@ -333,8 +359,12 @@ public final class WebInputController: @unchecked Sendable {
             for code in heldKeys {
                 injector.key(code: code, down: false, flags: [])
             }
+            if syntheticControl {
+                injector.key(code: UInt16(kVK_Control), down: false, flags: [])
+            }
         }
         heldButtons.removeAll()
         heldKeys.removeAll()
+        syntheticControl = false
     }
 }

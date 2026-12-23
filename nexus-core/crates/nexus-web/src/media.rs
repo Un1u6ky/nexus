@@ -142,7 +142,7 @@ pub struct MediaHub {
     next_id: AtomicU64,
     audio_blocks: AtomicU64,
     video_frames: AtomicU64,
-    sound_sessions: Mutex<std::collections::HashSet<u64>>,
+    sound_sessions: Mutex<HashMap<u64, bool>>,
 }
 
 impl Default for MediaHub {
@@ -152,7 +152,7 @@ impl Default for MediaHub {
             next_id: AtomicU64::new(1),
             audio_blocks: AtomicU64::new(0),
             video_frames: AtomicU64::new(0),
-            sound_sessions: Mutex::new(std::collections::HashSet::new()),
+            sound_sessions: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -184,7 +184,7 @@ impl MediaHub {
         let mut sound = self.sound_sessions.lock().unwrap_or_else(PoisonError::into_inner);
         if listen {
             let first = sound.is_empty();
-            sound.insert(id);
+            sound.entry(id).or_insert(false);
             if let Some(session) = self.sessions.lock().unwrap_or_else(PoisonError::into_inner).get(&id) {
                 session.sound.store(true, Ordering::Relaxed);
             }
@@ -198,11 +198,26 @@ impl MediaHub {
         }
     }
 
+    /// Remembers whether one listening session asked to mute the computer at its source.
+    /// Returns true when any remaining listener wants the computer muted.
+    pub fn set_sound_mute(&self, id: u64, mute: bool) -> bool {
+        let mut sound = self.sound_sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(value) = sound.get_mut(&id) {
+            *value = mute;
+        }
+        sound.values().any(|mute| *mute)
+    }
+
+    /// True when at least one listener asked to mute the computer at its source.
+    pub fn sound_muted(&self) -> bool {
+        self.sound_sessions.lock().unwrap_or_else(PoisonError::into_inner).values().any(|mute| *mute)
+    }
+
     /// Removes every sound listener on a permission loss or server stop. Returns true if there were any.
     pub fn clear_sound(&self) -> bool {
         let mut sound = self.sound_sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let had = !sound.is_empty();
-        for id in sound.drain() {
+        for id in sound.drain().map(|(id, _)| id) {
             if let Some(session) = self.sessions.lock().unwrap_or_else(PoisonError::into_inner).get(&id) {
                 session.sound.store(false, Ordering::Relaxed);
             }

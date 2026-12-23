@@ -252,6 +252,9 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
         [soundPage](std::function<void(std::uint64_t, const std::uint8_t*, std::size_t)> samples, std::function<void(QString)> failed) {
             if (soundPage != nullptr) soundPage->startWebSound(std::move(samples), std::move(failed));
         },
+        [soundPage](bool on) {
+            if (soundPage != nullptr) soundPage->setWebMute(on);
+        },
         [soundPage] {
             if (soundPage != nullptr) soundPage->stopWebSound();
         },

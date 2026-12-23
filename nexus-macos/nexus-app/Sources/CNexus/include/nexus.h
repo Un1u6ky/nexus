@@ -298,6 +298,11 @@ NexusResult nexus_web_sound_audio(NexusCore *core, uint64_t timestamp_us, const 
 NexusResult nexus_web_report_error(NexusCore *core, const char *code, const char *message);
 /* Stops the browser camera/microphone source and browser sound capture (native panel Stop button). */
 NexusResult nexus_web_stop_browser_media(NexusCore *core);
+/* A notification from a phone (iPhone ANCS on Windows and Linux; Android arrives through the core) for
+   Nexus Web browsers. json is the notifications feature envelope (post, dismiss, error); device is the
+   trusted phone's UUID or zero when unknown. A no-op when Nexus Web is off or the phone's notifications
+   are turned off for the browser. */
+NexusResult nexus_web_publish_phone_notification(NexusCore *core, const NexusUuid *device, const char *json);
 /* One feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature. Returns at once. */
 NexusResult nexus_send_feature(NexusCore *core, const NexusUuid *peer, const char *json);
 /* Waits for the open session to write a remote-input event. Call off the UI thread. */

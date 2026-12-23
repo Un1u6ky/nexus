@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ApiError, currentSession, disconnect, openSession, publicInfo, type ClipboardImageEvent, type ClipboardTextEvent, type MediaEvent, type NotificationEvent, type NotificationPost, type PublicInfo, type Section, type SessionState, type ShownNotification, type TransferEvent } from './lib/api';
+  import { ApiError, currentSession, disconnect, openSession, publicInfo, type ClipboardImageEvent, type ClipboardTextEvent, type CommandEvent, type DeviceState, type DeviceStateEvent, type HandoffEvent, type MediaEvent, type NotificationEvent, type NotificationPost, type PublicInfo, type Section, type SessionState, type ShownNotification, type SharedFileEvent, type TransferEvent } from './lib/api';
   import { systemLanguage, translate, type Language, type MessageKey } from './lib/i18n';
-  import { bootstrapUrlsKey, credentialKey, languageKey, notificationsKey, read, remove, serverUrlsKey, themeKey, transfersKey, write } from './lib/storage';
+  import { bootstrapUrlsKey, credentialKey, handoffHistoryKey, languageKey, notificationsKey, read, remove, serverUrlsKey, themeKey, transfersKey, write } from './lib/storage';
   import type { Theme } from './lib/theme';
   import Pairing from './lib/Pairing.svelte';
   import Overview from './lib/Overview.svelte';
@@ -14,6 +14,8 @@
   import Screen from './lib/Screen.svelte';
   import Remote from './lib/Remote.svelte';
   import Handoff from './lib/Handoff.svelte';
+  import Control from './lib/Control.svelte';
+  import Icon from './lib/Icon.svelte';
   import Settings from './lib/Settings.svelte';
 
   type Phase = 'loading' | 'pairing' | 'ready' | 'offline';
@@ -28,8 +30,11 @@
   let section: Section = 'overview';
   let clipboardEvents: ClipboardTextEvent[] = [];
   let clipboardImages: ClipboardImageEvent[] = [];
+  let fileEvents: SharedFileEvent[] = [];
+  let handoffEvents: HandoffEvent[] = [];
   let transferEvents: TransferEvent[] = loadTransfers();
   let lastMedia: MediaEvent | null = null;
+  let deviceState: DeviceState | null = null;
   let shownNotifications: ShownNotification[] = [];
   let notificationsEnabled = read(notificationsKey) === 'on';
   let notificationPermission: NotificationPermission = typeof Notification === 'undefined' ? 'denied' : Notification.permission;
@@ -78,8 +83,14 @@
   $: if (state && !state.permissions.media) lastMedia = null;
   $: if (state && !state.permissions.files) {
     transferEvents = [];
+    fileEvents = [];
     remove(transfersKey);
   }
+  $: if (state && !state.permissions.handoff) {
+    handoffEvents = [];
+    remove(handoffHistoryKey);
+  }
+  $: if (state && !state.permissions.deviceControl) deviceState = null;
   $: t = (key: MessageKey, values: Record<string, string> = {}) => translate(language, key, values);
   $: if (typeof document !== 'undefined') {
     document.documentElement.lang = language;
@@ -239,13 +250,16 @@
     socket.onmessage = (event) => {
       if (generation !== connectionGeneration || typeof event.data !== 'string') return;
       try {
-        const message = JSON.parse(event.data) as SessionState | ClipboardTextEvent | ClipboardImageEvent | TransferEvent | NotificationEvent | MediaEvent;
+        const message = JSON.parse(event.data) as SessionState | ClipboardTextEvent | ClipboardImageEvent | TransferEvent | NotificationEvent | MediaEvent | SharedFileEvent | HandoffEvent | CommandEvent | DeviceStateEvent;
         if (message.type === 'state') state = message;
         else if (message.type === 'event' && message.kind === 'clipboard') clipboardEvents = [message, ...clipboardEvents].slice(0, 50);
         else if (message.type === 'event' && message.kind === 'clipboard-image') clipboardImages = [message, ...clipboardImages].slice(0, 20);
         else if (message.type === 'event' && message.kind === 'transfer') { transferEvents = mergeTransfer(transferEvents, message); persistTransfers(); }
         else if (message.type === 'event' && message.kind === 'notification') receiveNotification(message);
         else if (message.type === 'event' && message.kind === 'media') lastMedia = message;
+        else if (message.type === 'event' && message.kind === 'file') fileEvents = [message, ...fileEvents.filter((item) => item.id !== message.id)].slice(0, 100);
+        else if (message.type === 'event' && message.kind === 'handoff') handoffEvents = [message, ...handoffEvents].slice(0, 50);
+        else if (message.type === 'event' && message.kind === 'device-state') deviceState = { volume: message.volume, muted: message.muted, actions: message.actions };
       } catch (_error) {
         // A non-JSON message carries no state and is ignored.
       }
@@ -313,8 +327,11 @@
     state = null;
     clipboardEvents = [];
     clipboardImages = [];
+    fileEvents = [];
+    handoffEvents = [];
     shownNotifications = [];
     lastMedia = null;
+    deviceState = null;
     phase = 'pairing';
   }
 
@@ -397,10 +414,6 @@
     write(transfersKey, JSON.stringify(transferEvents.filter((event) => event.state !== 'progress').slice(0, 50)));
   }
 
-  function navSymbol(item: Section): string {
-    return item === 'overview' ? '⌂' : item === 'devices' ? '◈' : item === 'files' ? '⇅' : item === 'clipboard' ? '⧉' : item === 'handoff' ? '⇒' : item === 'notifications' ? '◉' : item === 'media' ? '♪' : item === 'screen' ? '▣' : item === 'remote' ? '⌘' : '⚙';
-  }
-
   function changeLanguage(value: 'system' | Language) {
     languagePreference = value;
     write(languageKey, value);
@@ -465,8 +478,8 @@
       <div class="brand"><img src="/favicon.svg" alt="" /><strong>Nexus</strong></div>
       <nav aria-label="Nexus">
         {#each sections as item}
-          <button class:active={section === item} class="nav-item" on:click={() => section = item}>
-            <span class="nav-symbol" aria-hidden="true">{navSymbol(item)}</span>{t(item as MessageKey)}
+          <button class:active={section === item} class="nav-item" on:click={() => section = item} aria-current={section === item ? 'page' : undefined}>
+            <span class="nav-symbol"><Icon name={item} size={19} /></span><span>{t(item as MessageKey)}</span>
           </button>
         {/each}
       </nav>
@@ -477,19 +490,20 @@
       <main class="content">
         {#if section === 'overview'}<Overview {language} {state} {socketConnected} />
         {:else if section === 'devices'}<Devices {language} {state} {socketConnected} />
-        {:else if section === 'files'}<Files {language} events={transferEvents} />
+        {:else if section === 'files'}<Files {language} events={transferEvents} fileEvents={fileEvents} />
         {:else if section === 'clipboard'}<Clipboard {language} events={clipboardEvents} images={clipboardImages} />
-        {:else if section === 'handoff'}<Handoff {language} {standalone} />
+        {:else if section === 'handoff'}<Handoff {language} {standalone} events={handoffEvents} />
         {:else if section === 'notifications'}<Notifications {language} items={shownNotifications} enabled={notificationsEnabled} permission={notificationPermission} onToggle={toggleNotifications} />
         {:else if section === 'media'}<Media {language} event={lastMedia} />
-        {:else if section === 'screen'}<Screen {language} />
-        {:else if section === 'remote'}<Remote {language} />
+        {:else if section === 'screen'}<Screen {language} canControl={state.permissions.remoteInput} />
+        {:else if section === 'remote'}<Remote {language} platform={state.host.platform} />
+        {:else if section === 'control'}<Control {language} {deviceState} />
         {:else}<Settings {language} {languagePreference} {theme} {state} {info} installAvailable={!!installPrompt} {installing} {pwaReady} {standalone} {storagePersistent} onLanguage={changeLanguage} onTheme={changeTheme} onInstall={install} onDisconnect={disconnectHere} />{/if}
       </main>
     </div>
     <nav class="bottom-nav" aria-label="Nexus">
       {#each sections as item}
-        <button class:active={section === item} on:click={() => section = item}><span aria-hidden="true">{navSymbol(item)}</span>{t(item as MessageKey)}</button>
+        <button class:active={section === item} on:click={() => section = item} aria-current={section === item ? 'page' : undefined}><span class="nav-symbol"><Icon name={item} size={20} /></span><span>{t(item as MessageKey)}</span></button>
       {/each}
     </nav>
   </div>

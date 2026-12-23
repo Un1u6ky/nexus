@@ -466,6 +466,10 @@ void paintPlatform(QPainter& painter, const QString& platform, const QRectF& rec
     } else if (name == "ios") {
         painter.drawRoundedRect(g.r(7, 2.5, 10, 19), g.s(2.5), g.s(2.5));
         painter.drawLine(g.p(10.5, 18.5), g.p(13.5, 18.5));
+    } else if (name == "web") {
+        painter.drawEllipse(g.p(12, 12), g.s(8.5), g.s(8.5));
+        painter.drawEllipse(g.p(12, 12), g.s(4), g.s(8.5));
+        painter.drawLine(g.p(3.5, 12), g.p(20.5, 12));
     } else {
         painter.drawRoundedRect(g.r(3, 4, 18, 12), g.s(1.5), g.s(1.5));
         painter.drawLine(g.p(12, 16), g.p(12, 19.5));
@@ -481,6 +485,7 @@ QColor platformColor(const QString& platform) {
     if (name == "linux") return QColor(0xE9, 0x54, 0x20);
     if (name == "ios") return QColor(0x32, 0xAD, 0xE6);
     if (name == "android") return QColor(0x3D, 0xDC, 0x84);
+    if (name == "web") return QColor(0x30, 0x94, 0x98);
     return QColor(0x8E, 0x8E, 0x93);
 }
 

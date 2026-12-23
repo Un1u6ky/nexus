@@ -252,6 +252,7 @@ public sealed class MediaStreamingModel : IDisposable
     readonly string settingsFile;
     bool? wasMuted;
     bool muteHere;
+    bool webMute;
     /// True once the capture runs, so the switch can mute and unmute a stream that already plays.
     bool capturing;
     bool starting;
@@ -321,11 +322,19 @@ public sealed class MediaStreamingModel : IDisposable
         }
     }
 
-    /// Mutes this PC while its sound plays on the phone and the switch is on, and brings the earlier state
-    /// back when the switch goes off or the stream ends. The switch works on a running stream.
+    /// Mutes this PC while its sound plays on the phone or a browser listening to it, and brings the earlier
+    /// state back when the switch goes off or the stream ends. The switch works on a running stream.
     void ApplyMute()
     {
-        switch (StreamMute.Next(capturing && Playing is not null, muteHere, wasMuted))
+        bool listening;
+        bool browserMute;
+        lock (webGate)
+        {
+            listening = webSend is not null;
+            browserMute = webMute;
+        }
+        var wantsMute = (Playing is not null && muteHere) || (listening && browserMute);
+        switch (StreamMute.Next(capturing && wantsMute, true, wasMuted))
         {
             case StreamMute.Step.Mute:
                 wasMuted = SystemVolume.Muted;
@@ -370,12 +379,24 @@ public sealed class MediaStreamingModel : IDisposable
         {
             webSend = send;
             webFailed = failed;
+            webMute = false;
         }
         if (capturing || starting)
         {
+            ApplyMute();
             return;
         }
         _ = StartCaptureAsync();
+    }
+
+    /// Mutes this PC while a browser listens to its sound, when the browser's switch is on.
+    public void SetWebMute(bool on)
+    {
+        lock (webGate)
+        {
+            webMute = on;
+        }
+        ApplyMute();
     }
 
     /// Removes the browser listener; the capture stays for a phone and stops otherwise.
@@ -385,6 +406,7 @@ public sealed class MediaStreamingModel : IDisposable
         {
             webSend = null;
             webFailed = null;
+            webMute = false;
         }
         if (Playing is null)
         {
@@ -394,7 +416,10 @@ public sealed class MediaStreamingModel : IDisposable
                 capture.Stop();
             }
             capturing = false;
-            ApplyMute();
+        }
+        ApplyMute();
+        if (Playing is null)
+        {
             Changed?.Invoke();
         }
     }
@@ -430,7 +455,9 @@ public sealed class MediaStreamingModel : IDisposable
                 failed = webFailed;
                 webSend = null;
                 webFailed = null;
+                webMute = false;
             }
+            ApplyMute();
             failed?.Invoke("Windows did not start sound capture.");
         }
         finally
@@ -485,7 +512,9 @@ public sealed class MediaStreamingModel : IDisposable
             failed = webFailed;
             webSend = null;
             webFailed = null;
+            webMute = false;
         }
+        ApplyMute();
         failed?.Invoke(reason ?? "stop");
         Changed?.Invoke();
     }

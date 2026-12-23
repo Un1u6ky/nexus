@@ -1051,6 +1051,7 @@
  "Waiting for {0} to offer itself as a display…": "Ждём, когда {0} предложит себя как монитор…",
  "Waiting for {0} to share its screen…": "Ждём, когда {0} покажет свой экран…",
  "Waiting…": "Ожидание…",
+ "Web": "Веб",
  "What this Mac plays goes to the phone, so the phone and its headphones work as a speaker on the same network. Nexus's own sounds stay here. It needs Screen & System Audio Recording, as Remote desktop does. The phone keeps playing in the background and shows play and pause on its lock screen.": "Звук этого Mac уходит на телефон, и телефон с наушниками работают как колонка в той же сети. Звуки самого Nexus остаются здесь. Нужно разрешение «Запись экрана и системного звука», как для удалённого стола. Телефон играет и в фоне и показывает паузу на экране блокировки.",
  "What this PC plays goes to the phone, so the phone and its headphones work as a speaker on the same network. On Windows 11 Nexus's own sounds stay here. The phone keeps playing in the background and shows play and pause on its lock screen.": "Звук этого ПК уходит на телефон, и телефон с наушниками работают как колонка в той же сети. В Windows 11 звуки самого Nexus остаются здесь. Телефон играет и в фоне и показывает паузу на экране блокировки.",
  "When this is off, a link from another device goes to the clipboard instead.": "Если выключено, ссылка с другого устройства попадёт в буфер.",

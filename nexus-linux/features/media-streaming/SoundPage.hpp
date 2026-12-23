@@ -39,6 +39,7 @@ public:
     // Nexus Web listens to this computer's sound, sharing the phone capture when it runs.
     void startWebSound(std::function<void(std::uint64_t, const std::uint8_t*, std::size_t)> samples, std::function<void(QString)> failed);
     void stopWebSound();
+    void setWebMute(bool on);
 
 private:
     void dispatchSamples(std::uint64_t timestamp, const std::uint8_t* bytes, std::size_t length);
@@ -74,6 +75,7 @@ private:
     std::function<void(QString)> webFailed_;
     std::atomic<bool> phoneActive_{false};
     bool webActive_ = false;
+    bool webMute_ = false;
     unsigned webGeneration_ = 0;
 };
 

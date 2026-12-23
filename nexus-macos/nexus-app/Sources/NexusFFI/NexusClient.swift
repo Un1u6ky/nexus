@@ -992,6 +992,15 @@ public final class NexusClient: @unchecked Sendable {
         try check(result)
     }
 
+    /// Forwards a phone notification the app received over ANCS to Nexus Web browsers that allow notifications.
+    public func webPublishPhoneNotification(device: UUID, json: String) throws {
+        guard let core else { return }
+        var id = NexusUuid(bytes: device.uuid)
+        try json.withCString { jsonPointer in
+            try check(nexus_web_publish_phone_notification(core, &id, jsonPointer))
+        }
+    }
+
     /// Tells connected browsers why the screen or remote control could not start.
     public func webReportError(code: String, message: String) throws {
         guard let core else { return }

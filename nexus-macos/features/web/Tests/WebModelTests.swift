@@ -161,6 +161,21 @@ final class WebModelTests: XCTestCase {
         XCTAssertEqual(model.status.activity?.sound, false)
     }
 
+    func testRefreshPicksUpBrowserConnectionWithoutPermissionChange() {
+        let backend = FakeWebBackend()
+        let id = UUID()
+        backend.status.enabled = true
+        backend.status.browsers = [NexusWebBrowser(deviceId: id, name: "Test iPad", connected: false, activeSessions: 1)]
+        let model = WebModel(backend: backend)
+        XCTAssertFalse(model.status.browsers[0].connected)
+
+        backend.status.browsers[0].connected = true
+        model.refresh()
+
+        XCTAssertTrue(model.status.browsers[0].connected)
+        XCTAssertEqual(backend.calls, [])
+    }
+
     func testDisconnectKeepsTrustAndRevokeRemovesTheBrowser() {
         let backend = FakeWebBackend()
         let id = UUID()

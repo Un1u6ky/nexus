@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { ApiError, clipboardDevices, sendClipboard, sendClipboardImage, type ClipboardImageEvent, type ClipboardTextEvent, type NexusDevice } from './api';
+  import { ApiError, clipboardDevices, sendClipboard, type ClipboardImageEvent, type ClipboardTextEvent, type NexusDevice } from './api';
+  import Icon from './Icon.svelte';
   import { translate, type Language, type MessageKey } from './i18n';
 
   export let language: Language;
@@ -13,15 +14,23 @@
   let busy = false;
   let error = '';
   let notice = '';
+  let pasteError = '';
   let copied: ClipboardTextEvent | null = null;
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
-  let imageInput: HTMLInputElement | null = null;
-  let imageBusy = false;
-  let imageNotice = '';
-  let imageError = '';
 
   $: t = (key: MessageKey, values: Record<string, string> = {}) => translate(language, key, values);
-  $: deviceName = (id: string) => devices.find((device) => device.deviceId === id)?.name ?? id.slice(0, 8);
+  $: deviceName = (id: string) => {
+    const device = devices.find((item) => item.deviceId === id);
+    if (!device) return id.slice(0, 8);
+    if (device.host) return device.name || t('thisComputer');
+    if (device.platform === 'web') return `${device.name} · ${t('webBrowser')}`;
+    return device.name;
+  };
+  $: deviceLabel = (device: NexusDevice) => {
+    if (device.host) return `${device.name} · ${t('thisComputer')}`;
+    if (device.platform === 'web') return `${device.name} · ${t('webBrowser')}`;
+    return device.name;
+  };
 
   onMount(async () => {
     try {
@@ -36,11 +45,32 @@
     if (copiedTimer) clearTimeout(copiedTimer);
   });
 
+  async function pasteFromClipboard() {
+    pasteError = '';
+    notice = '';
+    if (!navigator.clipboard?.readText) {
+      pasteError = t('clipboardPasteUnsupported');
+      return;
+    }
+    try {
+      const pasted = await navigator.clipboard.readText();
+      if (!pasted) {
+        pasteError = t('clipboardPasteEmpty');
+        return;
+      }
+      text = pasted;
+      notice = t('clipboardPasted');
+    } catch (_error) {
+      pasteError = t('clipboardPasteDenied');
+    }
+  }
+
   async function send() {
     if (!selected || !text.trim() || busy) return;
     busy = true;
     error = '';
     notice = '';
+    pasteError = '';
     try {
       await sendClipboard(selected, text);
       notice = t('sent', { name: deviceName(selected) });
@@ -52,30 +82,6 @@
       else error = t('networkError');
     } finally {
       busy = false;
-    }
-  }
-
-  async function sendImage() {
-    const file = imageInput?.files?.[0];
-    if (!file || !selected || imageBusy) return;
-    if (file.size > 20_000_000) {
-      imageError = t('imageTooLarge');
-      imageNotice = '';
-      return;
-    }
-    imageBusy = true;
-    imageNotice = '';
-    imageError = '';
-    try {
-      await sendClipboardImage(selected, file);
-      imageNotice = t('imageSent', { name: deviceName(selected) });
-      if (imageInput) imageInput.value = '';
-    } catch (sendError) {
-      if (sendError instanceof ApiError && sendError.status === 403) imageError = t('clipboardDenied');
-      else if (sendError instanceof ApiError && sendError.status === 409) imageError = t('deviceOffline');
-      else imageError = t('imageFailed');
-    } finally {
-      imageBusy = false;
     }
   }
 
@@ -104,7 +110,12 @@
 
 <div class="page-stack">
   <section class="card">
-    <div class="section-heading"><h3>{t('sendClipboard')}</h3></div>
+    <div class="section-heading">
+      <h3>{t('sendClipboard')}</h3>
+      <button class="secondary-button compact-button paste-button" on:click={pasteFromClipboard} type="button">
+        <Icon name="paste" size={17} />{t('paste')}
+      </button>
+    </div>
     {#if devices.length === 0}
       <p class="secondary section-note">{t('noDevices')}</p>
     {:else}
@@ -112,10 +123,11 @@
         <label class="setting-row">
           <span>{t('sendTo')}</span>
           <select bind:value={selected}>
-            {#each devices as device}<option value={device.deviceId}>{device.host ? `${device.name} · ${t('thisComputer')}` : device.name}</option>{/each}
+            {#each devices as device}<option value={device.deviceId}>{deviceLabel(device)}</option>{/each}
           </select>
         </label>
-        <textarea bind:value={text} placeholder={t('clipboardPlaceholder')} maxlength="1000000"></textarea>
+        <textarea bind:value={text} placeholder={t('clipboardPlaceholder')} maxlength="1000000" aria-label={t('clipboardPlaceholder')}></textarea>
+        {#if pasteError}<p class="error">{pasteError}</p>{/if}
         <div class="clipboard-actions">
           {#if notice}<span class="notice">{notice}</span>{/if}
           <button class="primary" on:click={send} disabled={busy || !text.trim() || !selected}>{busy ? t('sending') : t('send')}</button>
@@ -123,25 +135,6 @@
       </div>
     {/if}
     {#if error}<p class="error">{error}</p>{/if}
-  </section>
-
-  <section class="card">
-    <div class="section-heading"><h3>{t('sendImage')}</h3></div>
-    {#if devices.length === 0}
-      <p class="secondary section-note">{t('noDevices')}</p>
-    {:else}
-      <div class="clipboard-form">
-        <label class="setting-row">
-          <span>{t('imagePlaceholder')}</span>
-          <input bind:this={imageInput} type="file" accept="image/png" disabled={imageBusy} aria-label={t('imagePlaceholder')} />
-        </label>
-        <div class="clipboard-actions">
-          {#if imageNotice}<span class="notice">{imageNotice}</span>{/if}
-          <button class="primary" on:click={sendImage} disabled={imageBusy || !selected}>{imageBusy ? t('sending') : t('sendImage')}</button>
-        </div>
-      </div>
-    {/if}
-    {#if imageError}<p class="error">{imageError}</p>{/if}
   </section>
 
   <section class="card">

@@ -115,7 +115,7 @@ WebPage::WebPage(Session* session, QWidget* parent) : Page(parent), session_(ses
 
     connect(allow_, &Switch::toggled, this, [this](bool on) { setEnabled(on); });
     connect(&timer_, &QTimer::timeout, this, [this] {
-        if (detail_ != nullptr && detail_->isVisible()) {
+        if (detail_ != nullptr) {
             refresh();
         }
     });

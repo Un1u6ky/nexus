@@ -6,6 +6,7 @@
 #include "Ancs.hpp"
 
 #include <QHash>
+#include <QSet>
 #include <QString>
 
 class QComboBox;
@@ -43,6 +44,8 @@ public:
     bool iphoneConnected() const;
     // The iPhone sending over Bluetooth may show its notifications: its confirmed iPhone's page says so.
     bool iphoneAllowed() const;
+    // The confirmed iPhone matched to the Bluetooth link, or empty when it cannot be told.
+    QString iphoneDeviceId() const;
     // The BlueZ path of the iPhone paired for its notifications, or empty.
     QString iphoneDevicePath() const;
     void render() override;
@@ -115,6 +118,7 @@ private:
     QString iphoneName_;
     QString iphoneNote_;
     QHash<quint32, IphoneNotification> iphoneItems_;
+    QSet<quint32> iphonePublished_;
     int unread_ = 0;
 };
 

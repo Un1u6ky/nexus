@@ -188,6 +188,15 @@ do {
     controller.handle(#"{"kind":"pointer","action":"button","button":1,"pressed":true,"x":0.5,"y":0.5}"#)
     controller.handle(#"{"kind":"control","action":"release"}"#)
     check(injector.buttons.last?.1 == false, "release all lifts buttons")
+    // Spaces/Mission Control need a held Control and the secondary-function flag on the arrow.
+    let beforeGesture = injector.keys.count
+    controller.handle(#"{"kind":"key","action":"down","code":"ArrowRight","key":"ArrowRight","modifiers":["control"]}"#)
+    controller.handle(#"{"kind":"key","action":"up","code":"ArrowRight","key":"ArrowRight","modifiers":["control"]}"#)
+    let gesture = Array(injector.keys.dropFirst(beforeGesture))
+    check(gesture.count == 4, "a Control-arrow gesture presses and releases Control around the arrow")
+    check(gesture.first?.0 == 59 && gesture.first?.1 == true, "Control goes down first")
+    check(gesture[1].0 == 124 && gesture[1].1 && gesture[1].2.contains(.maskControl) && gesture[1].2.contains(.maskSecondaryFn), "the arrow carries the Control and secondary-function flags")
+    check(gesture.last?.0 == 59 && gesture.last?.1 == false, "Control comes back up last")
     controller.handle(#"{"kind":"control","action":"stop"}"#)
     check(!controller.isActive, "stop ends control")
 
