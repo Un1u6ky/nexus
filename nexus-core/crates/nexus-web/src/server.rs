@@ -3299,7 +3299,7 @@ fn system_host_aliases(canonical: &str) -> Vec<String> {
 fn system_hostname() -> Option<String> {
     #[cfg(windows)]
     {
-        return std::env::var("COMPUTERNAME").ok().filter(|name| !name.trim().is_empty());
+        std::env::var("COMPUTERNAME").ok().filter(|name| !name.trim().is_empty())
     }
     #[cfg(not(windows))]
     {
