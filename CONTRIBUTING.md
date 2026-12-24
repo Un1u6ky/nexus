@@ -20,7 +20,7 @@ Nexus делает один автор. Спасибо, что заглянул�
 
 Форки приветствуются. Nexus распространяется по [GPL-3.0-or-later](LICENSE): свою версию можно менять и распространять, если она остаётся под той же лицензией с открытым исходным кодом.
 
-Как собрать каждое приложение, написано в [README.md](README.md) и в README каждой системы: [macOS](nexus-macos/README.md), [Windows](nexus-windows/README.md), [iPhone](nexus-ios/README.md), [Android](nexus-android/README.md), [Linux](nexus-linux/README.md). Как устроен код и что где лежит: [AGENTS.md](AGENTS.md) и [nexus-core/docs](nexus-core/docs/).
+Как собрать каждое приложение, написано в [README.md](README.md) и в README каждой системы: [macOS](nexus-macos/README.md), [Windows](nexus-windows/README.md), [iPhone](nexus-ios/README.md), [Android](nexus-android/README.md), [Linux](nexus-linux/README.md). Как устроен код и что где лежит: [AGENTS.md](AGENTS.md) и [nexus-core/docs/README.md](nexus-core/docs/README.md).
 
 ## English
 
@@ -40,4 +40,4 @@ Pull requests from outside contributors are not accepted for now. If you want to
 
 Forks are welcome. Nexus is licensed under [GPL-3.0-or-later](LICENSE): you may change and share your own version as long as it stays under the same license with its source open.
 
-How to build each app is in [README.md](README.md) and in each system's README: [macOS](nexus-macos/README.md), [Windows](nexus-windows/README.md), [iPhone](nexus-ios/README.md), [Android](nexus-android/README.md), [Linux](nexus-linux/README.md). How the code is laid out and what lives where: [AGENTS.md](AGENTS.md) and [nexus-core/docs](nexus-core/docs/).
+How to build each app is in [README.md](README.md) and in each system's README: [macOS](nexus-macos/README.md), [Windows](nexus-windows/README.md), [iPhone](nexus-ios/README.md), [Android](nexus-android/README.md), [Linux](nexus-linux/README.md). How the code is laid out and what lives where: [AGENTS.md](AGENTS.md) and [nexus-core/docs/README.md](nexus-core/docs/README.md).
