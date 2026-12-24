@@ -683,7 +683,7 @@ fun AddDeviceScreen(
 
 /** Devices › Blocked: blocked devices stay off every tab until they are unblocked here. */
 @Composable
-fun BlockedScreen(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit) {
+fun BlockedScreen(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit, displayPlatform: (UUID) -> String? = { null }) {
     val blocked = trusted.filter { it.trust == TRUST_BLOCKED }
     Page {
         if (blocked.isEmpty()) {
@@ -693,12 +693,13 @@ fun BlockedScreen(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit) {
         item {
             Group(blocked.size) { index ->
                 val device = blocked[index]
+                val platform = displayPlatform(device.id) ?: presentationPlatform(device.platform, emptyList())
                 // Unblock sits small under the name, as Remove and Block do on Devices, so a long name keeps its line.
                 Column {
                     ItemRow(
                         title = device.name.ifBlank { L.t("Blocked device") },
-                        detail = L.t(platformLabel(device.platform)),
-                        icon = platformIcon(device.platform),
+                        detail = L.t(platformLabel(platform)),
+                        icon = platformIcon(platform),
                     )
                     FilledTonalButton(
                         onClick = { onUnblock(device.id) },

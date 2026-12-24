@@ -147,7 +147,7 @@ public struct DeviceRow: View {
 
     public var body: some View {
         HStack(spacing: 10) {
-            PlatformMark(device.platform)
+            PlatformMark(device.platform, isIPad: device.isIPad)
                 .frame(width: 22, height: 22)
                 .foregroundStyle(device.online ? Color.accentColor : Color.secondary)
                 .overlay(alignment: .bottomTrailing) {
@@ -158,7 +158,7 @@ public struct DeviceRow: View {
                 Text(device.deviceName)
                     .fontWeight(.medium)
                 Text(DeviceLink.summary(
-                    platform: device.platform.label,
+                    platform: device.isIPad ? "iPadOS" : device.platform.label,
                     lan: device.transports.contains(.localNetwork),
                     direct: device.transports.contains(.direct),
                     bluetooth: device.transports.contains(.bluetooth),

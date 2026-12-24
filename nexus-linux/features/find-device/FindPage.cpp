@@ -271,7 +271,7 @@ void FindPage::render() {
             continue;
         }
         QString link = device.lan ? "On the local network" : device.bluetooth ? "Nearby via Bluetooth" : "Nearby";
-        rows.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), link, QString::fromStdString(device.platform)});
+        rows.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), link, QString::fromStdString(presentationPlatform(device.platform, device.capabilities))});
     }
     const bool present = std::any_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; });
     if (!present) {

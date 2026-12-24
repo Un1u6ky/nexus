@@ -39,7 +39,7 @@ namespace {
 enum class Dot { None, Online, Waiting, Offline };
 
 bool isPhone(const std::string& platform) {
-    return platform == "ios" || platform == "android";
+    return platform == "ios" || platform == "ipados" || platform == "android";
 }
 
 QColor faded(QColor color, qreal alpha) {
@@ -614,10 +614,11 @@ void DevicesPage::renderHome() {
         DeviceCard::Data data;
         data.id = QString::fromStdString(device.id);
         data.name = QString::fromStdString(device.name);
-        data.platform = QString::fromStdString(device.platform);
+        const auto detail = known.find(device.id);
+        const std::string display = presentationPlatform(device.platform, device.capabilities, detail != known.end() ? detail->second.systemName : std::string());
+        data.platform = QString::fromStdString(display);
         data.online = device.online;
         data.status = statusLine(device);
-        const auto detail = known.find(device.id);
         if (detail != known.end()) {
             data.percent = detail->second.percent;
             data.state = detail->second.state;
@@ -628,9 +629,12 @@ void DevicesPage::renderHome() {
 
     const QString trusting = session_->trusting();
     QString key = session_->deviceName() + QString::fromStdString(local.model + local.systemName + local.state) + QString::number(local.percent) + trusting + session_->trustStatus();
-    for (const auto& card : cards) key += "c" + card.id + card.name + card.status + QString::number(card.percent) + QString::fromStdString(card.state) + (card.online ? "1" : "0");
-    for (const auto& card : sections.waiting) key += "w" + QString::fromStdString(card.id + card.title + card.caption) + (card.canConfirm ? "1" : "0");
-    for (const auto& card : sections.blocked) key += "b" + QString::fromStdString(card.id + card.title);
+    for (const auto& card : cards) key += "c" + card.id + card.name + card.platform + card.status + QString::number(card.percent) + QString::fromStdString(card.state) + (card.online ? "1" : "0");
+    for (const auto& card : sections.waiting) key += "w" + QString::fromStdString(card.id + card.title + card.caption + card.platform) + (card.canConfirm ? "1" : "0");
+    for (const auto& card : sections.blocked) {
+        const auto detail = known.find(card.id);
+        key += "b" + QString::fromStdString(card.id + card.title + card.platform + (detail != known.end() ? detail->second.systemName : std::string()));
+    }
     if (key == homeKey_) {
         return;
     }
@@ -721,7 +725,9 @@ void DevicesPage::renderHome() {
         const QString id = QString::fromStdString(item.id);
         auto* row = new QHBoxLayout;
         row->setSpacing(12);
-        row->addWidget(new TileMark(QString::fromStdString(item.platform), Dot::None, 32, nullptr));
+        const auto detail = known.find(item.id);
+        const std::string shown = presentationPlatform(item.platform, std::vector<std::string>{}, detail != known.end() ? detail->second.systemName : std::string());
+        row->addWidget(new TileMark(QString::fromStdString(shown), Dot::None, 32, nullptr));
         auto* name = label("");
         name->setText(QString::fromStdString(item.title));
         row->addWidget(name, 1);
@@ -758,6 +764,8 @@ void DevicesPage::renderDevice() {
     if (detail != known.end()) {
         key += QString::fromStdString(detail->second.model + detail->second.systemName + detail->second.state) + QString::number(detail->second.percent);
     }
+    const std::string shownPlatform = presentationPlatform(device.platform, device.capabilities, detail != known.end() ? detail->second.systemName : std::string());
+    key += QString::fromStdString(shownPlatform);
     for (Kind kind : {Kind::Clipboard, Kind::Remote, Kind::Notifications, Kind::Links, Kind::Pointer}) {
         key += session_->allows(kind, open_) ? "1" : "0";
     }
@@ -784,7 +792,7 @@ void DevicesPage::renderDevice() {
     // The header: tile, name, model and system, status, charge.
     auto* header = new QHBoxLayout;
     header->setSpacing(16);
-    header->addWidget(new TileMark(QString::fromStdString(device.platform), device.online ? Dot::Online : Dot::Offline, 64, host));
+    header->addWidget(new TileMark(QString::fromStdString(shownPlatform), device.online ? Dot::Online : Dot::Offline, 64, host));
     auto* text = new QVBoxLayout;
     text->setSpacing(2);
     auto* title = pageTitle("", host);
@@ -793,7 +801,7 @@ void DevicesPage::renderDevice() {
     QStringList facts;
     if (detail != known.end() && !detail->second.model.empty()) facts << QString::fromStdString(detail->second.model);
     if (detail != known.end() && !detail->second.systemName.empty()) facts << QString::fromStdString(detail->second.systemName);
-    if (facts.isEmpty()) facts << L::t(QString::fromStdString(platformName(device.platform)));
+    if (facts.isEmpty()) facts << L::t(QString::fromStdString(platformName(shownPlatform)));
     auto* model = noteLabel("", host);
     model->setText(facts.join(" · "));
     text->addWidget(model);

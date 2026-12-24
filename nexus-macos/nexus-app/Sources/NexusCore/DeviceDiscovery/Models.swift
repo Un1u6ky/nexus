@@ -31,6 +31,11 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
     public var lastSeen: Date
     public var online: Bool
 
+    /// An iPad announces `phone-client`; its wire platform stays `ios`.
+    public var isIPad: Bool {
+        platform == .ios && capabilities.contains(Capability(rawValue: "phone-client"))
+    }
+
     public var canTryDirect: Bool {
         online && (platform == .windows ? trust != .blocked : trust == .trusted) && transports.contains(.bluetooth) && lanService == nil
     }

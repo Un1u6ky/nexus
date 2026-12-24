@@ -46,6 +46,8 @@ check(deviceCardChoice(capabilities: [], hasSavedDetails: false) == .waiting, "a
 check(deviceCardChoice(capabilities: ["file-transfer"], hasSavedDetails: false) == .waiting, "the Bluetooth placeholder still waits for details")
 check(deviceCardChoice(capabilities: ["file-transfer", "clipboard"], hasSavedDetails: false) == .withheld, "a real list without device details is withheld")
 check(loaded[id] == saved, "device details survive being saved and opened again")
+let ipad = DeviceDetails(model: "iPad Pro", system: "iPadOS 27.0", percent: 80, state: "unplugged", updated: Date(timeIntervalSince1970: 1_700_000_000))
+check(ipad.isIPad && !saved.isIPad, "details tell an iPad from an iPhone")
 check(DeviceDetailStore.read(from: file.deletingLastPathComponent().appendingPathComponent("missing-device-details.json")).isEmpty, "a missing file is an empty list")
 
 print("device context tests passed")

@@ -235,7 +235,7 @@ struct ContentView: View {
                                     Text(record.deviceName)
                                         .lineLimit(1)
                                 } icon: {
-                                    PlatformMark(record.platform)
+                                    PlatformMark(record.platform, isIPad: model.isIPad(record))
                                         .frame(width: 16, height: 16)
                                         .overlay(alignment: .bottomTrailing) {
                                             StatusDot(online: online)
@@ -401,7 +401,7 @@ struct ContentView: View {
                 } label: {
                     if let target {
                         HStack(spacing: 7) {
-                            DeviceTileIcon(platform: target.platform, size: 20, online: nil)
+                            DeviceTileIcon(platform: target.platform, size: 20, online: nil, isIPad: model.isIPad(target))
                             Text(target.deviceName)
                                 .lineLimit(1)
                         }
@@ -649,7 +649,13 @@ struct ContentView: View {
                 RemoteDesktopView(desktop: desktop, identity: { model.localIdentity() }, only: target.map { ($0.deviceId, $0.deviceName) })
             case .virtualDisplay:
                 VirtualDisplayView(model: virtualDisplay, identity: { model.localIdentity() }, only: target.map { ($0.deviceId, $0.deviceName) }) { id in
-                    AnyView(DeviceTileIcon(platform: model.trusted.first { $0.deviceId == id }?.platform ?? .ios, size: 30, online: nil))
+                    let record = model.trusted.first { $0.deviceId == id }
+                    return AnyView(DeviceTileIcon(
+                        platform: record?.platform ?? .ios,
+                        size: 30,
+                        online: nil,
+                        isIPad: record.map { model.isIPad($0) } ?? false
+                    ))
                 }
             case .clipboardSync:
                 ClipboardSyncView(

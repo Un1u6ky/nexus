@@ -1,10 +1,16 @@
 #include "DeviceList.hpp"
 
 #include <algorithm>
+#include <cctype>
 
 namespace nexus {
 
 namespace {
+
+std::string lowerText(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+    return text;
+}
 
 // The core lists one device once, but which of its ids it keeps can change from one second to the next:
 // a rotating id it cannot read back, or the id of a session that comes and goes. Same name, system,
@@ -14,6 +20,19 @@ bool sameDevice(const Device& held, const Device& live) {
         && (held.host.empty() || held.host == live.host);
 }
 
+}
+
+std::string presentationPlatform(const std::string& platform, const std::vector<std::string>& capabilities, const std::string& system) {
+    if (lowerText(platform) != "ios") {
+        return platform;
+    }
+    if (std::any_of(capabilities.begin(), capabilities.end(), [](const std::string& name) { return lowerText(name) == "phone-client"; })) {
+        return "ipados";
+    }
+    if (lowerText(system).rfind("ipados", 0) == 0) {
+        return "ipados";
+    }
+    return platform;
 }
 
 std::vector<Device> keepDevices(const std::vector<Device>& found, std::map<std::string, HeldDevice>& held, std::int64_t nowMs) {
@@ -76,7 +95,8 @@ std::optional<SendAddress> sendTarget(const std::vector<Device>& rows, const std
 }
 
 std::string deviceSummary(const Device& device) {
-    std::string text = device.platform.empty() ? "unknown" : device.platform;
+    const std::string shown = presentationPlatform(device.platform, device.capabilities);
+    std::string text = shown.empty() ? "unknown" : shown;
     if (device.lan) {
         text += device.direct ? " · Nexus Direct" : " · LAN";
     }

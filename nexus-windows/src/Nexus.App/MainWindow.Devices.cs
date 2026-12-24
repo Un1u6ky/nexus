@@ -282,7 +282,7 @@ public sealed partial class MainWindow
     {
         var list = Candidates("share");
         var key = (wideDevices ? "w" : "n") + string.Join("|", list.Select(device =>
-            $"{device.DeviceId}{device.DeviceName}{device.Online}{string.Join(",", Reach(device))}{model.DetailOf(device.DeviceId)?.Percent}{model.DetailOf(device.DeviceId)?.State}"));
+            $"{device.DeviceId}{device.DeviceName}{IsIPad(device)}{device.Online}{string.Join(",", Reach(device))}{model.DetailOf(device.DeviceId)?.Percent}{model.DetailOf(device.DeviceId)?.State}"));
         myDevicesEmpty.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (key == gridShown)
         {
@@ -331,7 +331,7 @@ public sealed partial class MainWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(Tile(device.Platform, 40, device.Online, false));
+        row.Children.Add(Tile(device.Platform, 40, device.Online, false, isIPad: IsIPad(device)));
         Grid.SetColumn(text, 1);
         row.Children.Add(text);
         var detail = model.DetailOf(device.DeviceId);
@@ -357,6 +357,14 @@ public sealed partial class MainWindow
         button.Click += (_, _) => OpenDevicePage(id);
         return button;
     }
+
+    /// An iPad announces `phone-client`; its saved details say iPadOS too.
+    private bool IsIPad(NearbyDevice device) => device.Platform == DevicePlatform.Ios
+        && (device.IsIPad || model.DetailOf(device.DeviceId)?.SystemName.StartsWith("iPadOS", StringComparison.OrdinalIgnoreCase) == true);
+
+    private bool IsIPad(TrustedDeviceRecord record) => record.Platform == DevicePlatform.Ios
+        && (model.Devices.Any(device => device.DeviceId == record.DeviceId && IsIPad(device))
+            || model.DetailOf(record.DeviceId)?.SystemName.StartsWith("iPadOS", StringComparison.OrdinalIgnoreCase) == true);
 
     private void OpenDevicePage(Guid id)
     {
@@ -396,7 +404,7 @@ public sealed partial class MainWindow
 
     /// The platform mark: a glyph on a soft circle, with a green dot while the device is online.
     /// <paramref name="pending"/> makes the dot orange for a device that waits for confirmation, as on the phones.
-    private static Grid Tile(DevicePlatform platform, double size, bool? online, bool accent, bool pending = false)
+    private static Grid Tile(DevicePlatform platform, double size, bool? online, bool accent, bool pending = false, bool isIPad = false)
     {
         var tile = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
         // The platform's colour, as the Mac tiles: an iPhone in blue and an Android phone in green tell apart at a glance.
@@ -409,7 +417,7 @@ public sealed partial class MainWindow
         });
         tile.Children.Add(new FontIcon
         {
-            Glyph = PlatformLook.Glyph(platform),
+            Glyph = PlatformLook.Glyph(platform, isIPad),
             FontSize = Math.Round(size / 2.2),
             Foreground = accent ? ThemeBrush.Get("AccentTextFillColorPrimaryBrush") : WhiteBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -499,7 +507,7 @@ public sealed partial class MainWindow
         addCount.Text = waiting.Length > 0 ? waiting.Length.ToString() : "";
         var expand = waiting.Length > 0 && waitingShown == 0;
         waitingShown = waiting.Length;
-        var key = string.Join("|", waiting.Select(item => $"{item.DeviceId}{item.DeviceName}{item.CanSendFiles}{string.Join(",", Reach(item))}")) + model.Trusting + model.StatusMessage;
+        var key = string.Join("|", waiting.Select(item => $"{item.DeviceId}{item.DeviceName}{IsIPad(item)}{item.CanSendFiles}{string.Join(",", Reach(item))}")) + model.Trusting + model.StatusMessage;
         if (key != addShown)
         {
             addShown = key;
@@ -524,8 +532,8 @@ public sealed partial class MainWindow
                 };
                 var id = item.DeviceId;
                 confirm.Click += (_, _) => model.TrustDevice(id);
-                var caption = string.Join(" · ", Reach(item).Prepend(PlatformName(item.Platform)));
-                addList.Children.Add(PlainRow(Tile(item.Platform, 32, item.Online, false, pending: true), item.DeviceName, caption, confirm));
+                var caption = string.Join(" · ", Reach(item).Prepend(PlatformName(item.Platform, IsIPad(item))));
+                addList.Children.Add(PlainRow(Tile(item.Platform, 32, item.Online, false, pending: true, isIPad: IsIPad(item)), item.DeviceName, caption, confirm));
             }
 
             if (model.StatusMessage.Length > 0 && (model.Trusting is not null || waiting.Length > 0))
@@ -574,7 +582,7 @@ public sealed partial class MainWindow
             .OrderBy(record => record.DeviceName, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
         blockedCount.Text = blocked.Length.ToString();
-        var key = string.Join("|", blocked.Select(record => $"{record.DeviceId}{record.DeviceName}"));
+        var key = string.Join("|", blocked.Select(record => $"{record.DeviceId}{record.DeviceName}{IsIPad(record)}"));
         if (key == blockedShown)
         {
             return;
@@ -593,7 +601,7 @@ public sealed partial class MainWindow
             var unblock = new Button { Content = "Unblock" };
             unblock.Click += (_, _) => model.RemoveTrusted(id);
             var name = string.IsNullOrWhiteSpace(record.DeviceName) ? L.T("Blocked device") : record.DeviceName;
-            blockedList.Children.Add(PlainRow(Tile(record.Platform, 32, null, false), name, PlatformName(record.Platform), unblock));
+            blockedList.Children.Add(PlainRow(Tile(record.Platform, 32, null, false, isIPad: IsIPad(record)), name, PlatformName(record.Platform, IsIPad(record)), unblock));
         }
 
         UiText.Translate(blockedList);
@@ -634,7 +642,7 @@ public sealed partial class MainWindow
         var detail = model.DetailOf(id);
         var showDirect = device.Trust == TrustState.Trusted && device.CanTryDirect;
         var directEnabled = showDirect && model.Trusting is null;
-        var key = $"{id}{device.DeviceName}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{wideDevices}{showDirect}{directEnabled}";
+        var key = $"{id}{device.DeviceName}{IsIPad(device)}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{wideDevices}{showDirect}{directEnabled}";
         if (key == devicePageShown)
         {
             UpdateFindTile(device);
@@ -648,13 +656,13 @@ public sealed partial class MainWindow
         // The header: the big tile, "model · system", the status, and the battery at the right.
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4 };
         var facts = string.Join(" · ", new[] { detail?.Model ?? "", detail?.SystemName ?? "" }.Where(part => part.Length > 0));
-        text.Children.Add(Small(facts.Length > 0 ? facts : PlatformName(device.Platform)));
+        text.Children.Add(Small(facts.Length > 0 ? facts : PlatformName(device.Platform, IsIPad(device))));
         text.Children.Add(StatusLine(device, true));
         var header = new Grid { ColumnSpacing = 16, Margin = new Thickness(0, 0, 0, 12) };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(Tile(device.Platform, 64, device.Online, false));
+        header.Children.Add(Tile(device.Platform, 64, device.Online, false, isIPad: IsIPad(device)));
         Grid.SetColumn(text, 1);
         header.Children.Add(text);
         var battery = BatteryView(detail is { Percent: >= 0 } ? detail.Percent : null, detail?.State ?? "", !phoneDevice && detail is not null, false);

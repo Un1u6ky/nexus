@@ -56,11 +56,27 @@ void recordsSplitIntoConfirmedAndBlocked() {
     expect(sections.blocked[0].caption == "Linux", "blocked caption is the platform");
 }
 
+void anIPadAnnouncesPhoneClient() {
+    auto ipad = device("ipad", "Tablet", 0, true);
+    ipad.platform = "ios";
+    ipad.capabilities = {"file-transfer", "phone-client"};
+    const auto sections = nexus::trustSections({ipad}, {}, "self");
+    expect(sections.waiting.size() == 1, "the iPad waits for confirmation");
+    expect(sections.waiting[0].platform == "ipados", "the iPad uses the iPadOS mark");
+    expect(sections.waiting[0].caption == "iPadOS · LAN · Online", "the iPad caption says iPadOS");
+    std::vector<nexus::TrustedRecord> records = {{"ipad", "Tablet", "ios", "", 1}};
+    auto live = ipad;
+    live.trust = 1;
+    const auto confirmed = nexus::trustSections({live}, records, "self");
+    expect(confirmed.confirmed.size() == 1 && confirmed.confirmed[0].caption == "iPadOS · LAN · Online", "a confirmed iPad keeps iPadOS");
+}
+
 }
 
 int main() {
     waitingIsOnlineAndUnknownOnly();
     recordsSplitIntoConfirmedAndBlocked();
+    anIPadAnnouncesPhoneClient();
     std::cout << checks << " checks passed\n";
     return 0;
 }

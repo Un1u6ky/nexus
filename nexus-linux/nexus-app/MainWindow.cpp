@@ -603,6 +603,7 @@ std::vector<MenuEntry> MainWindow::menuEntries(Pick pick, bool files) const {
     }
     // Only the confirmed devices online right now: one that goes offline leaves the menu, as on the Mac.
     const auto& devices = session_->devices();
+    const auto& known = devicePage_->details();
     for (const auto& device : devices) {
         if (device.trust != 1 || !device.online) {
             continue;
@@ -615,7 +616,9 @@ std::vector<MenuEntry> MainWindow::menuEntries(Pick pick, bool files) const {
                 [](const std::string& feature) { return feature == "camera" || feature == "microphone" || feature == "media-streaming"; })) {
             continue;
         }
-        entries.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(device.platform), true});
+        const auto detail = known.find(device.id);
+        const std::string shown = presentationPlatform(device.platform, device.capabilities, detail != known.end() ? detail->second.systemName : std::string());
+        entries.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(shown), true});
     }
     const auto byName = [](const MenuEntry& a, const MenuEntry& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; };
     std::sort(entries.begin(), entries.end(), byName);
@@ -625,7 +628,8 @@ std::vector<MenuEntry> MainWindow::menuEntries(Pick pick, bool files) const {
         const std::string local = session_->localId().toStdString();
         for (const auto& device : devices) {
             if (device.trust == 0 && device.id != local && sendTarget(devices, device.id)) {
-                nearby.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(device.platform), true});
+                const std::string shown = presentationPlatform(device.platform, device.capabilities);
+                nearby.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(shown), true});
             }
         }
         std::sort(nearby.begin(), nearby.end(), byName);
@@ -694,13 +698,15 @@ void MainWindow::renderSidebar() {
     const TrustSections sections = trustSections(session_->devices(), session_->trusted(), session_->localId().toStdString());
     sidebar_->setBadge("devices", static_cast<int>(sections.waiting.size()));
     std::vector<SidebarDevice> rows;
+    const auto& details = devicePage_->details();
     for (const auto& device : session_->devices()) {
         if (device.trust != 1) {
             continue;
         }
-        SidebarDevice row{QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(device.platform), device.online, {}};
-        const auto detail = devicePage_->details().find(device.id);
-        if (detail != devicePage_->details().end() && detail->second.percent >= 0) {
+        const auto detail = details.find(device.id);
+        const std::string shown = presentationPlatform(device.platform, device.capabilities, detail != details.end() ? detail->second.systemName : std::string());
+        SidebarDevice row{QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(shown), device.online, {}};
+        if (detail != details.end() && detail->second.percent >= 0) {
             row.battery = QString("%1%").arg(detail->second.percent);
         }
         rows.push_back(row);

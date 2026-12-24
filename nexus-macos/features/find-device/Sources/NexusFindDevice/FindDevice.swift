@@ -7,11 +7,13 @@ public struct FindPeer: Identifiable, Equatable {
     public var id: UUID
     public var name: String
     public var platform: DevicePlatform
+    public var isIPad: Bool
 
-    public init(id: UUID, name: String, platform: DevicePlatform = .ios) {
+    public init(id: UUID, name: String, platform: DevicePlatform = .ios, isIPad: Bool = false) {
         self.id = id
         self.name = name
         self.platform = platform
+        self.isIPad = isIPad
     }
 }
 
@@ -53,7 +55,7 @@ public struct FindDeviceScreen: View {
                             Label {
                                 Text(peer.name)
                             } icon: {
-                                PlatformMark(peer.platform)
+                                PlatformMark(peer.platform, isIPad: peer.isIPad)
                                     .frame(width: 18, height: 18)
                                     .foregroundStyle(.tint)
                             }

@@ -39,16 +39,30 @@ class DeviceLinesTest {
         assertEquals("ios", presentationPlatform("ios", emptyList(), "iOS 27.2"))
         assertEquals("iPadOS", platformLabel("ipados"))
         assertEquals("android", presentationPlatform("android", listOf("phone-client")))
+        assertEquals(
+            listOf("iPadOS", "Online", "Trusted"),
+            DeviceLines.send(device(online = true, platform = "ios", capabilities = listOf("file-transfer", "phone-client"))),
+        )
+        assertEquals(
+            listOf("iPadOS", "Online", "Not confirmed"),
+            DeviceLines.send(device(online = true, platform = "ios", capabilities = listOf("phone-client")).copy(trust = TRUST_UNKNOWN)),
+        )
     }
 
-    private fun device(online: Boolean, platform: String = "macos", lan: Boolean = false, bluetooth: Boolean = false) = NexusDevice(
+    private fun device(
+        online: Boolean,
+        platform: String = "macos",
+        lan: Boolean = false,
+        bluetooth: Boolean = false,
+        capabilities: List<String> = listOf("file-transfer"),
+    ) = NexusDevice(
         id = UUID(0, 1),
         name = "Desk",
         platform = platform,
         host = if (online) "10.0.0.2" else "",
         port = if (online) 4242 else 0,
         fingerprint = "aa",
-        capabilities = listOf("file-transfer"),
+        capabilities = capabilities,
         trust = TRUST_TRUSTED,
         online = online,
         bluetooth = bluetooth,

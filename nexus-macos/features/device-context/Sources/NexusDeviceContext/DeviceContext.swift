@@ -17,6 +17,11 @@ public struct DeviceDetails: Equatable {
         self.state = state
         self.updated = updated
     }
+
+    /// An iPad reports its system as iPadOS; the wire platform stays iOS.
+    public var isIPad: Bool {
+        system.lowercased().hasPrefix("ipados")
+    }
 }
 
 public enum DeviceDetailStore {
@@ -350,8 +355,8 @@ private struct DeviceCard: View {
     private var symbol: String {
         let text = (details.model + " " + details.system).lowercased()
         if text.contains("android") { return "smartphone" }
-        if text.contains("iphone") || text.contains("ios") { return "iphone" }
         if text.contains("ipad") { return "ipad" }
+        if text.contains("iphone") || text.contains("ios") { return "iphone" }
         if text.contains("macbook") { return "laptopcomputer" }
         return "desktopcomputer"
     }

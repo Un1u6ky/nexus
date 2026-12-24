@@ -38,7 +38,7 @@ void SendDialog::fill() {
     std::vector<ListRow> rows;
     for (const auto& device : session_->devices()) {
         if (device.trust == 1 && device.online && device.lan && !device.host.empty() && device.port > 0) {
-            rows.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), "Online", QString::fromStdString(device.platform)});
+            rows.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), "Online", QString::fromStdString(presentationPlatform(device.platform, device.capabilities))});
         }
     }
     std::sort(rows.begin(), rows.end(), [](const ListRow& a, const ListRow& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });

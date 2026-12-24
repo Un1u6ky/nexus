@@ -74,6 +74,14 @@ struct DevicesScreen: View {
     private var confirmed: [TrustedDeviceRecord] { trusted.filter { $0.state == .trusted } }
     private var blockedRecords: [TrustedDeviceRecord] { trusted.filter { $0.state == .blocked } }
 
+    private func isIPad(_ record: TrustedDeviceRecord) -> Bool {
+        record.platform == .ios && (devices.first { $0.deviceId == record.deviceId }?.isIPad == true || details[record.deviceId]?.isIPad == true)
+    }
+
+    private func isIPad(_ device: NearbyDevice) -> Bool {
+        device.platform == .ios && (device.isIPad || details[device.deviceId]?.isIPad == true)
+    }
+
     private var thisMac: some View {
         DeviceBox {
             HStack(spacing: 12) {
@@ -95,7 +103,7 @@ struct DevicesScreen: View {
         let device = devices.first { $0.deviceId == record.deviceId }
         return DeviceBox {
             HStack(spacing: 12) {
-                DeviceTileIcon(platform: record.platform, size: 44, online: nil)
+                DeviceTileIcon(platform: record.platform, size: 44, online: nil, isIPad: isIPad(record))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(record.deviceName)
                         .font(.headline)
@@ -131,10 +139,10 @@ struct DevicesScreen: View {
                         }
                         ForEach(waiting) { device in
                             HStack(spacing: 12) {
-                                DeviceTileIcon(platform: device.platform, size: 30, online: device.online, pending: true)
+                                DeviceTileIcon(platform: device.platform, size: 30, online: device.online, pending: true, isIPad: isIPad(device))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.deviceName).fontWeight(.medium)
-                                    Text(device.platform.label)
+                                    Text(isIPad(device) ? "iPadOS" : device.platform.label)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -169,7 +177,7 @@ struct DevicesScreen: View {
                         }
                         ForEach(blockedRecords) { record in
                             HStack(spacing: 12) {
-                                DeviceTileIcon(platform: record.platform, size: 30, online: nil)
+                                DeviceTileIcon(platform: record.platform, size: 30, online: nil, isIPad: isIPad(record))
                                 Text(record.deviceName.isEmpty ? String(localized: "Blocked device") : record.deviceName)
                                 Spacer()
                                 Button("Unblock") { removeTrusted(record.deviceId) }
@@ -211,6 +219,9 @@ struct DeviceDetailScreen: View {
     private var phone: Bool { record.platform == .ios || record.platform == .android }
     private var web: Bool { record.platform == .web }
     private var id: UUID { record.deviceId }
+    private var isIPad: Bool {
+        record.platform == .ios && (device?.isIPad == true || details?.isIPad == true)
+    }
 
     var body: some View {
         ScrollView {
@@ -221,7 +232,7 @@ struct DeviceDetailScreen: View {
                 .buttonStyle(.link)
 
                 HStack(alignment: .center, spacing: 16) {
-                    DeviceTileIcon(platform: record.platform, size: 64, online: nil)
+                    DeviceTileIcon(platform: record.platform, size: 64, online: nil, isIPad: isIPad)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(record.deviceName)
                             .font(.title.bold())
@@ -331,9 +342,10 @@ struct DeviceDetailScreen: View {
     }
 
     private var subtitle: String {
-        guard let details else { return record.platform.label }
+        let name = isIPad ? "iPadOS" : record.platform.label
+        guard let details else { return name }
         let parts = [details.model, details.system].filter { !$0.isEmpty }
-        return parts.isEmpty ? record.platform.label : parts.joined(separator: " · ")
+        return parts.isEmpty ? name : parts.joined(separator: " · ")
     }
 
     private func permissionRow(_ kind: DevicePermissions.Kind, _ title: String, _ detail: String?) -> some View {
@@ -479,9 +491,10 @@ struct DeviceTileIcon: View {
     let online: Bool?
     /// A device that waits for confirmation: its dot is orange, not green.
     var pending = false
+    var isIPad = false
 
     var body: some View {
-        PlatformMark(platform)
+        PlatformMark(platform, isIPad: isIPad)
             .frame(width: size * 0.5, height: size * 0.5)
             .foregroundStyle(.white)
             .frame(width: size, height: size)

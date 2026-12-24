@@ -123,7 +123,8 @@ public struct SendOfferView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.deviceName)
                                         .foregroundStyle(.primary)
-                                    Text(device.trust == .trusted ? "\(device.platform.label) · \(String(localized: "Trusted"))" : device.platform.label)
+                                    let platform = device.isIPad ? "iPadOS" : device.platform.label
+                                    Text(device.trust == .trusted ? "\(platform) · \(String(localized: "Trusted"))" : platform)
                                         .font(.callout)
                                         .foregroundStyle(.secondary)
                                 }

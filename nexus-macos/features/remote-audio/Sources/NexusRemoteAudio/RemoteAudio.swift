@@ -5,11 +5,13 @@ public struct AudioPhone: Identifiable, Equatable {
     public let id: UUID
     public let name: String
     public let platform: DevicePlatform
+    public let isIPad: Bool
 
-    public init(id: UUID, name: String, platform: DevicePlatform = .ios) {
+    public init(id: UUID, name: String, platform: DevicePlatform = .ios, isIPad: Bool = false) {
         self.id = id
         self.name = name
         self.platform = platform
+        self.isIPad = isIPad
     }
 }
 
@@ -70,7 +72,7 @@ public struct RemoteAudioView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(phones) { phone in
-                            PhoneChoice(name: phone.name, platform: phone.platform, selected: selection == phone.id) { select(phone.id) }
+                            PhoneChoice(name: phone.name, platform: phone.platform, isIPad: phone.isIPad, selected: selection == phone.id) { select(phone.id) }
                         }
                     }
                 } header: {
@@ -141,6 +143,7 @@ public struct RemoteAudioView: View {
 private struct PhoneChoice: View {
     let name: String
     let platform: DevicePlatform
+    let isIPad: Bool
     let selected: Bool
     let choose: () -> Void
 
@@ -150,7 +153,7 @@ private struct PhoneChoice: View {
                 Label {
                     Text(name)
                 } icon: {
-                    PlatformMark(platform)
+                    PlatformMark(platform, isIPad: isIPad)
                         .frame(width: 18, height: 18)
                         .foregroundStyle(.tint)
                 }

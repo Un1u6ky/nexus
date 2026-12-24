@@ -1774,7 +1774,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         now.forEach { device ->
             val was = old[device.id]
             if (was == null) {
-                log(listOf(device.name, platformLabel(device.platform)).joinToString(" · "), LogTag.DISCOVERY)
+                log(listOf(device.name, platformLabel(presentationPlatform(device.platform, device.capabilities))).joinToString(" · "), LogTag.DISCOVERY)
             } else if (was.trust != TRUST_TRUSTED && device.trust == TRUST_TRUSTED) {
                 log("${device.name} is confirmed", LogTag.PAIRING)
             }

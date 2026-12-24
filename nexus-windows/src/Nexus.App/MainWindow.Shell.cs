@@ -355,13 +355,13 @@ public sealed partial class MainWindow
         }
 
         var chosen = Chosen(section);
-        DeviceMenuGlyph.Glyph = chosen is null ? "" : PlatformLook.Glyph(chosen.Platform);
+        DeviceMenuGlyph.Glyph = chosen is null ? "" : PlatformLook.Glyph(chosen.Platform, IsIPad(chosen));
         if (chosen is not null)
         {
             DeviceMenuGlyph.Foreground = GlyphBrush(chosen.Platform);
         }
         DeviceMenuText.Text = chosen?.DeviceName ?? "";
-        var key = section + "|" + string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}")) + chosen?.DeviceId;
+        var key = section + "|" + string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{IsIPad(device)}")) + chosen?.DeviceId;
         if (key == menuShown)
         {
             return;
@@ -375,7 +375,7 @@ public sealed partial class MainWindow
             var item = new ToggleMenuFlyoutItem
             {
                 Text = device.DeviceName,
-                Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform), Foreground = GlyphBrush(device.Platform) },
+                Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform, IsIPad(device)), Foreground = GlyphBrush(device.Platform) },
                 IsChecked = id == chosen?.DeviceId,
             };
             var owner = section;
@@ -403,7 +403,7 @@ public sealed partial class MainWindow
     }
 
     private string MyDevicesKey(IReadOnlyList<NearbyDevice> list) =>
-        string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{device.Online}{BatteryPercent(device.DeviceId)}"));
+        string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{IsIPad(device)}{device.Online}{BatteryPercent(device.DeviceId)}"));
 
     private void ApplyMyDevices()
     {
@@ -464,7 +464,7 @@ public sealed partial class MainWindow
         {
             Content = row,
             Tag = "dev:" + device.DeviceId,
-            Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform), Foreground = GlyphBrush(device.Platform) },
+            Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform, IsIPad(device)), Foreground = GlyphBrush(device.Platform) },
             InfoBadge = device.Online
                 ? new InfoBadge { Width = 8, Height = 8, MinWidth = 8, Background = OnlineBrush, Opacity = 1 }
                 : null,

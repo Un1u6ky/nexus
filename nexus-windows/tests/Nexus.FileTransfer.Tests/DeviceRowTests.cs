@@ -73,14 +73,30 @@ public class DeviceRowTests
         Assert.False(Sample(Guid.NewGuid(), "192.168.1.1").CanTryDirect);
     }
 
-    static NearbyDevice Sample(Guid id, string? host, TrustState trust = TrustState.Trusted, string name = "Mac", DevicePlatform platform = DevicePlatform.Macos) => new()
+    [Fact]
+    public void AnIPadUsesTheTabletMarkAndLabel()
+    {
+        var ipad = Sample(Guid.NewGuid(), "192.168.1.2", platform: DevicePlatform.Ios, capabilities: new[] { Capability.FileTransfer, new Capability("phone-client") });
+        Assert.True(ipad.IsIPad);
+        Assert.Equal("\uE70A", ipad.Glyph);
+        Assert.Equal("iPadOS", ipad.Caption);
+        Assert.Equal("iPadOS", NearbyDevice.PlatformLabel(DevicePlatform.Ios, true));
+        var iphone = Sample(Guid.NewGuid(), "192.168.1.3", platform: DevicePlatform.Ios);
+        Assert.False(iphone.IsIPad);
+        Assert.Equal("\uE8EA", iphone.Glyph);
+        Assert.Equal("iOS", iphone.Caption);
+        var tablet = Sample(Guid.NewGuid(), "192.168.1.4", platform: DevicePlatform.Android, capabilities: new[] { Capability.FileTransfer, new Capability("phone-client") });
+        Assert.False(tablet.IsIPad);
+    }
+
+    static NearbyDevice Sample(Guid id, string? host, TrustState trust = TrustState.Trusted, string name = "Mac", DevicePlatform platform = DevicePlatform.Macos, IReadOnlyList<Capability>? capabilities = null) => new()
     {
         DeviceId = id,
         DeviceName = name,
         Platform = platform,
         ProtocolVersion = 1,
         PublicKeyX963 = Array.Empty<byte>(),
-        Capabilities = new[] { Capability.FileTransfer },
+        Capabilities = capabilities ?? new[] { Capability.FileTransfer },
         Transports = new HashSet<TransportKind> { host == null ? TransportKind.Bluetooth : TransportKind.LocalNetwork },
         Lan = host == null ? null : new LanService
         {

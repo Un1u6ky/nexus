@@ -91,6 +91,13 @@ check(DeviceLink.links([.direct, .localNetwork, .bluetooth]) == ["Nexus Direct",
 check(DeviceLink.links([.bluetooth]) == ["BLE"], "a sighting alone is not a direct route")
 check(DeviceLink.summary(platform: "Mac", lan: true, bluetooth: false, online: true, capabilities: ["file-transfer"], trust: .trusted) == "Mac · LAN · Online · file-transfer · Trusted", "a device row lists how it was found")
 
+let ipad = NearbyDevice(deviceId: UUID(), deviceName: "iPad", platform: .ios, protocolVersion: 1, publicKeyX963: Data(), capabilities: [Capability(rawValue: "phone-client")], transports: [])
+check(ipad.isIPad, "an iPad that announces phone-client is iPadOS")
+let iphone = NearbyDevice(deviceId: UUID(), deviceName: "iPhone", platform: .ios, protocolVersion: 1, publicKeyX963: Data(), capabilities: [.fileTransfer], transports: [])
+check(!iphone.isIPad, "an iPhone without phone-client stays iOS")
+let androidTablet = NearbyDevice(deviceId: UUID(), deviceName: "Tablet", platform: .android, protocolVersion: 1, publicKeyX963: Data(), capabilities: [Capability(rawValue: "phone-client")], transports: [])
+check(!androidTablet.isIPad, "only iOS becomes iPadOS")
+
 let knock = TransferCue.samples(.sending)
 let finished = TransferCue.samples(.sent)
 check(knock.count == Int(0.24 * 48_000), "a single chime is one knock")

@@ -3,13 +3,15 @@ import SwiftUI
 /// The device icon for a platform. Linux has no SF Symbol, so it is drawn.
 public struct PlatformMark: View {
     let platform: DevicePlatform
+    let isIPad: Bool
 
-    public init(_ platform: DevicePlatform) {
+    public init(_ platform: DevicePlatform, isIPad: Bool = false) {
         self.platform = platform
+        self.isIPad = isIPad
     }
 
     public var body: some View {
-        if let symbol = platform.symbol {
+        if let symbol = isIPad ? "ipad" : platform.symbol {
             // Resizable, so a symbol fills its frame the way the drawn Linux mark does.
             Image(systemName: symbol)
                 .resizable()

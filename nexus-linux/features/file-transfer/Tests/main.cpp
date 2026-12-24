@@ -70,6 +70,13 @@ void aDeviceListedUnderAnotherIdIsNotHeldTwice() {
     expect(both.size() == 2, "a computer with the same name at another address is still held");
 }
 
+void anIPadIsShownAsIPadOS() {
+    expect(nexus::presentationPlatform("ios", {"file-transfer", "phone-client"}) == "ipados", "an iPad announces phone-client");
+    expect(nexus::presentationPlatform("ios", {}, "iPadOS 27.2") == "ipados", "a saved iPadOS system names the iPad");
+    expect(nexus::presentationPlatform("ios", {}, "iOS 27.2") == "ios", "an iPhone stays iOS");
+    expect(nexus::presentationPlatform("android", {"phone-client"}) == "android", "only iOS becomes iPadOS");
+}
+
 }
 
 void sizesReadTheSameAsTheOtherApps() {
@@ -84,6 +91,7 @@ int main() {
     theSelectedComputerGetsOneAddress();
     aShortGapKeepsTheComputer();
     aDeviceListedUnderAnotherIdIsNotHeldTwice();
+    anIPadIsShownAsIPadOS();
     // One question at a time; a withdrawn offer leaves the line, the next comes up.
     nexus::OfferLine line;
     expect(line.add({"a", "one.txt", 1}) && line.add({"b", "two.txt", 2}) && line.add({"c", "three.txt", 3}), "three offers");

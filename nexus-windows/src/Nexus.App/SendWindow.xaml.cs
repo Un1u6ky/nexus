@@ -254,7 +254,7 @@ public sealed class SendTarget
     {
         get
         {
-            var platform = Device.Platform switch
+            var platform = Device.IsIPad ? "iPadOS" : Device.Platform switch
             {
                 DevicePlatform.Macos => "Mac",
                 DevicePlatform.Windows => "Windows",

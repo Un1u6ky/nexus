@@ -101,14 +101,14 @@ public sealed partial class MainWindow
         var chosen = Chosen("screen");
         var peer = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
         DisplayPeerName.Text = chosen?.DeviceName ?? L.T("No device");
-        var iconKey = chosen is null ? "" : $"{chosen.Platform}";
+        var iconKey = chosen is null ? "" : $"{chosen.Platform}{IsIPad(chosen)}";
         if (DisplayPeerIcon.Tag as string != iconKey)
         {
             DisplayPeerIcon.Tag = iconKey;
             DisplayPeerIcon.Children.Clear();
             DisplayPeerIcon.Children.Add(chosen is null
                 ? new FontIcon { Glyph = "\uE8A7", FontSize = 24 }
-                : Tile(chosen.Platform, 40, null, false));
+                : Tile(chosen.Platform, 40, null, false, isIPad: IsIPad(chosen)));
         }
         if (chosen is null)
         {

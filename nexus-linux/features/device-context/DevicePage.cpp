@@ -337,10 +337,11 @@ void DevicePage::render() {
         }
         InfoCard item;
         item.title = QString::fromStdString(device.name);
-        item.platform = QString::fromStdString(device.platform);
-        item.caption = L::t(QString::fromStdString(platformName(device.platform)));
         item.dimmed = !device.online;
         const auto saved = details_.find(device.id);
+        const std::string shown = presentationPlatform(device.platform, device.capabilities, saved != details_.end() ? saved->second.systemName : std::string());
+        item.platform = QString::fromStdString(shown);
+        item.caption = L::t(QString::fromStdString(platformName(shown)));
         if (saved != details_.end()) {
             const auto& detail = saved->second;
             const QString time = QLocale().toString(QDateTime::fromMSecsSinceEpoch(detail.updated).time(), QLocale::ShortFormat);

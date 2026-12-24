@@ -125,6 +125,7 @@ import nexus.android.device.DeviceScreen
 import nexus.android.files.DeviceLines
 import nexus.android.files.FileTransferScreen
 import nexus.android.files.platformIcon
+import nexus.android.files.presentationPlatform
 import nexus.android.find.FindPage
 import nexus.android.find.FindSoundButton
 import nexus.android.device.BatteryBadge
@@ -319,7 +320,7 @@ fun NexusApp(model: AppModel) {
                                                 onBlock = model::block,
                                             )
                                             "Find device" -> FindPage(model.findPeers, model::playFind, model::stopRemoteFind)
-                                            "Blocked devices" -> BlockedScreen(model.trusted, model::removeTrust)
+                                            "Blocked devices" -> BlockedScreen(model.trusted, model::removeTrust) { id -> model.deviceCard(id)?.platform }
                                             "Screen", "Phone", "Media" -> TabletWorkspace(model, TabletSection.entries.first { it.label == shown }, startSound)
                                             "Remote camera", "Remote audio", "Sound", "Virtual display", "Remote desktop" -> MediaPage(model, onPhoneSound = startSound)
                                             "Device control" -> RemotePage(model)
@@ -954,7 +955,7 @@ private fun Dialogs(model: AppModel, onChooseFolder: () -> Unit) {
                             ItemRow(
                                 title = device.name,
                                 detail = DeviceLines.send(device).joinToString(" · ") { L.t(it) },
-                                icon = platformIcon(device.platform),
+                                icon = platformIcon(presentationPlatform(device.platform, device.capabilities)),
                                 online = device.online,
                                 onClick = { model.sendShared(device.id) },
                             )

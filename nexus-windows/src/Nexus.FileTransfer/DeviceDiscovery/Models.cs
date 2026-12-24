@@ -28,9 +28,12 @@ public sealed class NearbyDevice
     public required DateTimeOffset LastSeen { get; init; }
     public bool Online { get; init; } = true;
 
+    /// An iPad announces `phone-client`; its wire platform stays `ios`.
+    public bool IsIPad => Platform == DevicePlatform.Ios && Capabilities.Any(item => item.RawValue == "phone-client");
+
     /// Segoe icon for the device row, as the Mac's platform marks: a laptop for a Mac, a PC for Windows,
-    /// a monitor for Linux, a phone for iPhone and Android.
-    public string Glyph => Platform switch
+    /// a monitor for Linux, a tablet for iPadOS, a phone for iPhone and Android.
+    public string Glyph => IsIPad ? "\uE70A" : Platform switch
     {
         DevicePlatform.Macos => "\uE7F8",
         DevicePlatform.Windows => "\uE977",
@@ -49,9 +52,9 @@ public sealed class NearbyDevice
     public static Func<string, string> Translate { get; set; } = text => text;
 
     /// The second line of the device row, short as on the Mac tiles: the platform while online, Offline otherwise.
-    public string Caption => Translate(Online ? PlatformLabel(Platform) : "Offline");
+    public string Caption => Translate(Online ? PlatformLabel(Platform, IsIPad) : "Offline");
 
-    public static string PlatformLabel(DevicePlatform platform) => platform switch
+    public static string PlatformLabel(DevicePlatform platform, bool isIPad = false) => isIPad && platform == DevicePlatform.Ios ? "iPadOS" : platform switch
     {
         DevicePlatform.Macos => "Mac",
         DevicePlatform.Windows => "Windows",
@@ -66,7 +69,7 @@ public sealed class NearbyDevice
     {
         get
         {
-            var parts = new List<string> { Platform.ToWire() };
+            var parts = new List<string> { IsIPad ? "ipados" : Platform.ToWire() };
             if (Transports.Contains(TransportKind.LocalNetwork))
             {
                 parts.Add(Transports.Contains(TransportKind.Direct) ? "Nexus Direct" : "LAN");

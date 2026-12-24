@@ -14,7 +14,9 @@ inline std::vector<ListRow> phoneRows(const Session* session, std::initializer_l
         for (const auto* phone : session->peers(feature, true)) {
             const QString id = QString::fromStdString(phone->id);
             if (std::none_of(rows.begin(), rows.end(), [&](const ListRow& row) { return row.id == id; })) {
-                rows.push_back({id, QString::fromStdString(phone->name), phone->platform == "ios" ? "iPhone" : "Android", QString::fromStdString(phone->platform)});
+                const std::string shown = presentationPlatform(phone->platform, phone->capabilities);
+                const QString label = shown == "ipados" ? "iPadOS" : phone->platform == "ios" ? "iPhone" : "Android";
+                rows.push_back({id, QString::fromStdString(phone->name), label, QString::fromStdString(shown)});
             }
         }
     }

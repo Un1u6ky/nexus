@@ -329,7 +329,9 @@ void VirtualDisplayPage::render() {
         if (record == nullptr || record->trust != 1 || offer.id == session_->localId()) {
             continue;
         }
-        rows.push_back({offer.id, QString::fromStdString(record->name), "Wants a display", QString::fromStdString(record->platform)});
+        const Device* live = session_->device(offer.id);
+        const auto shown = presentationPlatform(record->platform, live != nullptr ? live->capabilities : std::vector<std::string>{});
+        rows.push_back({offer.id, QString::fromStdString(record->name), "Wants a display", QString::fromStdString(shown)});
     }
     std::sort(rows.begin(), rows.end(), [](const ListRow& a, const ListRow& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
     // The row stays in place whether the computer asks or not, so nothing jumps when it comes and goes.
@@ -343,7 +345,9 @@ void VirtualDisplayPage::render() {
         return;
     }
     peerName_->setText(QString::fromStdString(record->name));
-    showPlatform(QString::fromStdString(record->platform));
+    const Device* live = session_->device(selected_);
+    const std::string shown = presentationPlatform(record->platform, live != nullptr ? live->capabilities : std::vector<std::string>{});
+    showPlatform(QString::fromStdString(shown));
     if (record->platform == "ios" || record->platform == "android") {
         // A phone asks from its own Nexus once Add Display is pressed here; this computer never calls it.
         const Device* device = session_->device(selected_);

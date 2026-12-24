@@ -239,7 +239,7 @@ void HandoffPage::fillHistory() {
 void HandoffPage::render() {
     std::vector<ListRow> rows;
     for (const auto* device : session_->peers("handoff")) {
-        rows.push_back({QString::fromStdString(device->id), QString::fromStdString(device->name), "Online", QString::fromStdString(device->platform)});
+        rows.push_back({QString::fromStdString(device->id), QString::fromStdString(device->name), "Online", QString::fromStdString(presentationPlatform(device->platform, device->capabilities))});
     }
     std::sort(rows.begin(), rows.end(), [](const ListRow& a, const ListRow& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
     const bool reachable = std::any_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; });

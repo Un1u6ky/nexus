@@ -125,7 +125,7 @@ QString bytes(std::uint64_t value) {
 
 // Only the platform, or Offline: how the device is reached is on its page under Devices.
 QString subtitle(const Device& device) {
-    return L::t(device.online ? QString::fromStdString(platformName(device.platform)) : QString("Offline"));
+    return L::t(device.online ? QString::fromStdString(platformName(presentationPlatform(device.platform, device.capabilities))) : QString("Offline"));
 }
 
 // Opens the file manager with the file selected; a file manager without that opens the folder.
