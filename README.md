@@ -186,16 +186,7 @@ iOS не даёт ни одному приложению звонить и от�
 
 Проверка `SHA256SUMS` вручную: `sha256sum --strict --check SHA256SUMS` на Linux или `shasum -a 256 -c SHA256SUMS` на Mac; если скачана только часть файлов, добавьте `--ignore-missing`. Повреждённый или подменённый файл даёт ошибку и ненулевой код возврата.
 
-<details>
-<summary>Секреты репозитория для Release</summary>
-
-Секреты репозитория (Settings → Secrets and variables → Actions → Secrets) нужны только Release; CI и pull request их не получают:
-
-- `NEXUS_UPDATE_SIGNING_KEY_BASE64` — base64 файла `~/.nexus-release/update-signing.key` (PKCS#8 Ed25519, открытая часть вшита в `nexus-update`). Храните офлайн-копию; без секрета релиз не подписывается и не публикуется.
-- `NEXUS_ANDROID_KEYSTORE_BASE64` — base64 файла `~/.android/nexus-release.jks` (`base64 -i file | tr -d '\n'` на Mac, `base64 -w0 file` на Linux); `NEXUS_ANDROID_KEYSTORE_PASSWORD` — пароль хранилища; необязательные `NEXUS_ANDROID_KEY_ALIAS` (по умолчанию `nexus-release`) и `NEXUS_ANDROID_KEY_PASSWORD` (по умолчанию пароль хранилища). Без ключа официальный релиз не собирается: APK из обычного CI без секретов не подписан и не ставится обновлением поверх установленного.
-- `NEXUS_MACOS_CERTIFICATE_BASE64` — base64 `.p12` с сертификатом и закрытым ключом «Nexus Release» (экспортируйте из связки ключей); `NEXUS_MACOS_CERTIFICATE_PASSWORD` — пароль `.p12`; необязательный `NEXUS_MACOS_SIGN_IDENTITY` (по умолчанию `Nexus Release`). Без сертификата официальный релиз не собирается, а обычная Mac-сборка в CI подписывается ad-hoc.
-
-</details>
+Как настроить секреты Release, написано в [CONTRIBUTING.md](CONTRIBUTING.md#секреты-релиза).
 
 <details>
 <summary>Ограничения и диагностика</summary>
@@ -404,16 +395,7 @@ An official release starts with a version tag push `v<version>` (for example `v1
 
 Check `SHA256SUMS` by hand with `sha256sum --strict --check SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on a Mac; when only some files were downloaded, add `--ignore-missing`. A damaged or replaced file fails the check with a non-zero exit code.
 
-<details>
-<summary>Repository secrets for Release</summary>
-
-Repository secrets (Settings → Secrets and variables → Actions → Secrets) are required only for Release; CI and pull requests never receive them:
-
-- `NEXUS_UPDATE_SIGNING_KEY_BASE64` — base64 of `~/.nexus-release/update-signing.key` (PKCS#8 Ed25519; its public half is built into `nexus-update`). Keep an offline copy; without this secret a release is not signed or published.
-- `NEXUS_ANDROID_KEYSTORE_BASE64` — base64 of `~/.android/nexus-release.jks` (`base64 -i file | tr -d '\n'` on a Mac, `base64 -w0 file` on Linux); `NEXUS_ANDROID_KEYSTORE_PASSWORD` — the store password; optional `NEXUS_ANDROID_KEY_ALIAS` (default `nexus-release`) and `NEXUS_ANDROID_KEY_PASSWORD` (defaults to the store password). Without the key an official release is not built: the APK from ordinary CI without secrets is unsigned and cannot update an installed app.
-- `NEXUS_MACOS_CERTIFICATE_BASE64` — base64 of a `.p12` with the "Nexus Release" certificate and private key (export it from the keychain); `NEXUS_MACOS_CERTIFICATE_PASSWORD` — the `.p12` password; optional `NEXUS_MACOS_SIGN_IDENTITY` (default `Nexus Release`). Without the certificate an official release is not built, while an ordinary Mac CI build is signed ad-hoc.
-
-</details>
+How to set up the Release secrets is in [CONTRIBUTING.md](CONTRIBUTING.md#release-secrets).
 
 <details>
 <summary>Limitations and diagnostics</summary>
