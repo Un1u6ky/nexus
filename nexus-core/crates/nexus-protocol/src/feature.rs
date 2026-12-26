@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ProtocolError;
 
+mod phone;
+
 /// Capability names that may appear in `feature`. The sender and the receiver both announce it.
 pub const FEATURE_NAMES: &[&str] = &[
     "handoff",
@@ -37,6 +39,19 @@ const MAX_THUMB_B64: usize = 53_400;
 pub struct FeatureEnvelope {
     pub feature: String,
     pub kind: String,
+}
+
+impl FeatureEnvelope {
+    /// Old peers validate the kind before dispatch. Keep legacy messages usable
+    /// without negotiating the extended phone schemas.
+    pub fn extension(&self) -> Option<&'static str> {
+        match (self.feature.as_str(), self.kind.as_str()) {
+            (_, "error") | ("calls", "dial") | ("messages", "compose") => None,
+            ("calls", _) => Some("calls-remote"),
+            ("messages", _) => Some("messages-sync"),
+            _ => None,
+        }
+    }
 }
 
 fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ProtocolError> {
@@ -99,6 +114,7 @@ struct NotificationReply {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CallDial {
+    request_id: Option<String>,
     number: String,
     #[serde(default)]
     name: Option<String>,
@@ -107,6 +123,7 @@ struct CallDial {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MessageCompose {
+    request_id: Option<String>,
     #[serde(default)]
     recipients: Vec<String>,
     #[serde(default)]
@@ -378,17 +395,19 @@ pub fn check_feature(bytes: &[u8]) -> Result<FeatureEnvelope, ProtocolError> {
         }
         ("calls", "dial") => {
             let body: CallDial = parse(bytes)?;
-            ensure(number_allowed(&body.number) && body.name.as_deref().is_none_or(|n| short(n, 128)))?;
+            ensure(body.request_id.as_deref().is_none_or(id) && number_allowed(&body.number) && body.name.as_deref().is_none_or(|n| short(n, 128)))?;
         }
         ("messages", "compose") => {
             let body: MessageCompose = parse(bytes)?;
             ensure(
-                body.recipients.len() <= 20
+                body.request_id.as_deref().is_none_or(id)
+                    && body.recipients.len() <= 20
                     && body.recipients.iter().all(|r| number_allowed(r) || (r.contains('@') && short(r, 128)))
                     && short(&body.body, 4096)
                     && (!body.recipients.is_empty() || !body.body.is_empty()),
             )?;
         }
+        ("calls" | "messages", _) => phone::check(&envelope, bytes)?,
         ("device-control", "command") => {
             let body: Command = parse(bytes)?;
             ensure(CONTROL_ACTIONS.contains(&body.action.as_str()))?;
@@ -555,6 +574,21 @@ mod tests {
             r#"{"feature":"notifications","kind":"reply","id":"n2","text":"On my way"}"#,
             r#"{"feature":"calls","kind":"dial","number":"+31 (20) 555-0100","name":"Anna"}"#,
             r#"{"feature":"messages","kind":"compose","recipients":["+31205550100"],"body":"On my way"}"#,
+            r#"{"feature":"calls","kind":"dial","requestId":"r","number":"+31205550100"}"#,
+            r#"{"feature":"calls","kind":"state","callId":"c","state":"ringing","direction":"incoming","number":"","name":"Anna","app":"Phone","since":1,"actions":["answer","decline"]}"#,
+            r#"{"feature":"calls","kind":"command","requestId":"r","callId":"c","action":"keypad","value":"*"}"#,
+            r#"{"feature":"calls","kind":"result","requestId":"r","ok":false,"error":"unavailable"}"#,
+            r#"{"feature":"calls","kind":"history-request","requestId":"r","limit":200}"#,
+            r#"{"feature":"calls","kind":"history","requestId":"r","cursor":"1:2","items":[{"id":"3:4","number":"123","direction":"outgoing","missed":false,"time":10,"duration":5}]}"#,
+            r#"{"feature":"calls","kind":"changed","scope":"history"}"#,
+            r#"{"feature":"calls","kind":"state-request"}"#,
+            r#"{"feature":"messages","kind":"threads-request","requestId":"r","limit":100}"#,
+            r#"{"feature":"messages","kind":"threads","requestId":"r","items":[{"threadId":"7","address":"123","body":"Hi","time":10,"unread":2}]}"#,
+            r#"{"feature":"messages","kind":"thread-request","requestId":"r","threadId":"7","before":"10:3","limit":100}"#,
+            r#"{"feature":"messages","kind":"thread","requestId":"r","threadId":"7","items":[{"messageId":"4","address":"123","body":"Hi","time":11,"direction":"incoming"}]}"#,
+            r#"{"feature":"messages","kind":"incoming","threadId":"7","message":{"messageId":"5","address":"123","body":"Yo","time":12,"direction":"incoming"}}"#,
+            r#"{"feature":"messages","kind":"send","requestId":"r","recipients":["+3120"],"body":"Hi"}"#,
+            r#"{"feature":"messages","kind":"status","requestId":"r","messageId":"r","state":"delivered"}"#,
             r#"{"feature":"device-control","kind":"command","action":"set-volume","value":0.5}"#,
             r#"{"feature":"device-control","kind":"command","action":"shutdown"}"#,
             r#"{"feature":"device-control","kind":"state-request"}"#,
@@ -611,6 +645,19 @@ mod tests {
             r#"{"feature":"handoff","kind":"open","url":"javascript:alert(1)"}"#,
             r#"{"feature":"handoff","kind":"open"}"#,
             r#"{"feature":"calls","kind":"dial","number":"abc"}"#,
+            r#"{"feature":"calls","kind":"state","callId":"c","state":"unknown","direction":"incoming","number":"","since":1,"actions":[]}"#,
+            r#"{"feature":"calls","kind":"command","requestId":"r","callId":"c","action":"answer","value":"yes"}"#,
+            r#"{"feature":"calls","kind":"command","requestId":"r","callId":"c","action":"keypad","value":"**"}"#,
+            r#"{"feature":"calls","kind":"result","requestId":"r","ok":true,"error":"no"}"#,
+            r#"{"feature":"calls","kind":"history-request","requestId":"r","limit":201}"#,
+            r#"{"feature":"calls","kind":"history","requestId":"r","items":[{"id":"i","number":"1","direction":"sideways","missed":false,"time":1,"duration":0}]}"#,
+            r#"{"feature":"calls","kind":"ringing","callId":"c","state":"active","direction":"incoming","number":"","since":1,"actions":[]}"#,
+            r#"{"feature":"calls","kind":"changed","scope":"threads"}"#,
+            r#"{"feature":"messages","kind":"incoming","threadId":"7","message":{"messageId":"5","address":"123","body":"Yo","time":12,"direction":"outgoing"}}"#,
+            r#"{"feature":"messages","kind":"send","requestId":"r","recipients":["1","2"],"body":"Hi"}"#,
+            r#"{"feature":"messages","kind":"send","requestId":"r","recipients":["1"],"body":"  "}"#,
+            r#"{"feature":"messages","kind":"status","requestId":"r","messageId":"r","state":"delivered","error":"x"}"#,
+            r#"{"feature":"messages","kind":"thread-request","requestId":"r","threadId":"7","cursor":"1:2","limit":10}"#,
             r#"{"feature":"notifications","kind":"reply","id":"n2","text":"  "}"#,
             r#"{"feature":"notifications","kind":"reply","text":"hi"}"#,
             r#"{"feature":"device-control","kind":"command","action":"reboot"}"#,
@@ -646,6 +693,18 @@ mod tests {
             assert!(check_feature(sample.as_bytes()).is_err(), "{sample}");
             assert!(encode_message(&ProtocolMessage::Feature(sample.as_bytes().to_vec())).is_err(), "{sample}");
         }
+    }
+
+    #[test]
+    fn phone_extensions_need_their_own_capability() {
+        let old = check_feature(br#"{"feature":"calls","kind":"dial","number":"123"}"#).unwrap();
+        assert_eq!(old.extension(), None);
+        let old_reply = check_feature(br#"{"feature":"messages","kind":"result","requestId":"r","ok":true}"#).unwrap();
+        assert_eq!(old_reply.extension(), Some("messages-sync"));
+        let command = check_feature(br#"{"feature":"calls","kind":"command","requestId":"r","callId":"c","action":"end"}"#).unwrap();
+        assert_eq!(command.extension(), Some("calls-remote"));
+        let long = format!(r#"{{"feature":"messages","kind":"send","requestId":"r","recipients":["1"],"body":"{}"}}"#, "a".repeat(4097));
+        assert!(check_feature(long.as_bytes()).is_err());
     }
 
     #[test]

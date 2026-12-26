@@ -13,6 +13,7 @@ public sealed class PhoneNotificationSettings
     public string? DeviceName { get; set; }
 
     public bool ShowToasts { get; set; } = true;
+    public bool ShowCallWindow { get; set; } = true;
 
     /// A one-time code goes to the clipboard as soon as its notification comes.
     public bool CopyCodes { get; set; } = true;

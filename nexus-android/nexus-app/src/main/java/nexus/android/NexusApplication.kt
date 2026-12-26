@@ -1,6 +1,7 @@
 package nexus.android
 
 import android.app.Application
+import nexus.android.calls.SystemCallSource
 import nexus.android.core.L
 import nexus.android.notifications.NotificationRelay
 
@@ -25,6 +26,13 @@ class NexusApplication : Application() {
         // on, Nexus starts so the notifications reach the computers.
         NotificationRelay.onBind = {
             val on = getSharedPreferences("nexus", MODE_PRIVATE).getBoolean(BACKGROUND_KEY, false)
+            if (on && BackgroundWork.permitted(this)) model.startInBackground()
+        }
+        // Android binds the in-call service when a call arrives. With background work on and Calls shared,
+        // Nexus starts so the call state and controls reach computers even when it was not open.
+        SystemCallSource.onServiceBound = {
+            val prefs = getSharedPreferences("nexus", MODE_PRIVATE)
+            val on = prefs.getBoolean(BACKGROUND_KEY, false) && prefs.getBoolean("shareCalls", false)
             if (on && BackgroundWork.permitted(this)) model.startInBackground()
         }
     }

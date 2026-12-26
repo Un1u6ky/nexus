@@ -36,7 +36,7 @@ struct AppEvent {
 // The capabilities this app advertises, the same set as Mac and Windows.
 inline constexpr const char* kCapabilities =
     "file-transfer,clipboard,device-context,battery,find-device,camera,microphone,"
-    "handoff,notifications,calls,messages,device-control,media-control,photos,contacts,calendar,media-streaming,quiet-mode,presence,remote-input";
+    "handoff,notifications,calls,calls-remote,messages,messages-sync,device-control,media-control,photos,contacts,calendar,media-streaming,quiet-mode,presence,remote-input";
 
 using MediaHandler = std::function<void(const NexusMediaC& event)>;
 
@@ -59,6 +59,8 @@ public:
     bool sendFilesTo(const QString& id, const QStringList& paths);
     // Where Nexus keeps its files; known before the core starts.
     static QString dataDirectory();
+    // The local call log / SMS copy of one trusted phone in the app data folder.
+    static QString phoneDataFile(const QString& dataDir, const QString& id);
     void cancel(const QString& id);
     void answerPairing(const QString& id, bool accept);
     void answerTransfer(const QString& id, bool accept);

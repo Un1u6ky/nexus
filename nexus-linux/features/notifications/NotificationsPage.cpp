@@ -139,7 +139,7 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     });
     connect(clear_, &QPushButton::clicked, this, [this] {
         list_.clear();
-        iphoneItems_.clear();
+        iphoneCleared();
         for (const quint32 id : shown_) {
             notify::close(id);
         }
@@ -236,12 +236,28 @@ void NotificationsPage::showIphoneStatus() {
     iphoneStatus_->setText(text);
 }
 
+bool NotificationsPage::desktopAlerts() const {
+    return popups_->isChecked();
+}
+
+bool NotificationsPage::actOnCall(const QString& peer, quint32 uid, bool answer) {
+    const auto item = iphoneItems_.constFind(uid);
+    if (peer.isEmpty() || peer != iphoneDeviceId() || !iphoneAllowed() || !iphoneConnected()
+        || !session_->allows(DevicePermissions::Kind::Calls, peer)
+        || item == iphoneItems_.constEnd() || !item->call
+        || (answer ? item->positive : item->negative).empty()) return false;
+    ancs_->perform(uid, answer);
+    return true;
+}
+
 void NotificationsPage::iphonePosted(const IphoneNotification& item) {
     if (!iphoneAllowed()) {
         return;
     }
     const bool fresh = !iphoneItems_.contains(item.uid);
+    if (!fresh && iphoneItems_.value(item.uid).call && !item.call) emit iphoneCallGone(item.uid);
     iphoneItems_.insert(item.uid, item);
+    if (item.call || item.missed) emit iphoneCall(iphoneDeviceId(), item);
     PhoneNotification row;
     row.id = iphoneId(item.uid);
     row.peer = iphoneName_.toStdString();
@@ -262,6 +278,7 @@ void NotificationsPage::iphonePosted(const IphoneNotification& item) {
 }
 
 void NotificationsPage::iphoneRemoved(quint32 uid) {
+    if (iphoneItems_.value(uid).call) emit iphoneCallGone(uid);
     iphoneItems_.remove(uid);
     if (list_.dismiss(iphoneId(uid), iphoneName_.toStdString())) {
         notify::close(shown_.take(iphonePath_ + "\n" + QString::number(uid)));
@@ -271,6 +288,9 @@ void NotificationsPage::iphoneRemoved(quint32 uid) {
 
 // The iPhone numbers its notifications anew after a reconnect, so the old ones go.
 void NotificationsPage::iphoneCleared() {
+    for (const auto& item : iphoneItems_) {
+        if (item.call) emit iphoneCallGone(item.uid);
+    }
     iphoneItems_.clear();
     if (list_.dropPrefix("ancs-")) {
         fill();
@@ -521,8 +541,8 @@ void NotificationsPage::fill() {
         std::vector<QPushButton*> actions;
         // An iPhone's notification comes with the actions the iPhone offers for it.
         const quint32 uid = item.id.compare(0, 5, "ancs-") == 0 ? static_cast<quint32>(std::strtoul(item.id.c_str() + 5, nullptr, 10)) : 0;
-        const auto iphone = item.id.compare(0, 5, "ancs-") == 0 ? iphoneItems_.constFind(uid) : iphoneItems_.constEnd();
-        if (iphone != iphoneItems_.constEnd()) {
+        const auto iphone = item.peerId.empty() && item.id.compare(0, 5, "ancs-") == 0 ? iphoneItems_.constFind(uid) : iphoneItems_.constEnd();
+        if (iphone != iphoneItems_.constEnd() && (!iphone->call || session_->allows(DevicePermissions::Kind::Calls, iphoneDeviceId()))) {
             for (const bool positive : {true, false}) {
                 const QString text = QString::fromStdString(positive ? iphone->positive : iphone->negative);
                 if (text.isEmpty()) {
@@ -530,6 +550,8 @@ void NotificationsPage::fill() {
                 }
                 auto* act = positive ? accentButton(text) : button(text);
                 connect(act, &QPushButton::clicked, this, [this, uid, positive] {
+                    if (!iphoneAllowed() || !iphoneItems_.contains(uid)) return;
+                    if (iphoneItems_.value(uid).call && !session_->allows(DevicePermissions::Kind::Calls, iphoneDeviceId())) return;
                     iphoneNote_.clear();
                     showIphoneStatus();
                     ancs_->perform(uid, positive);

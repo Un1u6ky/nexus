@@ -144,6 +144,7 @@ public sealed partial class MainWindow : Window
             phone.Dispose();
             camera.Dispose();
             wifi.Dispose();
+            CloseCallPopup();
             ClosePhoneNotifications();
             hub.Dispose();
             SystemMicrophone.Close();

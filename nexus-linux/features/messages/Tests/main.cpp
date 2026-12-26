@@ -1,4 +1,5 @@
 #include "MessageDraft.hpp"
+#include "SmsRules.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -26,6 +27,28 @@ int main() {
     expect(onlyBody && onlyBody->recipients.empty() && onlyBody->body == "Hi", "text alone is a draft");
     expect(!parseSmsLink("sms:"), "an empty link is nothing");
     expect(!parseSmsLink("tel:112"), "another scheme is nothing");
+
+    expect(smsAddressAllowed("+31 20 555-0100") && smsAddressAllowed("12345"),
+        "phone numbers are SMS addresses");
+    expect(!smsAddressAllowed("") && !smsAddressAllowed("Anna") && !smsAddressAllowed("123\n45")
+        && !smsAddressAllowed("+31/20"), "words and separators are not one SMS address");
+    expect(smsBodyAllowed("Hello") && smsBodyAllowed("Привет") && smsBodyAllowed(std::string(4096, 'a')),
+        "text fits 4096 UTF-8 bytes");
+    expect(!smsBodyAllowed("   \n") && !smsBodyAllowed(std::string(4097, 'a')),
+        "blank or too long text is not sent");
+    std::string next;
+    expect(smsStateTransition("sending", "sent", next) && next == "sent", "Sending becomes Sent");
+    expect(smsStateTransition("sent", "delivered", next) && next == "delivered", "Sent becomes Delivered");
+    expect(smsStateTransition("sending", "failed", next) && next == "failed", "Sending becomes failed");
+    expect(!smsStateTransition("delivered", "failed", next) && !smsStateTransition("failed", "delivered", next),
+        "Delivered and failed are final");
+    expect(!smsStateTransition("sent", "sent", next), "the same state changes nothing");
+    expect(smsStateTransition("sending", "timeout", next) && next == "timeout"
+        && smsStateTransition("timeout", "delivered", next) && next == "delivered",
+        "a timeout is local and a late delivery report still updates it");
+    expect(!smsStateTransition("sent", "timeout", next), "a sent SMS is not downgraded by a stale timeout");
+    expect(!smsStateTransition("sending", "delivered", next) || next == "delivered",
+        "a carrier can report delivered before sent arrives");
     std::cout << "messages tests passed\n";
     return 0;
 }

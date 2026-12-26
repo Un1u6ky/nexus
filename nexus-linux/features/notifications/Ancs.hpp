@@ -31,6 +31,7 @@ enum AncsEventFlag : std::uint8_t {
 };
 
 inline constexpr std::uint8_t kAncsIncomingCall = 1;
+inline constexpr std::uint8_t kAncsMissedCall = 2;
 
 // Attribute numbers of a notification; the app's display name is attribute 0 of an app answer.
 enum AncsAttribute : std::uint8_t {
@@ -113,6 +114,7 @@ struct IphoneNotification {
     std::string message;
     std::uint64_t time = 0;
     bool call = false;
+    bool missed = false;
     bool silent = false;
     bool preExisting = false;
     // Empty when the iPhone offers no such action.

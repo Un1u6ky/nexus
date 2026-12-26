@@ -766,6 +766,8 @@ public sealed partial class MainWindow
         if (phoneDevice)
         {
             DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Remote, "\uE8EA", "Remote: control this PC", "Lock, sleep, volume, tracks, phone mouse and keyboard"));
+            DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Calls, "\uE717", "Calls", "Show and control calls from this phone."));
+            DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Messages, "\uE8BD", "Messages", "Read and send messages through this phone."));
             DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Notifications, "", "Notifications on this PC",
                 device.Platform == DevicePlatform.Ios ? "They come over Bluetooth, as to an accessory." : ""));
         }

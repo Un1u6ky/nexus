@@ -33,7 +33,7 @@ NXS1 передаёт файлы, буфер, медиа и сообщения �
 
 Повтор nonce отклоняется.
 
-В подписанные биты HELLO входят только возможности, которые знает каждое выпущенное ядро: от `file-transfer` до `find-device` (биты 0–21). `photos`, `contacts`, `calendar`, `media-control`, `quiet-mode` и `phone-client` идут в списке, но не в подписи. Старое ядро выбрасывает незнакомые имена до проверки подписи, и с новыми битами в подписи она бы не сошлась. Список всё равно идёт внутри взаимного TLS с закреплённым отпечатком сертификата.
+В подписанные биты HELLO входят только возможности, которые знает каждое выпущенное ядро: от `file-transfer` до `find-device` (биты 0–21). `photos`, `contacts`, `calendar`, `media-control`, `quiet-mode`, `phone-client`, `calls-remote` и `messages-sync` идут в списке, но не в подписи. Старое ядро выбрасывает незнакомые имена до проверки подписи, и с новыми битами в подписи она бы не сошлась. Список всё равно идёт внутри взаимного TLS с закреплённым отпечатком сертификата.
 
 ### Сессия
 
@@ -121,8 +121,8 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 | `notifications` | `post` | `id`, `app`, `title`, `body`, `time` (unix), `reply` (необязательно, true: на уведомление можно ответить текстом) |
 | `notifications` | `dismiss` | `id` |
 | `notifications` | `reply` | `id`, `text` (1–4096 байт; ответ компьютера на уведомление телефона) |
-| `calls` | `dial` | `number` (цифры и `+-().*#,;`, пробелы), `name?` |
-| `messages` | `compose` | `recipients` (до 20), `body` (до 4096) |
+| `calls` | `dial` | `number` (цифры и `+-().*#,;`, пробелы), `name?`, `requestId?` |
+| `messages` | `compose` | `recipients` (до 20), `body` (до 4096 байт UTF-8), `requestId?` |
 | `device-control` | `command` | `action`: `lock`, `sleep`, `display-sleep`, `shutdown`, `volume-up`, `volume-down`, `mute`, `set-volume` с `value` от 0 до 1. `shutdown` телефон шлёт, только если компьютер перечислил его в `actions`: старое ядро такую команду отбрасывает |
 | `device-control` | `state-request`, `state` | `state`: `volume?`, `muted?`, `actions` — что умеет управляемый компьютер |
 | `media-control` | `command` | `action`: `play-pause`, `next`, `previous` |
@@ -148,6 +148,27 @@ Windows объявляет в состоянии `move`, `button`, `click`, `scr
 `pointerSide` — где этот компьютер держит получателя у края своего экрана для общего курсора, `pointerStamp` — когда это выбрали (секунды с 1970). Mac и Windows кладут их в `presence` для компьютера, куда идёт курсор (или для всех компьютеров курсора, пока ни один не выбран), при появлении устройства и сразу после выбора, и при выключенном курсоре тоже. Получатель берёт их только от своего выбранного компьютера (или от любого, пока не выбран) и только если время новее его собственного выбора; сторону он ставит зеркально (слева ↔ справа) и обратно как новую не шлёт. Старое ядро лишние поля пропускает, новое принимает только эти три стороны.
 
 Длинный ответ делится на несколько кадров с тем же `requestId`: у страницы фото и контактов есть `offset` и `total`, у календаря — `total`.
+
+**Звонки и SMS.** Для новых `kind` обе стороны должны объявить `calls` вместе с `calls-remote` или `messages` вместе с `messages-sync` соответственно. В `feature` остаётся `calls` или `messages`. Старое ядро отклоняет незнакомый `kind`, поэтому без общего расширения остаются прежние `dial` и `compose` без ожидания подтверждения. С расширением и `requestId` телефон после открытия системного окна отвечает в той же фиче `result` с `{requestId, ok: true}`. Это подтверждает только открытие окна. При отказе на запрос приходит `error` с `{requestId, reason}`: `disabled`, `permission`, `unavailable` или `failed`. Через 15 с без ответа компьютер сообщает, что телефон не ответил.
+
+| feature | Компьютер → телефон | Телефон → компьютер |
+| --- | --- | --- |
+| `calls` | `state-request` `{}` | `state` `{callId, state, direction, number, name?, app?, since, actions}`; события `ringing` и `ended` несут те же поля |
+| `calls` | `command` `{requestId, callId, action, value?}` | `result` `{requestId, ok, error?}` |
+| `calls` | `history-request` `{requestId, cursor?, limit}` | `history` `{requestId, cursor?, reset?, items}` |
+| `messages` | `threads-request` `{requestId, cursor?, limit}` | `threads` `{requestId, cursor?, items}` |
+| `messages` | `thread-request` `{requestId, threadId, before?, limit}` | `thread` `{requestId, threadId, cursor?, items}` |
+| `messages` | `send` `{requestId, threadId?, recipients, body}` | `result` или `status` `{requestId, messageId, state}` |
+| `messages` | — | `incoming` `{threadId, message}` |
+| `calls`, `messages` | — | `changed` `{scope}`: `calls` или `history` для звонков, `threads` для сообщений. Компьютер заново запрашивает соответствующее состояние или список |
+
+Все идентификаторы, `cursor` и `before` — строки. `since` и `time` — миллисекунды Unix, `direction` — `incoming` или `outgoing`. Состояние звонка: `idle`, `ringing`, `dialing`, `active`, `held`, `ended`. `number` может быть пустой строкой. `actions` — массив строк с доступными действиями: `answer`, `decline`, `end`, `hold`, `resume`, `mute`, `keypad` (DTMF), `dial`. Команда указывает `callId` и одно действие.
+
+У каждой страницы `limit` — целое от 1 до 200. Первую запрашивают без курсора; `cursor` из ответа передают в следующем запросе как `cursor`, для `thread-request` — как `before`. Без `cursor` в ответе список закончен. Элементы `items`:
+
+- `history`: `{id, number, name?, direction, missed, time, duration, sim?}`, `missed` — логическое значение, `duration` — секунды.
+- `threads`: `{threadId, address, name?, body, time, unread}`, `unread` — целое число непрочитанных SMS.
+- `thread` и поле `message` в `incoming`: `{messageId, address, body, time, direction, state?}`. Состояние SMS — `sent`, `delivered` или `failed`. У `send` в массиве `recipients` ровно один номер, `body` — до 4096 байт UTF-8. В ответе и последующих отчётах `messageId` равен `requestId` отправки. Только отчёт о доставке даёт `delivered`.
 
 Кто какую роль играет, решает приложение. Mac и Windows — управляемые компьютеры и смотрят фото, контакты и календарь телефона. iPhone — пульт и источник: команду `device-control` к нему он отклоняет ошибкой. iPad и Android с планшетным интерфейсом также запрашивают данные и принимают уведомления, ссылки и звук телефона. Они объявляют `phone-client`: это признак принимающей стороны для телефонов, не новый вид сообщения. Обновлённые приложения iPhone и Android учитывают его вместе с соответствующей возможностью при выборе получателя. Mac на запрос своих фото, контактов и календаря отвечает ошибкой. Linux — тоже управляемый компьютер и смотрит данные телефона; на запрос своих фото, контактов, календаря и на просьбу позвонить он отвечает ошибкой. `quiet-mode` объявляют все пять приложений. При включённой синхронизации принимается состояние от доверенного устройства, если его `since` новее локального, либо при одинаковом времени чужой режим включён, а локальный выключен. Метка времени при пересылке не меняется. Реализация на каждой платформе учитывает доступность системного механизма фокусирования (см. [features.md](features.md)).
 
@@ -305,7 +326,7 @@ The signature is computed over canonical bytes, not over the JSON. The algorithm
 
 A repeated nonce is rejected.
 
-The signed HELLO bits hold only the capabilities every released core knows: `file-transfer` through `find-device` (bits 0–21). `photos`, `contacts`, `calendar`, `media-control`, `quiet-mode`, and `phone-client` are in the list but not in the signature. An old core drops unknown names before it checks the signature, and with new bits in the signature it would not match. The list still travels inside mutual TLS with a pinned certificate fingerprint.
+The signed HELLO bits hold only the capabilities every released core knows: `file-transfer` through `find-device` (bits 0–21). `photos`, `contacts`, `calendar`, `media-control`, `quiet-mode`, `phone-client`, `calls-remote`, and `messages-sync` are in the list but not in the signature. An old core drops unknown names before it checks the signature, and with new bits in the signature it would not match. The list still travels inside mutual TLS with a pinned certificate fingerprint.
 
 ### Session
 
@@ -393,8 +414,8 @@ The queue of camera and sound samples waiting to be sent holds at most 4 MiB. Wh
 | `notifications` | `post` | `id`, `app`, `title`, `body`, `time` (unix), `reply` (optional, true: the notification takes a typed answer) |
 | `notifications` | `dismiss` | `id` |
 | `notifications` | `reply` | `id`, `text` (1–4096 bytes); a computer's answer to a phone's notification |
-| `calls` | `dial` | `number` (digits and `+-().*#,;`, spaces), `name?` |
-| `messages` | `compose` | `recipients` (up to 20), `body` (up to 4096) |
+| `calls` | `dial` | `number` (digits and `+-().*#,;`, spaces), `name?`, `requestId?` |
+| `messages` | `compose` | `recipients` (up to 20), `body` (up to 4096 UTF-8 bytes), `requestId?` |
 | `device-control` | `command` | `action`: `lock`, `sleep`, `display-sleep`, `shutdown`, `volume-up`, `volume-down`, `mute`, `set-volume` with `value` from 0 to 1. A phone sends `shutdown` only if the computer listed it in `actions`: an older core drops the command |
 | `device-control` | `state-request`, `state` | `state`: `volume?`, `muted?`, `actions` — what the controlled computer can do |
 | `media-control` | `command` | `action`: `play-pause`, `next`, `previous` |
@@ -420,6 +441,27 @@ Windows advertises `move`, `button`, `click`, `scroll`, `text`, and `key` in its
 `pointerSide` is where this computer keeps the receiver at the edge of its screen for the shared pointer, `pointerStamp` when that was chosen (seconds since 1970). The Mac and Windows put them into `presence` for the computer the pointer goes to (or for every computer of the pointer while none is chosen), when the device appears and right after a choice, also while the pointer is off. The receiver takes them only from its own chosen computer (or from any while none is chosen) and only when the time is newer than its own choice; it sets the side mirrored (left ↔ right) and does not send it back as new. An older core skips the extra fields; a new one accepts only these three sides.
 
 A long answer is split into several frames with the same `requestId`: a page of photos and contacts has `offset` and `total`, the calendar has `total`.
+
+**Calls and SMS.** New `kind` values require both sides to announce `calls` with `calls-remote` or `messages` with `messages-sync`, respectively. The `feature` stays `calls` or `messages`. An old core rejects unknown kinds, so without the shared extension the peers keep using `dial` and `compose` without expecting confirmation. With the extension and a `requestId`, the phone replies on the same feature with `result` `{requestId, ok: true}` once the system sheet opens. This confirms only that the sheet opened. A rejected request gets `error` `{requestId, reason}`: `disabled`, `permission`, `unavailable`, or `failed`. After 15 seconds without a reply the computer reports that the phone did not respond.
+
+| feature | Computer → phone | Phone → computer |
+| --- | --- | --- |
+| `calls` | `state-request` `{}` | `state` `{callId, state, direction, number, name?, app?, since, actions}`; `ringing` and `ended` events carry the same fields |
+| `calls` | `command` `{requestId, callId, action, value?}` | `result` `{requestId, ok, error?}` |
+| `calls` | `history-request` `{requestId, cursor?, limit}` | `history` `{requestId, cursor?, reset?, items}` |
+| `messages` | `threads-request` `{requestId, cursor?, limit}` | `threads` `{requestId, cursor?, items}` |
+| `messages` | `thread-request` `{requestId, threadId, before?, limit}` | `thread` `{requestId, threadId, cursor?, items}` |
+| `messages` | `send` `{requestId, threadId?, recipients, body}` | `result` or `status` `{requestId, messageId, state}` |
+| `messages` | — | `incoming` `{threadId, message}` |
+| `calls`, `messages` | — | `changed` `{scope}`: `calls` or `history` for calls, `threads` for messages. The computer requests the corresponding state or list again |
+
+All identifiers, `cursor`, and `before` are strings. `since` and `time` are Unix milliseconds; `direction` is `incoming` or `outgoing`. Call states are `idle`, `ringing`, `dialing`, `active`, `held`, and `ended`. `number` may be an empty string. `actions` is an array of strings naming available actions: `answer`, `decline`, `end`, `hold`, `resume`, `mute`, `keypad` (DTMF), `dial`. A command specifies `callId` and one action.
+
+Every page request has an integer `limit` from 1 to 200. Omit the cursor on the first request. Pass the reply's `cursor` as `cursor` on the next request, or as `before` for `thread-request`. A reply without `cursor` ends the list. Elements of `items`:
+
+- `history`: `{id, number, name?, direction, missed, time, duration, sim?}`, with a boolean `missed` and `duration` in seconds.
+- `threads`: `{threadId, address, name?, body, time, unread}`, where `unread` is the integer count of unread text messages.
+- `thread` and the `message` field of `incoming`: `{messageId, address, body, time, direction, state?}`. SMS states are `sent`, `delivered`, and `failed`. For `send`, the `recipients` array holds exactly one number and `body` is at most 4096 UTF-8 bytes. In the reply and subsequent reports, `messageId` equals the original send's `requestId`. Only a delivery report establishes `delivered`.
 
 The app decides who plays which role. The Mac and Windows are controlled computers and view the phone's photos, contacts, and calendar. The iPhone is the remote and the source: it rejects a `device-control` command sent to it with an error. iPad and Android with the tablet workspace also request phone data and receive phone notifications, links, and sound. They announce `phone-client`, a receiving-role capability for phones; it adds no message kind. Updated iPhone and Android apps check it together with the corresponding feature capability when selecting recipients. The Mac answers a request for its own photos, contacts, and calendar with an error. Linux is a controlled computer too and views the phone's data; it answers a request for its own photos, contacts, calendar, and a request to call with an error. `quiet-mode` is announced by all five apps. While sync is enabled, a state from a trusted device is accepted if its `since` is newer than the local value, or if both timestamps are equal and only the incoming mode is active. The timestamp is preserved when forwarded. Each platform accounts for the availability of its system Focus mechanism (see [features.md](features.md)).
 

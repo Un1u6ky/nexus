@@ -2320,10 +2320,15 @@ fn feature_shared(shared: &Shared, peer: &VerifiedPeer, feature: &str) -> bool {
     local && peer.info.capabilities.iter().any(|item| item == feature)
 }
 
+fn message_shared(shared: &Shared, peer: &VerifiedPeer, envelope: &nexus_protocol::FeatureEnvelope) -> bool {
+    feature_shared(shared, peer, &envelope.feature)
+        && envelope.extension().is_none_or(|name| feature_shared(shared, peer, name))
+}
+
 /// Sends one feature message. A peer that did not announce the feature would not know the frame.
 async fn push_feature(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, json: Vec<u8>) -> Result<(), NexusError> {
     let envelope = nexus_protocol::check_feature(&json).map_err(|_| NexusError::InvalidArgument("feature message does not fit its schema".into()))?;
-    if !feature_shared(shared, peer, &envelope.feature) {
+    if !peer_trusted(shared, peer) || !message_shared(shared, peer, &envelope) {
         return Err(NexusError::Unsupported);
     }
     send_msg(link, ProtocolMessage::Feature(json)).await
@@ -2405,8 +2410,7 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
         ProtocolMessage::Feature(bytes) => {
             // Only a trusted device that announced the feature, to a device that announced it too.
             if let Ok(envelope) = nexus_protocol::check_feature(&bytes) {
-                let trusted = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
-                if trusted && feature_shared(shared, peer, &envelope.feature) {
+                if peer_trusted(shared, peer) && message_shared(shared, peer, &envelope) {
                     if let Ok(json) = String::from_utf8(bytes) {
                         (shared.emit)(NexusEvent::FeatureReceived { device_id: peer.info.device_id, feature: envelope.feature, json });
                     }

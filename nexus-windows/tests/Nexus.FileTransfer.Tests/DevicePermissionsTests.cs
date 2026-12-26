@@ -61,4 +61,28 @@ public class DevicePermissionsTests
         Assert.True(DevicePermissions.Parse("{not json").Allows(DevicePermissions.Kind.Clipboard, id));
         Assert.True(DevicePermissions.Parse("{\"unknown\":[\"x\"]}").Allows(DevicePermissions.Kind.Clipboard, id));
     }
+
+    [Fact]
+    public void CallsAndMessagesAreSeparateAndStayOff()
+    {
+        var phone = Guid.NewGuid();
+        var permissions = new DevicePermissions();
+        permissions.Set(DevicePermissions.Kind.Calls, phone, false);
+        var stored = permissions.Serialize();
+        Assert.Contains("\"calls\"", stored);
+        Assert.DoesNotContain("\"messages\"", stored);
+        var back = DevicePermissions.Parse(stored);
+        Assert.False(back.Allows(DevicePermissions.Kind.Calls, phone));
+        Assert.True(back.Allows(DevicePermissions.Kind.Messages, phone));
+
+        back.Set(DevicePermissions.Kind.Messages, phone, false);
+        var reloaded = DevicePermissions.Parse(back.Serialize());
+        Assert.False(reloaded.Allows(DevicePermissions.Kind.Calls, phone));
+        Assert.False(reloaded.Allows(DevicePermissions.Kind.Messages, phone));
+        Assert.True(reloaded.Allows(DevicePermissions.Kind.Calls, Guid.NewGuid()));
+
+        reloaded.Forget(phone);
+        Assert.True(reloaded.Allows(DevicePermissions.Kind.Calls, phone));
+        Assert.True(reloaded.Allows(DevicePermissions.Kind.Messages, phone));
+    }
 }

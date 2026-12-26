@@ -14,6 +14,8 @@ sealed class PhoneNotificationToasts : IDisposable
 {
     const string Group = "ancs";
     const string RemoteGroup = "nexus";
+    const string CallGroup = "calls";
+    const string MessageGroup = "messages";
     ToastRegistration? registration;
     ToastNotifier? notifier;
 
@@ -23,6 +25,10 @@ sealed class PhoneNotificationToasts : IDisposable
     public event Action<string, bool>? CodeInvoked;
     /// Send was pressed under a phone's notification: the device, the notification id, and the typed text.
     public event Action<Guid, string, string>? ReplyInvoked;
+    /// A call toast was clicked: the phone, and answer or decline, or null for the toast itself.
+    public event Action<Guid, string?>? CallInvoked;
+    /// An incoming SMS toast was clicked: the phone it came from.
+    public event Action<Guid>? MessageInvoked;
     const string ReplyInput = "reply";
 
     public void Register()
@@ -96,6 +102,43 @@ sealed class PhoneNotificationToasts : IDisposable
             RemoteGroup);
     }
 
+    /// A ringing call from a trusted phone: caller, source, and only the actions that phone offers.
+    public void ShowCall(Guid peer, string peerName, string caller, string? app, bool canAnswer, bool canDecline)
+    {
+        var launch = new Dictionary<string, string> { ["call"] = peer.ToString() };
+        var buttons = new List<ToastButton>();
+        if (canAnswer)
+        {
+            buttons.Add(new ToastButton(L.T("Accept"),
+                new Dictionary<string, string> { ["call"] = peer.ToString(), ["callAction"] = "answer" }));
+        }
+
+        if (canDecline)
+        {
+            buttons.Add(new ToastButton(L.T("Decline"),
+                new Dictionary<string, string> { ["call"] = peer.ToString(), ["callAction"] = "decline" }));
+        }
+
+        var title = string.IsNullOrWhiteSpace(caller) ? L.T("Unknown caller") : caller;
+        var attribution = string.IsNullOrWhiteSpace(app) ? peerName : $"{app} · {peerName}";
+        Show(ToastPayload.Xml(launch, [title, L.T("Incoming call")], attribution, buttons, true), CallTag(peer), CallGroup);
+    }
+
+    public void RemoveCall(Guid peer) => Quiet(() => ToastNotificationManager.History.Remove(CallTag(peer), CallGroup, ToastRegistration.AppId));
+
+    public void RemoveAllCalls() => Quiet(() => ToastNotificationManager.History.RemoveGroup(CallGroup, ToastRegistration.AppId));
+
+    /// An incoming SMS from a trusted phone.
+    public void ShowMessage(Guid peer, string peerName, string sender, string body)
+    {
+        var launch = new Dictionary<string, string> { ["sms"] = peer.ToString() };
+        Show(ToastPayload.Xml(launch, [sender, body], peerName, [], false), "sms-" + peer.ToString("N"), MessageGroup);
+    }
+
+    public void RemoveAllMessages() => Quiet(() => ToastNotificationManager.History.RemoveGroup(MessageGroup, ToastRegistration.AppId));
+
+    static string CallTag(Guid peer) => "call-" + peer.ToString("N");
+
     void Show(string payload, string tag, string group)
     {
         if (notifier is null)
@@ -157,6 +200,18 @@ sealed class PhoneNotificationToasts : IDisposable
     void OnInvoked(string text)
     {
         var arguments = ToastPayload.Parse(text);
+        if (arguments.TryGetValue("call", out var call) && Guid.TryParse(call, out var callPeer))
+        {
+            CallInvoked?.Invoke(callPeer, arguments.TryGetValue("callAction", out var callAction) ? callAction : null);
+            return;
+        }
+
+        if (arguments.TryGetValue("sms", out var sms) && Guid.TryParse(sms, out var smsPeer))
+        {
+            MessageInvoked?.Invoke(smsPeer);
+            return;
+        }
+
         if (arguments.TryGetValue("reply", out var replyTo) && arguments.TryGetValue("peer", out var peer) && Guid.TryParse(peer, out var peerId))
         {
             if (arguments.TryGetValue("input." + ReplyInput, out var typed) && typed.Trim().Length > 0)
@@ -199,6 +254,8 @@ sealed class PhoneNotificationToasts : IDisposable
 
         RemoveAll();
         RemoveAllRemote();
+        RemoveAllCalls();
+        RemoveAllMessages();
         registration?.Dispose();
         registration = null;
         notifier = null;

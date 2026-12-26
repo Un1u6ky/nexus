@@ -133,6 +133,10 @@ QString Session::dataDirectory() {
     return QDir::homePath() + "/.local/share/nexus";
 }
 
+QString Session::phoneDataFile(const QString& dataDir, const QString& id) {
+    return dataDir + "/phone-" + id + ".json";
+}
+
 bool Session::sendFilesTo(const QString& id, const QStringList& paths) {
     const auto address = sendTarget(devices_, id.toStdString());
     if (!address || !core_) {
@@ -464,10 +468,11 @@ void Session::dispatch(const AppEvent& event) {
         refresh();
         break;
     case NEXUS_EVENT_TRUST_CHANGED:
-        if (event.message == "removed") {
+        if (event.message == "removed" || event.message == "blocked") {
             permissions_.forget(event.deviceId.toStdString());
             held_.erase(event.deviceId.toStdString());
             savePermissions();
+            QFile::remove(phoneDataFile(dataDir_, event.deviceId));
         }
         refresh();
         break;
@@ -626,6 +631,7 @@ void Session::removeTrusted(const QString& id) {
     // Added back later, it starts with everything on.
     permissions_.forget(id.toStdString());
     savePermissions();
+    QFile::remove(phoneDataFile(dataDir_, id));
     if (core_ && !core_->removeTrust(id.toStdString())) {
         trustStatus_ = QString::fromStdString(core_->error());
     }
@@ -636,6 +642,7 @@ void Session::removeTrusted(const QString& id) {
 void Session::blockDevice(const QString& id) {
     permissions_.forget(id.toStdString());
     savePermissions();
+    QFile::remove(phoneDataFile(dataDir_, id));
     if (core_ && !core_->block(id.toStdString())) {
         trustStatus_ = QString::fromStdString(core_->error());
     }

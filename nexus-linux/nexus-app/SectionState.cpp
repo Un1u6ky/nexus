@@ -9,7 +9,7 @@ const std::vector<SectionTab>& sectionTabs(const std::string& section) {
     static const std::map<std::string, std::vector<SectionTab>> tabs = {
         {"share", {{"files", "Files"}, {"clipboard", "Clipboard"}, {"handoff", "Handoff"}}},
         {"screen", {{"desktop", "Remote desktop"}, {"display", "Display"}, {"pointer", "Pointer"}}},
-        {"phone", {{"notifications", "Notifications"}, {"calls", "Calls"}, {"data", "Phone data"}}},
+        {"phone", {{"notifications", "Notifications"}, {"calls", "Calls & Messages"}, {"data", "Phone data"}}},
         {"media", {{"sound", "Sound"}, {"camera", "Camera"}, {"microphone", "Microphone"}}},
     };
     static const std::vector<SectionTab> none;

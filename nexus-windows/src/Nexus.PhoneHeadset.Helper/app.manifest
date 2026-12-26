@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="Nexus.PhoneHeadset.Helper" />
+  <!-- Matches AppxManifest.xml. A sparse package gives this helper package identity, which
+       PhoneLineTransportDevice.RequestAccessAsync and PhoneCall require. -->
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="CN=Nexus"
+        packageName="Nexus.PhoneHeadset"
+        applicationId="NexusPhoneHeadset" />
+</assembly>

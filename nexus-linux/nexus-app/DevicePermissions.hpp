@@ -17,6 +17,8 @@ public:
         Clipboard,
         Remote,
         Notifications,
+        Calls,
+        Messages,
         // A computer's links open in the browser here; off, they go to the clipboard.
         Links,
         // The shared pointer goes to the computer and comes from it.

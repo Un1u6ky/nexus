@@ -18,6 +18,8 @@ public static class FeatureName
     public const string Notifications = "notifications";
     public const string Calls = "calls";
     public const string Messages = "messages";
+    public const string CallsRemote = "calls-remote";
+    public const string MessagesSync = "messages-sync";
     public const string DeviceControl = "device-control";
     public const string MediaControl = "media-control";
     public const string Presence = "presence";
@@ -34,7 +36,7 @@ public static class FeatureName
     /// Every name this PC speaks, after the core's file-transfer and the app's own.
     public static readonly string[] All =
     {
-        Handoff, Notifications, Calls, Messages, DeviceControl, MediaControl, Presence,
+        Handoff, Notifications, Calls, CallsRemote, Messages, MessagesSync, DeviceControl, MediaControl, Presence,
         Photos, Contacts, Calendar, MediaStreaming, RemoteInput, QuietMode,
     };
 }
@@ -201,6 +203,7 @@ public sealed class CallDial
 {
     public string Feature { get; set; } = FeatureName.Calls;
     public string Kind { get; set; } = "dial";
+    public string? RequestId { get; set; }
     public string Number { get; set; } = "";
     public string? Name { get; set; }
 
@@ -241,6 +244,7 @@ public sealed class MessageCompose
 {
     public string Feature { get; set; } = FeatureName.Messages;
     public string Kind { get; set; } = "compose";
+    public string? RequestId { get; set; }
     public List<string> Recipients { get; set; } = new();
     public string Body { get; set; } = "";
 

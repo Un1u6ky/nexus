@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sparse package for the Bluetooth HFP helper. Register it with ExternalLocation pointing at the
+     folder that contains NexusPhoneHeadset.exe and this manifest. The package supplies identity only;
+     the helper itself is an external file (uap10:AllowExternalContent). -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 rescap">
+  <Identity Name="Nexus.PhoneHeadset" Publisher="CN=Nexus" Version="1.3.0.0" ProcessorArchitecture="neutral" />
+  <Properties>
+    <DisplayName>Nexus Phone Headset</DisplayName>
+    <PublisherDisplayName>Nexus</PublisherDisplayName>
+    <Logo>Assets\Nexus.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26200.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <rescap:Capability Name="phoneLineTransportManagement" />
+    <rescap:Capability Name="phoneCall" />
+    <DeviceCapability Name="bluetooth" />
+  </Capabilities>
+  <Applications>
+    <Application Id="NexusPhoneHeadset" Executable="NexusPhoneHeadset.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+        DisplayName="Nexus Phone Headset"
+        Description="Connects a paired phone as a Bluetooth hands-free headset for Nexus calls"
+        BackgroundColor="transparent"
+        AppListEntry="none"
+        Square150x150Logo="Assets\Nexus.png"
+        Square44x44Logo="Assets\Nexus.png" />
+    </Application>
+  </Applications>
+</Package>

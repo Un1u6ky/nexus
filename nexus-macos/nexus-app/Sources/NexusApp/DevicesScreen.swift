@@ -302,6 +302,10 @@ struct DeviceDetailScreen: View {
                             if phone {
                                 Divider().padding(.leading, 14)
                                 permissionRow(.remote, String(localized: "Remote: control this Mac"), String(localized: "Lock, sleep, volume, tracks, phone mouse and keyboard"))
+                                Divider().padding(.leading, 14)
+                                permissionRow(.calls, String(localized: "Calls"), String(localized: "Show and control calls from this phone."))
+                                Divider().padding(.leading, 14)
+                                permissionRow(.messages, String(localized: "Messages"), String(localized: "Read and send messages through this phone."))
                             }
                             if !phone {
                                 Divider().padding(.leading, 14)

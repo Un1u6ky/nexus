@@ -47,9 +47,13 @@ public:
     QString iphoneDeviceId() const;
     // The BlueZ path of the iPhone paired for its notifications, or empty.
     QString iphoneDevicePath() const;
+    bool desktopAlerts() const;
+    bool actOnCall(const QString& peer, quint32 uid, bool answer);
     void render() override;
 
 signals:
+    void iphoneCall(QString peer, const IphoneNotification& call);
+    void iphoneCallGone(quint32 uid);
     // How many came since the page was last on screen.
     void unreadChanged(int count);
 

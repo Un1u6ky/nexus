@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Nexus.Calls;
 using Nexus.ClipboardSync;
 using Nexus.Localization;
 using Nexus.Pairing;
@@ -17,6 +18,7 @@ public sealed partial class MainWindow
     private readonly PhoneNotificationList phoneNotifications = new();
     private readonly PhoneNotificationToasts phoneToasts = new();
     private readonly CodeClipboard codeClipboard = new();
+    private readonly Dictionary<uint, Guid> ancsCallOwners = new();
     private PhoneNotificationSettings phoneSettings = new();
     private List<IphoneCandidate> iphones = new();
     private bool syncingIphones;
@@ -148,7 +150,9 @@ public sealed partial class MainWindow
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
             Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush"),
         });
-        if (item.PositiveLabel is not null || item.NegativeLabel is not null)
+        var allowCall = !item.IsCall || AncsOwner() is not Guid callOwner
+            || hub.Permissions.Allows(DevicePermissions.Kind.Calls, callOwner);
+        if (allowCall && (item.PositiveLabel is not null || item.NegativeLabel is not null))
         {
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
             if (item.PositiveLabel is { } positive)
@@ -310,6 +314,12 @@ public sealed partial class MainWindow
 
     private async Task PerformPhoneActionAsync(uint uid, AncsAction action)
     {
+        if (phoneNotifications.Find(uid) is { IsCall: true } && AncsOwner() is Guid callOwner
+            && !hub.Permissions.Allows(DevicePermissions.Kind.Calls, callOwner))
+        {
+            return;
+        }
+
         var error = await ancs.PerformAsync(uid, action);
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -336,6 +346,9 @@ public sealed partial class MainWindow
             return;
         }
 
+        var old = phoneNotifications.Find(item.Uid);
+        var allowCall = !item.IsCall || owner is not Guid callOwner
+            || hub.Permissions.Allows(DevicePermissions.Kind.Calls, callOwner);
         var fresh = phoneNotifications.Put(item);
         // The code is ready to paste before the notification is read, as on the Mac.
         if (fresh && item.Code is { } code)
@@ -345,7 +358,50 @@ public sealed partial class MainWindow
 
         if (fresh && phoneSettings.ShowToasts)
         {
-            phoneToasts.Show(item);
+            phoneToasts.Show(allowCall ? item : item with { PositiveLabel = null, NegativeLabel = null });
+        }
+
+        if (old is { IsCall: true } && !item.IsCall && ancsCallOwners.Remove(item.Uid, out var previousOwner))
+        {
+            hub.CallsFor(previousOwner).ClearExternalCall($"ancs-{item.Uid}");
+        }
+
+        if (owner is Guid phoneId && hub.Permissions.Allows(DevicePermissions.Kind.Calls, phoneId))
+        {
+            if (item.IsCall && allowCall)
+            {
+                var heading = item.Heading;
+                var clean = CallDial.Clean(heading);
+                var isNumber = clean is not null && clean == heading.Trim();
+                var actions = new List<string>();
+                if (!string.IsNullOrWhiteSpace(item.PositiveLabel)) actions.Add("answer");
+                if (!string.IsNullOrWhiteSpace(item.NegativeLabel)) actions.Add("decline");
+                var since = Math.Clamp(item.Date.ToUnixTimeMilliseconds(), 0, 253_402_300_799_999);
+                var call = new PhoneCall(
+                    $"ancs-{item.Uid}",
+                    "ringing",
+                    "incoming",
+                    isNumber ? heading.Trim() : "",
+                    isNumber || string.IsNullOrWhiteSpace(heading) ? null : heading,
+                    string.IsNullOrWhiteSpace(item.App) ? null : item.App,
+                    since,
+                    actions.ToArray());
+                ancsCallOwners[item.Uid] = phoneId;
+                hub.CallsFor(phoneId).SetExternalCall(call);
+            }
+            else if (item.Category == AncsCategory.MissedCall && (fresh || old is null || !old.IsCall))
+            {
+                var heading = item.Heading;
+                var clean = CallDial.Clean(heading);
+                var isNumber = clean is not null && clean == heading.Trim();
+                var phoneName = model.Trusted.FirstOrDefault(record => record.DeviceId == phoneId)?.DeviceName ?? "iPhone";
+                hub.CallsFor(phoneId).Remember(new DialRecord(
+                    isNumber ? heading.Trim() : "",
+                    isNumber || string.IsNullOrWhiteSpace(heading) ? null : heading,
+                    phoneName,
+                    item.Date,
+                    true));
+            }
         }
 
         phoneVersion++;
@@ -358,6 +414,10 @@ public sealed partial class MainWindow
         {
             phoneNotifications.Remove(uid);
             phoneToasts.Remove(item);
+            if (ancsCallOwners.Remove(uid, out var owner))
+            {
+                hub.CallsFor(owner).ClearExternalCall($"ancs-{uid}");
+            }
             phoneVersion++;
             RenderPhoneNotifications();
         }
@@ -365,6 +425,11 @@ public sealed partial class MainWindow
 
     private void PhoneCleared()
     {
+        foreach (var (uid, owner) in ancsCallOwners)
+        {
+            hub.CallsFor(owner).ClearExternalCall($"ancs-{uid}");
+        }
+        ancsCallOwners.Clear();
         phoneNotifications.Clear();
         phoneToasts.RemoveAll();
         phoneVersion++;

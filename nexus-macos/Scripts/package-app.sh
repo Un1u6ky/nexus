@@ -17,6 +17,7 @@ lipo -create "$ROOT/target/aarch64-apple-darwin/release/libnexus_ffi.a" \
 
 # Only the app: the test programs use @testable and build in debug (swift run).
 APP_SLICES=()
+HEADSET_SLICES=()
 for arch in arm64 x86_64; do
     # Some SwiftPM versions use the same product path for every architecture.
     build_args=(--scratch-path ".build/universal/$arch" -c release --arch "$arch")
@@ -25,6 +26,8 @@ for arch in arm64 x86_64; do
     rm -f "$bin_dir/Nexus"
     swift build "${build_args[@]}" --product Nexus
     APP_SLICES+=("$bin_dir/Nexus")
+    swift build "${build_args[@]}" --product NexusHeadset
+    HEADSET_SLICES+=("$bin_dir/NexusHeadset")
 done
 APP="$OUT/Nexus.app"
 # A running Nexus keeps the old binary open; replacing the bundle under it leaves the old window running.
@@ -44,11 +47,14 @@ launchctl bootout "gui/$(id -u)/local.nexus.macos.remove-microphone" >/dev/null 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create "${APP_SLICES[@]}" -output "$APP/Contents/MacOS/Nexus"
+mkdir -p "$APP/Contents/Helpers"
+lipo -create "${HEADSET_SLICES[@]}" -output "$APP/Contents/Helpers/NexusHeadset"
 cp App/Info.plist "$APP/Contents/Info.plist"
 cp "$ICONS/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ICONS/MenuBarIcon.png" "$APP/Contents/Resources/MenuBarIcon.png"
 rm -rf "$APP/Contents/Resources/ru.lproj"
 cp -R App/ru.lproj "$APP/Contents/Resources/ru.lproj"
+cat features/calls/HeadsetInfo.ru.strings >> "$APP/Contents/Resources/ru.lproj/InfoPlist.strings"
 mkdir -p "$APP/Contents/Resources/en.lproj"
 chmod +x "$APP/Contents/MacOS/Nexus"
 
@@ -80,6 +86,7 @@ if [ -z "$SIGN" ]; then
     echo "Signing ad-hoc: each build is a new app to macOS. Run Scripts/make-signing-identity.sh once to keep one signature." >&2
 fi
 echo "Signing with: $SIGN"
+codesign --force --sign "$SIGN" "$APP/Contents/Helpers/NexusHeadset"
 build_swift_extension NexusFinderSync "$SYNC/MacOS/NexusFinderSync" \
     -framework AppKit -framework FinderSync \
     -Xlinker -bundle \

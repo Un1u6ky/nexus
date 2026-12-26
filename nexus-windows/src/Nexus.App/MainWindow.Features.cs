@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Nexus.ActivityHandoff;
 using Nexus.Calendar;
+using Nexus.Calls;
 using Nexus.Contacts;
 using Nexus.Localization;
 using Nexus.Messages;
@@ -34,6 +35,7 @@ public sealed partial class MainWindow
     private void LoadFeatures()
     {
         hub = new FeatureHub(model, DispatcherQueue);
+        HookCalls();
         hub.WebMediaOpen = (id, camera, microphone) => DispatcherQueue.TryEnqueue(() => phone.ReceiveWebMedia(id, camera, microphone));
         hub.WebMediaStop = id => DispatcherQueue.TryEnqueue(() => phone.StopWebMedia(id));
         model.WebPolicy = (kind, id) => kind switch
@@ -43,8 +45,6 @@ public sealed partial class MainWindow
         };
         hub.Changed += RenderFeaturesSoon;
         hub.Handoff.Changed += RenderFeaturesSoon;
-        hub.Calls.Changed += RenderFeaturesSoon;
-        hub.Messages.Changed += RenderFeaturesSoon;
         hub.Remote.Changed += RenderFeaturesSoon;
         hub.Photos.Changed += RenderFeaturesSoon;
         hub.Contacts.Changed += RenderFeaturesSoon;
@@ -536,22 +536,118 @@ public sealed partial class MainWindow
     private sealed class CallsPage : FeaturePageBase
     {
         readonly StackPanel content = new();
+        readonly TextBlock empty = Note("No trusted phone is nearby.");
+
+        readonly StackPanel livePanel = new() { Spacing = 6 };
+        readonly Border liveCard;
+        readonly TextBlock liveCaller = new() { Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextWrapping = TextWrapping.WrapWholeWords };
+        readonly TextBlock liveSource = Small();
+        readonly TextBlock liveState = new();
+        readonly TextBlock liveTimer = Small();
+        readonly TextBlock liveStatus = Small();
+        readonly StackPanel liveActions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+        readonly Grid liveKeypad = new() { ColumnSpacing = 6, RowSpacing = 6, Visibility = Visibility.Collapsed };
+        bool keypadOpen;
+        string? liveCallId;
+        string liveActionsShown = "";
+        Guid? livePeer;
+        PhoneCall? liveCurrent;
+        CallsModel? liveCallsModel;
+
+        readonly StackPanel callsGroup = new() { Spacing = 8 };
         readonly TextBox number = new() { PlaceholderText = "Phone number" };
         readonly Button call = Accent("Call");
-        readonly TextBlock empty = Note("No trusted phone is nearby.");
-        readonly StackPanel form = new() { Spacing = 8 };
+        readonly StackPanel callForm = new() { Spacing = 8 };
+        readonly TextBlock callsDisabledNote = Note("Calls are turned off for this phone on its page under Devices.");
+        readonly TextBlock callsNote = Small("The call starts once you tap Call on the phone.");
         readonly TextBlock callStatus = Small();
         readonly StackPanel recent = new() { Spacing = 8 };
+        readonly TextBlock recentEmpty = Note("Numbers you call from this PC show up here.");
+
+        readonly StackPanel historyGroup = new() { Spacing = 8 };
+        readonly Button clearHistory = new() { Content = "Clear history" };
+        readonly Button loadMoreHistory = new() { Content = "Load more" };
+        readonly TextBlock historyStatus = Small();
+        readonly TextBlock historyEmpty = Note("No calls yet.");
+        readonly StackPanel historyList = new() { Spacing = 8 };
+
+        readonly StackPanel messagesGroup = new() { Spacing = 8 };
+        readonly TextBlock messagesPermissionNote = Note("Messages are turned off for this phone on its page under Devices.");
+        readonly TextBlock messagesNote = Small("The message opens on the phone. Tap Send there.");
+        readonly StackPanel syncPanel = new() { Spacing = 8 };
+        readonly Button newMessage = new() { Content = "New message" };
+        readonly Button refreshThreads = new() { Content = "Refresh" };
+        readonly StackPanel threadsWrap = new() { Spacing = 8 };
+        readonly StackPanel threadList = new() { Spacing = 6 };
+        readonly TextBlock threadsEmpty = Note("No messages yet.");
+        readonly Button loadMoreThreads = new() { Content = "Load more" };
+        readonly StackPanel conversationPanel = new() { Spacing = 8 };
+        readonly TextBlock conversationTitle = new() { Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        readonly Button backThreads = new() { Content = "Back" };
+        readonly StackPanel bubbles = new() { Spacing = 6 };
+        readonly Button loadOlder = new() { Content = "Load earlier messages" };
         readonly TextBox to = new() { Header = "To", PlaceholderText = "Number or email, comma between several" };
         readonly TextBox body = new() { Header = "Message", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80 };
         readonly TextBlock messageStatus = Small();
-        readonly Button write = Accent("Write on Phone");
+        readonly Button write = Accent("Send");
+        readonly Border composeCard;
+        readonly StackPanel draftsGroup = new() { Spacing = 4 };
+        readonly StackPanel draftsList = new() { Spacing = 4 };
+
+        Guid? phoneId;
+        string phoneName = "";
+        bool callsPeer, callsAllowed, callsExtended, messagesPeer, messagesAllowed, messagesSync;
+        CallsModel? callsModel;
+        MessagesModel? messagesModel;
+        string loadedKey = "";
         string recentShown = "";
+        string historyShown = "";
+        string threadsShown = "";
+        string conversationShown = "";
+        string draftsShown = "";
+        bool syncingText;
+        Microsoft.UI.Dispatching.DispatcherQueueTimer? callClock;
 
         public CallsPage(MainWindow window) : base(window)
         {
             Root = Scrolling(content);
-            content.Children.Add(Strong("Call from the phone"));
+
+            livePanel.Children.Add(liveCaller);
+            livePanel.Children.Add(liveSource);
+            livePanel.Children.Add(liveState);
+            livePanel.Children.Add(liveTimer);
+            livePanel.Children.Add(liveStatus);
+            livePanel.Children.Add(liveActions);
+            for (var column = 0; column < 3; column++)
+            {
+                liveKeypad.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
+
+            for (var row = 0; row < 4; row++)
+            {
+                liveKeypad.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
+
+            var keys = new[] { "1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#" };
+            for (var index = 0; index < keys.Length; index++)
+            {
+                var key = keys[index];
+                var button = new Button { Content = key, Padding = new Thickness(8, 5, 8, 5), HorizontalAlignment = HorizontalAlignment.Stretch };
+                button.Click += (_, _) => CallCommand("keypad", key);
+                Grid.SetRow(button, index / 3);
+                Grid.SetColumn(button, index % 3);
+                liveKeypad.Children.Add(button);
+            }
+
+            livePanel.Children.Add(liveKeypad);
+            liveCard = Box(livePanel);
+            liveCard.Visibility = Visibility.Collapsed;
+            content.Children.Add(liveCard);
+            content.Children.Add(empty);
+
+            content.Children.Add(callsGroup);
+            callsGroup.Children.Add(Strong("Call from the phone"));
+            callsGroup.Children.Add(callsDisabledNote);
             var dialRow = new Grid { ColumnSpacing = 8 };
             dialRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             dialRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -559,7 +655,7 @@ public sealed partial class MainWindow
             Grid.SetColumn(call, 1);
             dialRow.Children.Add(call);
             call.IsEnabled = false;
-            number.TextChanged += (_, _) => call.IsEnabled = CallDial.Clean(number.Text) is not null;
+            number.TextChanged += (_, _) => RefreshDialButton();
             number.KeyDown += (_, args) =>
             {
                 if (args.Key == Windows.System.VirtualKey.Enter)
@@ -568,18 +664,87 @@ public sealed partial class MainWindow
                 }
             };
             call.Click += (_, _) => Call();
-            form.Children.Add(dialRow);
-            form.Children.Add(callStatus);
-            form.Children.Add(recent);
-            var card = new StackPanel { Spacing = 8 };
-            card.Children.Add(empty);
-            card.Children.Add(form);
-            content.Children.Add(Box(card));
-            content.Children.Add(Small("The call starts once you tap Call on the phone."));
-            content.Children.Add(Strong("Message from the phone"));
-            var message = new StackPanel { Spacing = 8 };
-            message.Children.Add(to);
-            message.Children.Add(body);
+            callForm.Children.Add(dialRow);
+            callForm.Children.Add(callStatus);
+            callForm.Children.Add(recentEmpty);
+            callForm.Children.Add(recent);
+            var callBox = new StackPanel { Spacing = 8 };
+            callBox.Children.Add(callForm);
+            callsGroup.Children.Add(Box(callBox));
+            callsGroup.Children.Add(callsNote);
+
+            content.Children.Add(historyGroup);
+            var historyHeader = new Grid { ColumnSpacing = 8 };
+            historyHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            historyHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            historyHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var historyTitle = Strong("Call history");
+            historyTitle.VerticalAlignment = VerticalAlignment.Center;
+            historyHeader.Children.Add(historyTitle);
+            loadMoreHistory.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(loadMoreHistory, 1);
+            historyHeader.Children.Add(loadMoreHistory);
+            clearHistory.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(clearHistory, 2);
+            historyHeader.Children.Add(clearHistory);
+            historyGroup.Children.Add(historyHeader);
+            historyGroup.Children.Add(historyStatus);
+            historyGroup.Children.Add(historyEmpty);
+            historyGroup.Children.Add(historyList);
+            clearHistory.Click += (_, _) =>
+            {
+                if (callsAllowed && callsModel is not null)
+                {
+                    callsModel.Clear();
+                }
+            };
+            loadMoreHistory.Click += (_, _) =>
+            {
+                if (callsAllowed && callsExtended && callsModel is not null && !callsModel.Loading)
+                {
+                    callsModel.Load(true);
+                }
+            };
+
+            content.Children.Add(messagesGroup);
+            messagesGroup.Children.Add(Strong("Messages"));
+            messagesGroup.Children.Add(messagesPermissionNote);
+            messagesGroup.Children.Add(messagesNote);
+            messagesGroup.Children.Add(syncPanel);
+
+            var messagesHeader = new Grid { ColumnSpacing = 8 };
+            messagesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            messagesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var conversationsTitle = Strong("Conversations");
+            conversationsTitle.VerticalAlignment = VerticalAlignment.Center;
+            messagesHeader.Children.Add(conversationsTitle);
+            var messageButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            messageButtons.Children.Add(newMessage);
+            messageButtons.Children.Add(refreshThreads);
+            Grid.SetColumn(messageButtons, 1);
+            messagesHeader.Children.Add(messageButtons);
+            syncPanel.Children.Add(messagesHeader);
+
+            syncPanel.Children.Add(threadsWrap);
+            threadsWrap.Children.Add(threadsEmpty);
+            threadsWrap.Children.Add(threadList);
+            threadsWrap.Children.Add(loadMoreThreads);
+
+            syncPanel.Children.Add(conversationPanel);
+            var conversationHeader = new Grid { ColumnSpacing = 8 };
+            conversationHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            conversationHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            conversationHeader.Children.Add(conversationTitle);
+            backThreads.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(backThreads, 1);
+            conversationHeader.Children.Add(backThreads);
+            conversationPanel.Children.Add(conversationHeader);
+            conversationPanel.Children.Add(bubbles);
+            conversationPanel.Children.Add(loadOlder);
+
+            var composePanel = new StackPanel { Spacing = 8 };
+            composePanel.Children.Add(to);
+            composePanel.Children.Add(body);
             var sendRow = new Grid { ColumnSpacing = 8 };
             sendRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             sendRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -587,57 +752,275 @@ public sealed partial class MainWindow
             sendRow.Children.Add(messageStatus);
             Grid.SetColumn(write, 1);
             sendRow.Children.Add(write);
-            message.Children.Add(sendRow);
-            to.TextChanged += (_, _) => { Hub.Messages.To = to.Text; Refresh(); };
-            body.TextChanged += (_, _) => { Hub.Messages.Body = body.Text; Refresh(); };
-            write.Click += (_, _) =>
+            composePanel.Children.Add(sendRow);
+            composeCard = Box(composePanel);
+            composeCard.Visibility = Visibility.Collapsed;
+            messagesGroup.Children.Add(composeCard);
+            messagesGroup.Children.Add(draftsGroup);
+            draftsGroup.Children.Add(Strong("Recent messages"));
+            draftsGroup.Children.Add(draftsList);
+
+            to.TextChanged += (_, _) =>
             {
-                if (Hub.Compose(to.Text, body.Text))
+                if (!syncingText && phoneId is Guid id)
                 {
-                    body.Text = "";
+                    Hub.MessagesFor(id).To = to.Text;
+                }
+                RefreshComposeState();
+            };
+            body.TextChanged += (_, _) =>
+            {
+                if (!syncingText && phoneId is Guid id)
+                {
+                    Hub.MessagesFor(id).Body = body.Text;
+                }
+                RefreshComposeState();
+            };
+            write.Click += (_, _) => SendMessage();
+            newMessage.Click += (_, _) =>
+            {
+                messagesModel?.Select(null);
+            };
+            refreshThreads.Click += (_, _) =>
+            {
+                if (messagesModel is not null)
+                {
+                    messagesModel.Load();
+                    if (messagesModel.Selected is { } selected)
+                    {
+                        messagesModel.Select(selected);
+                    }
                 }
             };
-            content.Children.Add(Box(message));
-            content.Children.Add(Small("The message opens on the phone. Tap Send there."));
+            loadMoreThreads.Click += (_, _) => messagesModel?.Load(true);
+            backThreads.Click += (_, _) => messagesModel?.Select(null);
+            loadOlder.Click += (_, _) =>
+            {
+                if (messagesModel?.Selected is { } selected)
+                {
+                    messagesModel.Select(selected, more: true);
+                }
+            };
+
+            callClock = window.DispatcherQueue.CreateTimer();
+            callClock.Interval = TimeSpan.FromSeconds(1);
+            callClock.Tick += (_, _) =>
+            {
+                if (liveCurrent is { } call && liveCard.Visibility == Visibility.Visible)
+                {
+                    liveTimer.Text = CallDuration(call);
+                }
+            };
+            callClock.Start();
+
+            content.Children.Add(Strong("Phone headset"));
+            var headsetPanel = PhoneHeadsetPanel.Create(Hub.PhoneHeadset);
+            UiText.Translate(headsetPanel);
+            content.Children.Add(headsetPanel);
         }
 
         public override FrameworkElement Root { get; }
 
+        public override void Shown()
+        {
+            loadedKey = "";
+        }
+
         void Call()
         {
-            if (CallDial.Clean(number.Text) is not null && Hub.Dial(number.Text, null))
+            if (phoneId is not Guid id || !callsAllowed || !callsPeer || CallDial.Clean(number.Text) is null)
+            {
+                return;
+            }
+
+            if (Hub.Dial(number.Text, null))
             {
                 number.Text = "";
             }
         }
 
-        void Refresh() => write.IsEnabled = Hub.Peers(FeatureName.Messages, true).Count > 0
-            && (MessageDraft.Recipients(to.Text).Count > 0 || body.Text.Length > 0);
+        void RefreshDialButton() => call.IsEnabled = callsPeer && callsAllowed && CallDial.Clean(number.Text) is not null;
+
+        void CallCommand(string action, string? value = null)
+        {
+            if (livePeer is not Guid peer || liveCallsModel?.Current is not { } call)
+            {
+                return;
+            }
+
+            Window.CallAction(peer, call, action, value);
+        }
+
+        void SendMessage()
+        {
+            if (phoneId is not Guid id || messagesModel is null || !messagesPeer || !messagesAllowed)
+            {
+                return;
+            }
+
+            if (messagesSync)
+            {
+                if (!messagesModel.Available)
+                {
+                    return;
+                }
+
+                var address = (messagesModel.Selected?.Address ?? to.Text).Trim();
+                if (!MessagesModel.CanSend(address, body.Text))
+                {
+                    return;
+                }
+
+                messagesModel.SendSms(address, body.Text);
+                body.Text = "";
+            }
+            else if (Hub.Compose(to.Text, body.Text))
+            {
+                body.Text = "";
+            }
+        }
+
+        void RefreshComposeState()
+        {
+            if (phoneId is not Guid id || messagesModel is null || !messagesPeer || !messagesAllowed)
+            {
+                write.IsEnabled = false;
+                return;
+            }
+
+            if (messagesSync)
+            {
+                write.Content = L.T("Send");
+                var address = (messagesModel.Selected?.Address ?? to.Text).Trim();
+                write.IsEnabled = messagesModel.Available && MessagesModel.CanSend(address, body.Text);
+            }
+            else
+            {
+                write.Content = L.T("Write on Phone");
+                write.IsEnabled = Hub.Peers(FeatureName.Messages, true)
+                    .Any(peer => peer.Id == id && Hub.Permissions.Allows(DevicePermissions.Kind.Messages, peer.Id))
+                    && (MessageDraft.Recipients(to.Text).Count > 0 || body.Text.Length > 0);
+            }
+        }
 
         public override void Update()
         {
             // The phone in the Phone menu places the call and writes the message.
             var chosen = Window.Chosen("phone");
-            Hub.CallPhone = chosen?.DeviceId;
-            var ready = chosen is not null && Hub.Peers(FeatureName.Calls, true).Any(peer => peer.Id == chosen.DeviceId);
+            var id = chosen?.DeviceId;
+            var changedPhone = id != phoneId;
+            phoneId = id;
+            phoneName = chosen?.DeviceName ?? "";
+            Hub.CallPhone = id;
+            if (changedPhone)
+            {
+                loadedKey = "";
+                recentShown = historyShown = threadsShown = conversationShown = draftsShown = liveActionsShown = "";
+                liveCallId = null;
+                keypadOpen = false;
+            }
+
+            callsPeer = id is Guid callsId && Hub.Peers(FeatureName.Calls, true).Any(peer => peer.Id == callsId);
+            messagesPeer = id is Guid messagesId && Hub.Peers(FeatureName.Messages, true).Any(peer => peer.Id == messagesId);
+            callsAllowed = id is Guid callsAllowedId && Hub.Permissions.Allows(DevicePermissions.Kind.Calls, callsAllowedId);
+            messagesAllowed = id is Guid messagesAllowedId && Hub.Permissions.Allows(DevicePermissions.Kind.Messages, messagesAllowedId);
+            callsExtended = callsPeer && callsAllowed && id is Guid callsExtendedId && Hub.HasFeature(callsExtendedId, FeatureName.CallsRemote);
+            messagesSync = messagesPeer && messagesAllowed && id is Guid messagesSyncId && Hub.HasFeature(messagesSyncId, FeatureName.MessagesSync);
+            callsModel = id is Guid callsModelId ? Hub.CallsFor(callsModelId) : null;
+            messagesModel = id is Guid messagesModelId ? Hub.MessagesFor(messagesModelId) : null;
+
+            var loadKey = $"{id}|{callsPeer}|{callsAllowed}|{callsExtended}|{messagesPeer}|{messagesAllowed}|{messagesSync}";
+            if (loadKey != loadedKey)
+            {
+                loadedKey = loadKey;
+                if (callsExtended && callsModel is not null)
+                {
+                    callsModel.StateRequest();
+                    callsModel.Load();
+                }
+
+                if (messagesSync && messagesModel is not null)
+                {
+                    messagesModel.Load();
+                }
+            }
+
+            var available = chosen is not null && (callsPeer || messagesPeer);
             empty.Text = chosen is null ? L.T("No trusted phone is nearby.") : L.T("The phone is not on this network.");
-            empty.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
-            form.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
-            callStatus.Text = Hub.Calls.Status ?? "";
-            callStatus.Visibility = Hub.Calls.Status is null ? Visibility.Collapsed : Visibility.Visible;
-            if (to.FocusState == FocusState.Unfocused && to.Text != Hub.Messages.To)
+            empty.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
+
+            callsGroup.Visibility = callsPeer ? Visibility.Visible : Visibility.Collapsed;
+            callsDisabledNote.Visibility = callsPeer && !callsAllowed ? Visibility.Visible : Visibility.Collapsed;
+            callForm.Visibility = callsPeer && callsAllowed ? Visibility.Visible : Visibility.Collapsed;
+            callsNote.Visibility = callsPeer && callsAllowed ? Visibility.Visible : Visibility.Collapsed;
+            RefreshDialButton();
+            callStatus.Text = callsAllowed ? callsModel?.Status ?? "" : "";
+            callStatus.Visibility = callStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            RenderRecent();
+            UpdateLiveCard();
+            if (liveCard.Visibility == Visibility.Visible)
             {
-                to.Text = Hub.Messages.To;
+                empty.Visibility = Visibility.Collapsed;
             }
 
-            if (body.FocusState == FocusState.Unfocused && body.Text != Hub.Messages.Body)
+            historyGroup.Visibility = callsPeer && callsAllowed && callsExtended ? Visibility.Visible : Visibility.Collapsed;
+            if (historyGroup.Visibility == Visibility.Visible)
             {
-                body.Text = Hub.Messages.Body;
+                RenderHistory();
             }
 
-            messageStatus.Text = Hub.Messages.Status ?? "";
-            Refresh();
-            var key = $"{Hub.Calls.Recent.Count}{Hub.Calls.Recent.FirstOrDefault()?.Date.Ticks}";
+            messagesGroup.Visibility = messagesPeer ? Visibility.Visible : Visibility.Collapsed;
+            messagesPermissionNote.Visibility = messagesPeer && !messagesAllowed ? Visibility.Visible : Visibility.Collapsed;
+            messagesNote.Visibility = messagesPeer && messagesAllowed && !messagesSync ? Visibility.Visible : Visibility.Collapsed;
+            syncPanel.Visibility = messagesSync ? Visibility.Visible : Visibility.Collapsed;
+            composeCard.Visibility = messagesPeer && messagesAllowed ? Visibility.Visible : Visibility.Collapsed;
+            if (messagesModel is not null)
+            {
+                if (to.FocusState == FocusState.Unfocused && to.Text != messagesModel.To)
+                {
+                    syncingText = true;
+                    to.Text = messagesModel.To;
+                    syncingText = false;
+                }
+
+                if (body.FocusState == FocusState.Unfocused && body.Text != messagesModel.Body)
+                {
+                    syncingText = true;
+                    body.Text = messagesModel.Body;
+                    syncingText = false;
+                }
+            }
+
+            var selectedThread = messagesSync ? messagesModel?.Selected : null;
+            to.Visibility = selectedThread is not null ? Visibility.Collapsed : Visibility.Visible;
+            threadsWrap.Visibility = messagesSync && selectedThread is null ? Visibility.Visible : Visibility.Collapsed;
+            conversationPanel.Visibility = messagesSync && selectedThread is not null ? Visibility.Visible : Visibility.Collapsed;
+            if (messagesSync && messagesModel is not null)
+            {
+                RenderThreads();
+                RenderConversation();
+            }
+
+            messageStatus.Text = messagesAllowed && messagesModel is not null
+                ? string.Join(" · ", new[] { messagesModel.SyncStatus, messagesModel.Status }.Where(text => !string.IsNullOrEmpty(text)))
+                : "";
+            messageStatus.Visibility = messageStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            RenderDrafts();
+            RefreshComposeState();
+        }
+
+        void RenderRecent()
+        {
+            if (!callsAllowed || callsModel is null)
+            {
+                recent.Children.Clear();
+                recentEmpty.Visibility = Visibility.Collapsed;
+                recentShown = "";
+                return;
+            }
+
+            var items = callsModel.Recent;
+            var key = $"{phoneId}|{items.Count}|{items.FirstOrDefault()?.Number}|{items.FirstOrDefault()?.Name}|{items.FirstOrDefault()?.Date.Ticks}|{items.FirstOrDefault()?.Missed}|{items.LastOrDefault()?.Date.Ticks}";
             if (key == recentShown)
             {
                 return;
@@ -645,14 +1028,24 @@ public sealed partial class MainWindow
 
             recentShown = key;
             recent.Children.Clear();
-            foreach (var item in Hub.Calls.Recent)
+            recentEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var item in items)
             {
                 var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                text.Children.Add(new TextBlock { Text = item.Name ?? item.Number });
-                text.Children.Add(Small((item.Name is null ? "" : item.Number + " · ") + $"{item.Phone} · {Clock(item.Date)}"));
-                var again = new Button { Content = "Call Again", VerticalAlignment = VerticalAlignment.Center };
+                var title = item.Name ?? item.Number;
+                text.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.WrapWholeWords });
+                var detail = string.Join(" · ", new[] { item.Missed ? L.T("Missed call") : "", item.Name is null ? "" : item.Number, item.Phone, Clock(item.Date) }
+                    .Where(part => part.Length > 0));
+                text.Children.Add(Small(detail));
+                var again = new Button { Content = L.T("Call Again"), VerticalAlignment = VerticalAlignment.Center };
                 var dialled = item;
-                again.Click += (_, _) => Hub.Dial(dialled.Number, dialled.Name);
+                again.Click += (_, _) =>
+                {
+                    if (callsAllowed && callsPeer)
+                    {
+                        Hub.Dial(dialled.Number, dialled.Name);
+                    }
+                };
                 var row = new Grid { ColumnSpacing = 12 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -663,12 +1056,406 @@ public sealed partial class MainWindow
             }
         }
 
+        void UpdateLiveCard()
+        {
+            Guid? peer = null;
+            var peerName = "";
+            PhoneCall? call = null;
+            CallsModel? model = null;
+            if (callsAllowed && callsModel?.Current is { } selectedCall && phoneId is Guid selectedId)
+            {
+                peer = selectedId;
+                peerName = phoneName;
+                call = selectedCall;
+                model = callsModel;
+            }
+            else if (Hub.ActiveCall() is { } active)
+            {
+                peer = active.Peer;
+                peerName = active.Name;
+                call = active.Call;
+                model = Hub.CallsFor(active.Peer);
+            }
+
+            livePeer = peer;
+            liveCurrent = call;
+            liveCallsModel = model;
+            if (call is null || model is null)
+            {
+                liveCard.Visibility = Visibility.Collapsed;
+                liveCallId = null;
+                liveActionsShown = "";
+                keypadOpen = false;
+                return;
+            }
+
+            liveCard.Visibility = Visibility.Visible;
+            if (liveCallId != call.CallId)
+            {
+                liveCallId = call.CallId;
+                keypadOpen = false;
+                liveActionsShown = "";
+            }
+
+            liveCaller.Text = CallerName(call);
+            var liveParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(call.Name) && !string.IsNullOrWhiteSpace(call.Number))
+            {
+                liveParts.Add(call.Number);
+            }
+
+            if (!string.IsNullOrWhiteSpace(call.App))
+            {
+                liveParts.Add(call.App);
+            }
+
+            if (!string.IsNullOrWhiteSpace(peerName))
+            {
+                liveParts.Add(peerName);
+            }
+
+            liveSource.Text = string.Join(" · ", liveParts);
+            liveState.Text = L.T(CallStateLabel(call));
+            liveTimer.Text = CallDuration(call);
+            liveTimer.Visibility = liveTimer.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            liveStatus.Text = model.Status ?? "";
+            liveStatus.Visibility = liveStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var actionsKey = $"{call.CallId}|{call.State}|{call.Direction}|{string.Join(",", call.Actions)}|{model.Muted}|{keypadOpen}";
+            if (actionsKey != liveActionsShown)
+            {
+                liveActionsShown = actionsKey;
+                liveActions.Children.Clear();
+                void Add(string label, Action clicked, bool accent = false)
+                {
+                    var button = new Button { Content = L.T(label) };
+                    if (accent)
+                    {
+                        button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+                    }
+
+                    button.Click += (_, _) => clicked();
+                    liveActions.Children.Add(button);
+                }
+
+                if (call.Can("answer")) Add("Accept", () => CallCommand("answer"), true);
+                if (call.Can("decline")) Add("Decline", () => CallCommand("decline"));
+                if (call.Can("end")) Add("End", () => CallCommand("end"));
+                if (call.Can("mute")) Add(model.Muted ? "Unmute" : "Mute", () => CallCommand("mute", (!model.Muted).ToString().ToLowerInvariant()));
+                if (call.Can("hold")) Add("Hold", () => CallCommand("hold"));
+                if (call.Can("resume")) Add("Resume", () => CallCommand("resume"));
+                if (call.Can("keypad"))
+                {
+                    Add("Keypad", () =>
+                    {
+                        keypadOpen = !keypadOpen;
+                        Update();
+                    });
+                }
+            }
+
+            liveKeypad.Visibility = keypadOpen && call.Can("keypad") ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void RenderHistory()
+        {
+            if (callsModel is null)
+            {
+                return;
+            }
+
+            var items = callsModel.History;
+            var key = $"{phoneId}|{items.Count}|{items.FirstOrDefault()?.Id}|{items.LastOrDefault()?.Id}|{items.FirstOrDefault()?.Missed}|{callsModel.HistoryStatus}|{callsModel.Loading}";
+            historyStatus.Text = callsModel.Loading && callsModel.History.Count == 0 ? L.T("Loading…") : callsModel.HistoryStatus ?? "";
+            historyStatus.Visibility = historyStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            loadMoreHistory.Visibility = callsModel.Cursor is not null ? Visibility.Visible : Visibility.Collapsed;
+            loadMoreHistory.IsEnabled = !callsModel.Loading;
+            clearHistory.IsEnabled = items.Count > 0 || callsModel.Recent.Count > 0;
+            if (key == historyShown)
+            {
+                return;
+            }
+
+            historyShown = key;
+            historyList.Children.Clear();
+            historyEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var item in items)
+            {
+                var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                var title = string.IsNullOrWhiteSpace(item.Name) ? (item.Number.Length > 0 ? item.Number : L.T("Unknown caller")) : item.Name;
+                var titleBlock = new TextBlock { Text = title, TextWrapping = TextWrapping.WrapWholeWords };
+                if (item.Missed)
+                {
+                    titleBlock.Foreground = ThemeBrush.Get("SystemFillColorCriticalBrush");
+                }
+
+                text.Children.Add(titleBlock);
+                var parts = new List<string>();
+                if (item.Missed) parts.Add(L.T("Missed call"));
+                else parts.Add(L.T(item.Direction == "incoming" ? "Incoming call" : "Outgoing call"));
+                if (!string.IsNullOrWhiteSpace(item.Name) && item.Number.Length > 0) parts.Add(item.Number);
+                if (item.Duration > 0) parts.Add(FormatDuration(item.Duration));
+                if (!string.IsNullOrWhiteSpace(item.Sim)) parts.Add(item.Sim);
+                var when = DateTimeOffset.FromUnixTimeMilliseconds(item.Time);
+                parts.Add(Clock(when));
+                text.Children.Add(Small(string.Join(" · ", parts)));
+                var again = new Button { Content = L.T("Call Again"), VerticalAlignment = VerticalAlignment.Center };
+                again.Click += (_, _) =>
+                {
+                    if (callsAllowed && callsPeer)
+                    {
+                        Hub.Dial(item.Number, item.Name);
+                    }
+                };
+                var row = new Grid { ColumnSpacing = 12 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(text);
+                Grid.SetColumn(again, 1);
+                row.Children.Add(again);
+                historyList.Children.Add(Box(row));
+            }
+        }
+
+        void RenderThreads()
+        {
+            if (messagesModel is null)
+            {
+                return;
+            }
+
+            var selected = messagesModel.Selected?.ThreadId;
+            var items = messagesModel.Threads;
+            var key = $"{phoneId}|{messagesModel.Available}|{items.Count}|{items.FirstOrDefault()?.ThreadId}|{items.FirstOrDefault()?.Body}|{items.FirstOrDefault()?.Unread}|{items.LastOrDefault()?.ThreadId}|{selected}|{messagesModel.Cursor}|{messagesModel.Loading}";
+            if (key == threadsShown)
+            {
+                return;
+            }
+
+            threadsShown = key;
+            threadList.Children.Clear();
+            threadsEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            loadMoreThreads.Visibility = messagesModel.Cursor is not null ? Visibility.Visible : Visibility.Collapsed;
+            loadMoreThreads.IsEnabled = !messagesModel.Loading;
+            foreach (var thread in items)
+            {
+                var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                var title = string.IsNullOrWhiteSpace(thread.Name) ? thread.Address : thread.Name;
+                text.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextWrapping = TextWrapping.WrapWholeWords });
+                var preview = string.IsNullOrWhiteSpace(thread.Name) ? thread.Body : $"{thread.Address} · {thread.Body}";
+                text.Children.Add(new TextBlock { Text = preview, TextWrapping = TextWrapping.WrapWholeWords, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush") });
+                var when = Small(Clock(DateTimeOffset.FromUnixTimeMilliseconds(thread.Time)));
+                var unread = new TextBlock
+                {
+                    Text = thread.Unread > 0 ? thread.Unread.ToString() : "",
+                    Foreground = ThemeBrush.Get("AccentTextFillColorPrimaryBrush"),
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                };
+                var right = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+                right.Children.Add(when);
+                right.Children.Add(unread);
+                var row = new Grid { ColumnSpacing = 12 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(text);
+                Grid.SetColumn(right, 1);
+                row.Children.Add(right);
+                var button = new Button
+                {
+                    Content = row,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(12, 8, 12, 8),
+                    Background = ThemeBrush.Get("CardBackgroundFillColorDefaultBrush"),
+                    BorderBrush = ThemeBrush.Get("CardStrokeColorDefaultBrush"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                };
+                var chosenThread = thread;
+                button.Click += (_, _) =>
+                {
+                    if (messagesModel is not null && messagesAllowed)
+                    {
+                        messagesModel.Select(chosenThread);
+                    }
+                };
+                threadList.Children.Add(button);
+            }
+        }
+
+        void RenderConversation()
+        {
+            if (messagesModel is null || messagesModel.Selected is not { } selected)
+            {
+                conversationShown = "";
+                bubbles.Children.Clear();
+                return;
+            }
+
+            conversationTitle.Text = string.IsNullOrWhiteSpace(selected.Name) ? selected.Address : $"{selected.Name} · {selected.Address}";
+            var items = messagesModel.Conversation().ToList();
+            var key = $"{selected.ThreadId}|{items.Count}|{string.Join(",", items.Select(item => item.MessageId + ":" + item.State))}|{messagesModel.Before}|{messagesModel.Loading}"; // not UI
+            loadOlder.Visibility = messagesModel.Before is not null ? Visibility.Visible : Visibility.Collapsed;
+            loadOlder.IsEnabled = !messagesModel.Loading;
+            if (key == conversationShown)
+            {
+                return;
+            }
+
+            conversationShown = key;
+            bubbles.Children.Clear();
+            foreach (var sms in items)
+            {
+                var outgoing = sms.Direction == "outgoing";
+                var content = new StackPanel { Spacing = 2 };
+                var text = new TextBlock { Text = sms.Body, TextWrapping = TextWrapping.WrapWholeWords, IsTextSelectionEnabled = true };
+                content.Children.Add(text);
+                var when = Clock(DateTimeOffset.FromUnixTimeMilliseconds(sms.Time));
+                var status = outgoing ? L.T(MessagesModel.StateLabel(sms.State)) : "";
+                var metaText = string.Join(" · ", new[] { when, status }.Where(part => part.Length > 0));
+                var meta = new TextBlock
+                {
+                    Text = metaText,
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    Foreground = outgoing ? ThemeBrush.Get("TextOnAccentFillColorPrimaryBrush") : ThemeBrush.Get("TextFillColorSecondaryBrush"),
+                    TextWrapping = TextWrapping.WrapWholeWords,
+                };
+                content.Children.Add(meta);
+                var bubble = new Border
+                {
+                    Child = content,
+                    Padding = new Thickness(10, 6, 10, 6),
+                    CornerRadius = new CornerRadius(8),
+                    MaxWidth = 420,
+                    HorizontalAlignment = outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                    Background = outgoing ? ThemeBrush.Get("AccentFillColorDefaultBrush") : ThemeBrush.Get("CardBackgroundFillColorDefaultBrush"),
+                };
+                if (outgoing)
+                {
+                    text.Foreground = ThemeBrush.Get("TextOnAccentFillColorPrimaryBrush");
+                }
+                else
+                {
+                    bubble.BorderBrush = ThemeBrush.Get("CardStrokeColorDefaultBrush");
+                    bubble.BorderThickness = new Thickness(1);
+                }
+
+                bubbles.Children.Add(bubble);
+            }
+        }
+
+        void RenderDrafts()
+        {
+            var show = messagesPeer && messagesAllowed && !messagesSync && messagesModel is not null && messagesModel.Drafts.Count > 0;
+            draftsGroup.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show || messagesModel is null)
+            {
+                return;
+            }
+
+            var drafts = messagesModel.Drafts;
+            var key = $"{drafts.Count}|{drafts.FirstOrDefault()?.Body}|{string.Join(",", drafts.FirstOrDefault()?.Recipients ?? new List<string>())}";
+            if (key == draftsShown)
+            {
+                return;
+            }
+
+            draftsShown = key;
+            draftsList.Children.Clear();
+            foreach (var draft in drafts.Take(10))
+            {
+                var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                var recipients = string.Join(", ", draft.Recipients);
+                text.Children.Add(new TextBlock { Text = recipients, TextWrapping = TextWrapping.WrapWholeWords });
+                if (!string.IsNullOrWhiteSpace(draft.Body))
+                {
+                    text.Children.Add(Small(draft.Body));
+                }
+
+                var again = new Button { Content = L.T("Write again"), VerticalAlignment = VerticalAlignment.Center };
+                var chosen = draft;
+                again.Click += (_, _) =>
+                {
+                    if (phoneId is not Guid id || messagesModel is null)
+                    {
+                        return;
+                    }
+
+                    var recipientsText = string.Join(", ", chosen.Recipients);
+                    messagesModel.To = recipientsText;
+                    messagesModel.Body = chosen.Body;
+                    to.Text = recipientsText;
+                    body.Text = chosen.Body;
+                    body.Focus(FocusState.Programmatic);
+                };
+                var row = new Grid { ColumnSpacing = 12 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(text);
+                Grid.SetColumn(again, 1);
+                row.Children.Add(again);
+                draftsList.Children.Add(Box(row));
+            }
+        }
+
         /// Fills the To field, as Message on a contact does.
         public void Address(string recipient)
         {
-            Hub.Messages.To = recipient;
+            if (phoneId is Guid id)
+            {
+                var model = Hub.MessagesFor(id);
+                model.Select(null);
+                model.To = recipient;
+                model.Body = "";
+            }
+
+            syncingText = true;
             to.Text = recipient;
+            body.Text = "";
+            syncingText = false;
+            Update();
             body.Focus(FocusState.Programmatic);
+        }
+
+        static string CallerName(PhoneCall call) => !string.IsNullOrWhiteSpace(call.Name)
+            ? call.Name
+            : !string.IsNullOrWhiteSpace(call.Number) ? call.Number : L.T("Unknown caller");
+
+        static string CallStateLabel(PhoneCall call) => call.State switch
+        {
+            "ringing" => call.Direction == "outgoing" ? "Calling…" : "Incoming call",
+            "dialing" => "Calling…",
+            "active" => "Call active",
+            "held" => "Call on hold",
+            _ => "",
+        };
+
+        static string FormatDuration(long seconds)
+        {
+            if (seconds < 0)
+            {
+                return "";
+            }
+
+            var span = TimeSpan.FromSeconds(seconds);
+            return span.TotalHours >= 1 ? span.ToString(@"h\:mm\:ss") : span.ToString(@"m\:ss");
+        }
+
+        static string CallDuration(PhoneCall call)
+        {
+            if (call.State is not ("active" or "held" or "dialing"))
+            {
+                return "";
+            }
+
+            if (call.Since <= 0)
+            {
+                return "0:00";
+            }
+
+            var elapsed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - call.Since;
+            return FormatDuration(Math.Max(0, elapsed / 1000));
         }
     }
 

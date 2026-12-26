@@ -24,8 +24,12 @@ object FeatureName {
     const val MEDIA_STREAMING = "media-streaming"
     /** Do not disturb, kept the same on this phone and a Linux computer. */
     const val QUIET_MODE = "quiet-mode"
+    /** This phone shares call state, controls calls, and serves its call log. */
+    const val CALLS_REMOTE = "calls-remote"
+    /** This phone serves SMS threads and sends SMS. */
+    const val MESSAGES_SYNC = "messages-sync"
 
-    val all = listOf(HANDOFF, NOTIFICATIONS, CALLS, MESSAGES, REMOTE_INPUT, DEVICE_CONTROL, MEDIA_CONTROL, PRESENCE, PHOTOS, CONTACTS, CALENDAR, MEDIA_STREAMING, QUIET_MODE)
+    val all = listOf(HANDOFF, NOTIFICATIONS, CALLS, MESSAGES, REMOTE_INPUT, DEVICE_CONTROL, MEDIA_CONTROL, PRESENCE, PHOTOS, CONTACTS, CALENDAR, MEDIA_STREAMING, QUIET_MODE, CALLS_REMOTE, MESSAGES_SYNC)
 }
 
 data class FeatureEnvelope(val feature: String, val kind: String, val requestId: String?)
@@ -185,8 +189,10 @@ data class MessageCompose(val recipients: List<String>, val body: String)
 object Messages {
     fun decode(json: String): MessageCompose? {
         val body = FeatureWire.parse(json) ?: return null
-        if (!body.has("recipients")) return null
-        return MessageCompose(body.strings("recipients").take(20), body.optString("body").take(4096))
+        val recipients = body.strings("recipients").take(20)
+        val text = body.optString("body").take(4096)
+        if (recipients.isEmpty() && text.isEmpty()) return null
+        return MessageCompose(recipients, text)
     }
 
     /** The smsto: address for the Messages app: the numbers joined with commas. */

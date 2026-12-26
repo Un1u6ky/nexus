@@ -63,7 +63,10 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -117,6 +120,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import nexus.android.audio.AudioScreen
+import nexus.android.calls.CallSharing
 import nexus.android.camera.CameraScreen
 import nexus.android.clipboard.ClipboardScreen
 import nexus.android.appupdate.UpdateSection
@@ -690,6 +694,10 @@ private fun DeviceArea(model: AppModel, id: UUID, tablet: Boolean) {
                 add(FeatureHub.DevicePermission.Clipboard to "Shared clipboard")
                 if (!computer && tablet) add(FeatureHub.DevicePermission.Notifications to "Notifications from this device")
                 if (computer || tablet) add(FeatureHub.DevicePermission.Links to "Receive links and text from this device")
+                if (computer) {
+                    add(FeatureHub.DevicePermission.Calls to "Calls")
+                    add(FeatureHub.DevicePermission.Messages to "Messages")
+                }
             }
             Group(permissions.size) { index ->
                 val (kind, title) = permissions[index]
@@ -1111,6 +1119,7 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit, tablet: B
                 }
                 when (shown) {
                     "Sections in the Nexus window" -> WindowCustomization(model, tablet)
+                    "Calls & messages" -> CallsMessagesSettings(hub, ::toggle)
                     "Feedback" -> FeedbackSettings()
                     "About" -> AboutSettings()
                     else -> LogSettings(model.logs)
@@ -1173,6 +1182,8 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit, tablet: B
             if (hub.shareNotifications && !notificationsAllowed) {
                 TextButton(onClick = { runCatching { context.startActivity(NotificationRelay.settings(context)) } }) { Text(L.t("Open notification access")) }
             }
+            Box(Modifier.padding(top = 8.dp))
+            Group(1) { NavRow(L.t("Calls & messages"), Icons.Filled.Phone) { page = "Calls & messages" } }
             SectionTitle(L.t("Quiet mode"))
             val quietAllowed = hub.quietAllowed()
             Group(1) {
@@ -1220,6 +1231,65 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit, tablet: B
             }
         }
     }
+}
+
+/** Share from this phone › Calls & messages: the three phone-side switches and their permissions. */
+@Composable
+private fun CallsMessagesSettings(hub: FeatureHub, toggle: (String, Boolean) -> Unit) {
+    val context = LocalContext.current
+    val appSettings = {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:${context.packageName}"),
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+        Unit
+    }
+    Note(L.t("Calls and messages go only to trusted computers that are allowed for this phone."))
+    Group(3) { index ->
+        when (index) {
+            0 -> ToggleRow(
+                L.t("Calls"),
+                L.t("Answer, decline, and end calls from trusted computers."),
+                hub.shareCalls,
+                icon = Icons.Filled.Phone,
+            ) { toggle(FeatureName.CALLS, it) }
+            1 -> ToggleRow(
+                L.t("Call history"),
+                L.t("Show this phone's call log on trusted computers."),
+                hub.shareCallHistory,
+                icon = Icons.Filled.History,
+            ) { toggle(CallSharing.HISTORY, it) }
+            else -> ToggleRow(
+                L.t("Messages"),
+                L.t("Read and send SMS from trusted computers."),
+                hub.shareMessages,
+                icon = Icons.Filled.Message,
+            ) { toggle(FeatureName.MESSAGES, it) }
+        }
+    }
+    if (hub.shareCalls && !NotificationRelay.granted(context)) {
+        Note(L.t("Calls in apps need notification access."))
+        TextButton(onClick = { runCatching { context.startActivity(NotificationRelay.settings(context)) } }) {
+            Text(L.t("Open notification access"))
+        }
+    }
+    if (hub.shareCalls && !CallSharing.callsAllowed(context)) {
+        Note(L.t("Allow Phone permissions for calls in Android settings."))
+        TextButton(onClick = appSettings) { Text(L.t("Open app settings")) }
+    }
+    if (hub.shareCallHistory && !CallSharing.historyAllowed(context)) {
+        Note(L.t("Allow call log permission in Android settings."))
+        TextButton(onClick = appSettings) { Text(L.t("Open app settings")) }
+    }
+    if (hub.shareMessages && !nexus.android.messages.SmsSharing.allowed(context)) {
+        Note(L.t("Allow SMS permissions for messages in Android settings."))
+        TextButton(onClick = appSettings) { Text(L.t("Open app settings")) }
+    }
+    Note(L.t("Nexus does not mark SMS as read or delete them. SMS sent through Nexus may not appear in the messaging app."))
 }
 
 @Composable

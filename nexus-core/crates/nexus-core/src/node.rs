@@ -957,13 +957,22 @@ impl NexusNode {
     pub fn send_feature(&self, peer: Uuid, json: &str) -> Result<(), NexusError> {
         let envelope = nexus_protocol::check_feature(json.as_bytes())
             .map_err(|_| NexusError::InvalidArgument("feature message does not fit its schema".into()))?;
+        let extension = envelope.extension();
         let feature = envelope.feature;
+        // A lost write acknowledgement does not mean the phone did not send the SMS.
+        let retry = !matches!((feature.as_str(), envelope.kind.as_str()), ("messages", "send") | ("calls", "command"));
+        if let Some(name) = extension {
+            if !self.inner.advertised.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|cap| cap.wire_name() == name) {
+                return Err(NexusError::Unsupported);
+            }
+        }
         if !self.inner.advertised.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|cap| cap.wire_name() == feature) {
             return Err(NexusError::InvalidArgument("this device does not announce the feature".into()));
         }
         let record = self.inner.peers.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).cloned();
         if let Some(record) = &record {
-            if !record.capabilities.is_empty() && !record.capabilities.contains(&feature) {
+            if !record.capabilities.is_empty() && (!record.capabilities.contains(&feature)
+                || extension.is_some_and(|name| !record.capabilities.iter().any(|cap| cap == name))) {
                 return Err(NexusError::Unsupported);
             }
         }
@@ -1011,7 +1020,7 @@ impl NexusNode {
                 };
                 match ack_rx.await {
                     Ok(Ok(())) => return,
-                    Ok(Err(NexusError::Io(_))) | Err(_) if attempt == 0 => continue,
+                    Ok(Err(NexusError::Io(_))) | Err(_) if retry && attempt == 0 => continue,
                     _ => return,
                 }
             }
@@ -3631,6 +3640,26 @@ mod tests {
         server.send_feature(client.identity().device_id, reply).unwrap();
         client.wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::FeatureReceived { json, .. } if json == reply)).unwrap();
         assert!(client.send_feature(id, r#"{"feature":"handoff","kind":"open","url":"file:///"}"#).is_err());
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn phone_extensions_need_both_devices_to_announce_them() {
+        let base = vec![Capability::FileTransfer, Capability::Calls];
+        let server = temp_node("phone-old-s", true);
+        server.set_capabilities(base.clone());
+        let port = server.start().unwrap();
+        let client = temp_node("phone-old-c", true);
+        client.set_capabilities(base);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let legacy = r#"{"feature":"calls","kind":"dial","requestId":"r","number":"123"}"#;
+        client.send_feature(id, legacy).unwrap();
+        server.wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::FeatureReceived { feature, .. } if feature == "calls")).unwrap();
+        let state = r#"{"feature":"calls","kind":"state-request"}"#;
+        assert!(matches!(client.send_feature(id, state), Err(NexusError::Unsupported)));
+        client.set_capabilities(vec![Capability::FileTransfer, Capability::Calls, Capability::CallsRemote]);
+        assert!(matches!(client.send_feature(id, state), Err(NexusError::Unsupported)));
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }

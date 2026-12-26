@@ -759,6 +759,8 @@ final class AppModel: ObservableObject {
         stopRemoteAudio()
         stopLocalFind()
         stopWebIntegrations()
+        features.headset.stop()
+        features.stop()
         SystemMicrophone.release()
         appleDirect?.stop()
         direct?.stop()
@@ -1249,10 +1251,13 @@ final class AppModel: ObservableObject {
         }
         features.devices = { [weak self] in self?.devices ?? [] }
         features.deliver = { [weak self, weak client] json, id in
+            guard let client else { return false }
             do {
-                try client?.sendFeature(json, to: id)
+                try client.sendFeature(json, to: id)
+                return true
             } catch {
                 self?.record("[FEATURE] \((error as? NexusError)?.userMessage ?? "send failed")")
+                return false
             }
         }
         features.openStream = { [weak self, weak client] device in
@@ -2019,13 +2024,14 @@ final class AppModel: ObservableObject {
     }
 
     func removeTrusted(_ id: UUID) {
-        features.permissions.forget(id)
         try? client?.removeTrust(id)
+        features.forget(id)
         refresh()
     }
 
     func blockTrusted(_ id: UUID) {
         try? client?.block(id)
+        features.forget(id)
         refresh()
     }
 
@@ -2092,6 +2098,7 @@ final class AppModel: ObservableObject {
         syncClipboardWatch()
         syncPointer()
         requestFreshDeviceDetails()
+        features.refreshPhones()
     }
 
     /// The same devices in the same order. The time a device was last seen and its Bluetooth signal are new
@@ -2221,7 +2228,7 @@ final class AppModel: ObservableObject {
                 pairings.drop(id)
             }
         case .trustChanged(let id, let state):
-            if state == "removed" { features.permissions.forget(id) }
+            if state == "removed" || state == "blocked" { features.forget(id) }
             if state != "trusted" { features.trackpad.release(id) }
             record("[PAIRING] \(peerNames[id] ?? "Device") is \(state)")
             refresh()

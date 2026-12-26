@@ -100,10 +100,10 @@ nexus_feature(nexus_calendar features/calendar
     SOURCES features/calendar/CalendarDays.cpp
     TESTS features/calendar/Tests/main.cpp)
 nexus_feature(nexus_calls features/calls
-    SOURCES features/calls/PhoneNumber.cpp
+    SOURCES features/calls/PhoneNumber.cpp features/calls/CallRules.cpp features/calls/HeadsetRules.cpp
     TESTS features/calls/Tests/main.cpp)
 nexus_feature(nexus_messages features/messages
-    SOURCES features/messages/MessageDraft.cpp
+    SOURCES features/messages/MessageDraft.cpp features/messages/SmsRules.cpp
     TESTS features/messages/Tests/main.cpp
     LINKS nexus_calls)
 nexus_feature(nexus_notifications features/notifications
@@ -263,6 +263,11 @@ add_executable(Nexus
     features/contacts/ContactsPage.cpp
     features/calendar/CalendarPage.cpp
     features/calls/CallsPage.cpp
+    features/calls/CallWindow.cpp
+    features/calls/PhoneSync.cpp
+    features/calls/PhoneHeadset.cpp
+    features/calls/PhoneHeadsetPanel.cpp
+    features/calls/HeadsetAudio.cpp
     features/notifications/AncsClient.cpp
     features/notifications/NotificationsPage.cpp
     features/notifications/CodeClipboard.cpp

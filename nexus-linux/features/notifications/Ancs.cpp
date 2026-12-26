@@ -208,6 +208,7 @@ IphoneNotification iphoneNotification(const AncsEvent& event, const AncsResponse
     item.message = blank(response.get(kAncsMessage)) ? std::string() : response.get(kAncsMessage);
     item.time = ancsDate(response.get(kAncsDate)).value_or(now);
     item.call = event.category == kAncsIncomingCall;
+    item.missed = event.category == kAncsMissedCall;
     item.silent = event.has(kAncsSilent);
     item.preExisting = event.has(kAncsPreExisting);
     const auto label = [&](std::uint8_t attribute, AncsEventFlag flag, const char* call, const char* other) {

@@ -46,6 +46,13 @@ int main() {
     permissions.forget(mac);
     expect(permissions.allows(Kind::Clipboard, mac) && permissions.allows(Kind::Pointer, mac), "a removed device starts with everything on");
     expect(permissions.serialize() == "{}", "nothing off is stored as an empty object");
+    permissions.set(Kind::Calls, phone, false);
+    auto saved = DevicePermissions::parse(permissions.serialize());
+    expect(!saved.allows(Kind::Calls, phone) && saved.allows(Kind::Messages, phone), "calls and messages are independent");
+    saved.set(Kind::Messages, phone, false);
+    expect(!DevicePermissions::parse(saved.serialize()).allows(Kind::Messages, phone), "messages stay disabled");
+    saved.forget(phone);
+    expect(saved.serialize() == "{}", "forget both phone permissions");
 
     std::cout << checks << " checks passed\n";
     return 0;

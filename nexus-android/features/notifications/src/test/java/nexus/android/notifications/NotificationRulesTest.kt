@@ -3,6 +3,7 @@ package nexus.android.notifications
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,4 +62,44 @@ class NotificationRulesTest {
         backlog.remove("gone")
         assertTrue(backlog.take(1_001).isEmpty())
     }
+    @Test
+    fun callNotificationStatesComeFromTypeTextAndFlags() {
+        assertEquals("ringing", NotificationRules.callState("call", 1, false, true, "Anna", "Incoming call"))
+        assertEquals("ringing", NotificationRules.callState("call", 3, false, false, "Anna", "Screening"))
+        assertEquals("active", NotificationRules.callState("call", 2, false, true, "Anna", "00:12"))
+        assertEquals("ringing", NotificationRules.callState("call", 0, true, true, "Anna", "Ringing"))
+        assertEquals("active", NotificationRules.callState("call", 0, false, true, "Anna", "", chronometer = true))
+        assertEquals("active", NotificationRules.callState("call", 0, false, true, "Anna", "Ongoing call"))
+        assertEquals("ringing", NotificationRules.callState("call", 0, false, false, "Anna", "Входящий звонок"))
+        assertEquals("active", NotificationRules.callState("call", 0, false, true, "Anna", "Текущий вызов"))
+        assertNull(NotificationRules.callState("msg", 0, true, false, "Anna", "Hi"))
+    }
+
+    @Test
+    fun callNotificationActionsAreReadFromLabels() {
+        assertEquals("answer", NotificationRules.actionKind("Answer"))
+        assertEquals("answer", NotificationRules.actionKind("Answer call"))
+        assertEquals("answer", NotificationRules.actionKind("Ответить"))
+        assertEquals("decline", NotificationRules.actionKind("Decline"))
+        assertEquals("decline", NotificationRules.actionKind("Reject"))
+        assertEquals("decline", NotificationRules.actionKind("Отклонить"))
+        assertEquals("end", NotificationRules.actionKind("Hang up"))
+        assertEquals("end", NotificationRules.actionKind("End call"))
+        assertEquals("end", NotificationRules.actionKind("Завершить"))
+        assertNull(NotificationRules.actionKind("Mute"))
+        assertNull(NotificationRules.actionKind(" "))
+        assertNull(NotificationRules.actionKind(null))
+    }
+
+    @Test
+    fun callNotificationControlsFollowAvailabilityAndState() {
+        assertEquals(listOf("answer", "decline"), NotificationRules.callActions("ringing", true, true, false))
+        assertEquals(listOf("answer", "decline"), NotificationRules.callActions("ringing", true, false, true))
+        assertEquals(listOf("decline"), NotificationRules.callActions("ringing", false, true, false))
+        assertEquals(emptyList<String>(), NotificationRules.callActions("ringing", false, false, false))
+        assertEquals(listOf("end"), NotificationRules.callActions("active", false, false, true))
+        assertEquals(listOf("end"), NotificationRules.callActions("active", false, true, false))
+        assertEquals(emptyList<String>(), NotificationRules.callActions("ended", true, true, true))
+    }
+
 }

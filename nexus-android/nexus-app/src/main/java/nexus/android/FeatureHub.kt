@@ -19,7 +19,16 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ExecutorService
 import nexus.android.calendar.CalendarSharing
+import nexus.android.calls.CallBoard
+import nexus.android.calls.CallEvents
+import nexus.android.calls.CallHistory
+import nexus.android.calls.CallInfo
+import nexus.android.calls.CallLogWatcher
+import nexus.android.calls.CallSharing
+import nexus.android.calls.CallSource
+import nexus.android.calls.CallWire
 import nexus.android.calls.PhoneDial
+import nexus.android.calls.SystemCallSource
 import nexus.android.contacts.ContactSharing
 import nexus.android.core.Control
 import nexus.android.core.ControlState
@@ -32,22 +41,30 @@ import nexus.android.core.NexusClient
 import nexus.android.core.NexusDevice
 import nexus.android.core.NexusException
 import nexus.android.core.NotificationWire
+import nexus.android.core.PHONE_MAX_TIME
 import nexus.android.core.PresenceKind
 import nexus.android.core.PresenceState
 import nexus.android.core.TRUST_TRUSTED
+import nexus.android.core.text
 import nexus.android.handoff.HandoffHistory
 import nexus.android.handoff.HandoffIncoming
 import nexus.android.handoff.HandoffPeer
 import nexus.android.handoff.HandoffRecord
 import nexus.android.mediacontrol.ComputerMediaSession
 import nexus.android.messages.MessageIntent
+import nexus.android.messages.SmsObserver
+import nexus.android.messages.SmsSender
+import nexus.android.messages.SmsSharing
+import nexus.android.messages.SmsStore
 import nexus.android.notifications.InboxItem
 import nexus.android.notifications.InboxKind
 import nexus.android.notifications.InboxRules
 import nexus.android.notifications.NotificationBacklog
+import nexus.android.notifications.NotificationCallActions
 import nexus.android.notifications.NotificationRelay
 import nexus.android.notifications.NotificationReplies
 import nexus.android.notifications.NotificationRules
+import nexus.android.notifications.PhoneCallNotice
 import nexus.android.notifications.PhoneNotification
 import nexus.android.photos.PhotoSharing
 import nexus.android.presence.PresenceBook
@@ -87,6 +104,8 @@ class FeatureHub(
         Clipboard("devicePermissions.clipboard"),
         Links("devicePermissions.links"),
         Notifications("devicePermissions.notifications"),
+        Calls("devicePermissions.calls"),
+        Messages("devicePermissions.messages"),
     }
 
     private var deniedPermissions by mutableStateOf(
@@ -103,10 +122,20 @@ class FeatureHub(
         deniedPermissions = deniedPermissions + (kind to next)
         prefs.edit().putStringSet(kind.key, next).apply()
         if (kind == DevicePermission.Notifications && !allowed) phoneWorkspace.clearNotices(id)
+        if (kind == DevicePermission.Messages && !allowed) SmsSender.cancel(id)
+        if (kind == DevicePermission.Calls && allowed) sendCallStateTo(id)
     }
 
     fun resetPermissions(id: UUID) {
-        DevicePermission.entries.forEach { setPermission(it, id, allowed = true) }
+        DevicePermission.entries.forEach { kind ->
+            val denied = deniedPermissions.getValue(kind)
+            val next = denied - id.toString()
+            if (next != denied) {
+                deniedPermissions = deniedPermissions + (kind to next)
+                prefs.edit().putStringSet(kind.key, next).apply()
+            }
+        }
+        SmsSender.cancel(id)
         phoneWorkspace.removePeer(id)
     }
 
@@ -185,6 +214,12 @@ class FeatureHub(
         private set
     var shareNotifications by mutableStateOf(prefs.getBoolean("shareNotifications", false))
         private set
+    var shareCalls by mutableStateOf(prefs.getBoolean("shareCalls", false))
+        private set
+    var shareCallHistory by mutableStateOf(prefs.getBoolean("shareCallHistory", false))
+        private set
+    var shareMessages by mutableStateOf(prefs.getBoolean("shareMessages", false))
+        private set
 
     /** Keep Do Not Disturb the same on this phone and on trusted computers that have Quiet mode. */
     var shareQuiet by mutableStateOf(prefs.getBoolean("shareQuiet", false))
@@ -218,6 +253,13 @@ class FeatureHub(
     private var phoneSound: PhoneSoundShare? = null
     private val heldNotifications = NotificationBacklog()
     private val watcher = PresenceWatcher(app) { main.post { presenceChanged() } }
+    private val callBoard = CallBoard()
+    private var publishedCall: CallInfo? = null
+    private var callLogWatcher: CallLogWatcher? = null
+    private var smsObserver: SmsObserver? = null
+    private val phoneIo = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "nexus-phone").apply { isDaemon = true }
+    }
 
     companion object {
         val capabilities = FeatureName.all
@@ -232,12 +274,18 @@ class FeatureHub(
         calendar.reply = reply
         NotificationRelay.onPosted = { item -> main.post { notificationPosted(item) } }
         NotificationRelay.onRemoved = { id -> main.post { notificationRemoved(id) } }
+        NotificationRelay.onCallPosted = { notice -> main.post { callNoticePosted(notice) } }
+        NotificationRelay.onCallRemoved = { id -> main.post { callNoticeRemoved(id) } }
+        SystemCallSource.onChange = { calls -> main.post { systemCallsChanged(calls) } }
+        systemCallsChanged(SystemCallSource.snapshot())
     }
 
     fun start() {
         watcher.start()
         quietState = quietState.copy(on = quiet.current())
         quiet.start()
+        if (shareCallHistory) startCallLogWatcher()
+        if (shareMessages) startSmsObserver()
         client?.onStreamAudio = { event -> if (player.playing) player.push(event.bytes) }
     }
 
@@ -245,10 +293,14 @@ class FeatureHub(
         closeTrackpad()
         watcher.stop()
         quiet.stop()
+        stopCallLogWatcher()
+        stopSmsObserver()
+        SmsSender.cancel()
         player.stop()
         phoneSound?.stop()
         session?.release()
         session = null
+        phoneIo.shutdownNow()
     }
 
     // Peers
@@ -426,6 +478,7 @@ class FeatureHub(
         val device = devices().firstOrNull { it.id == id } ?: return
         if (device.capabilities.contains(FeatureName.PRESENCE)) deliver(presenceNow.encode(), id)
         if (shareQuiet && device.capabilities.contains(FeatureName.QUIET_MODE)) deliver(quietState.encode(), id)
+        if (shareCalls && "calls-remote" in device.capabilities && allows(DevicePermission.Calls, id)) sendCallStateTo(id)
         sendHeldNotifications()
     }
 
@@ -502,6 +555,29 @@ class FeatureHub(
             FeatureName.PHOTOS -> "sharePhotos".also { sharePhotos = on }
             FeatureName.CONTACTS -> "shareContacts".also { shareContacts = on }
             FeatureName.CALENDAR -> "shareCalendar".also { shareCalendar = on }
+            FeatureName.CALLS -> "shareCalls".also {
+                shareCalls = on
+                if (on) sendCallStateToAll()
+            }
+            FeatureName.MESSAGES -> "shareMessages".also {
+                shareMessages = on
+                if (on) {
+                    startSmsObserver()
+                    smsChanged()
+                } else {
+                    stopSmsObserver()
+                    SmsSender.cancel()
+                }
+            }
+            CallSharing.HISTORY -> "shareCallHistory".also {
+                shareCallHistory = on
+                if (on) {
+                    startCallLogWatcher()
+                    callLogChanged()
+                } else {
+                    stopCallLogWatcher()
+                }
+            }
             else -> "shareNotifications".also {
                 shareNotifications = on
                 if (!on) stopNotificationBle()
@@ -514,6 +590,9 @@ class FeatureHub(
         FeatureName.PHOTOS -> PhotoSharing.permissions()
         FeatureName.CONTACTS -> arrayOf(ContactSharing.PERMISSION)
         FeatureName.CALENDAR -> arrayOf(CalendarSharing.PERMISSION)
+        FeatureName.CALLS -> CallSharing.permissions(FeatureName.CALLS)
+        CallSharing.HISTORY -> CallSharing.permissions(CallSharing.HISTORY)
+        FeatureName.MESSAGES -> SmsSharing.permissions.copyOf()
         else -> emptyArray()
     }
 
@@ -521,6 +600,9 @@ class FeatureHub(
         FeatureName.PHOTOS -> PhotoSharing.allowed(app)
         FeatureName.CONTACTS -> ContactSharing.allowed(app)
         FeatureName.CALENDAR -> CalendarSharing.allowed(app)
+        FeatureName.CALLS -> CallSharing.callsAllowed(app)
+        CallSharing.HISTORY -> CallSharing.historyAllowed(app)
+        FeatureName.MESSAGES -> SmsSharing.allowed(app)
         else -> NotificationRelay.granted(app)
     }
 
@@ -727,15 +809,8 @@ class FeatureHub(
                 }
                 null -> Unit
             }
-            FeatureName.CALLS -> {
-                val dial = nexus.android.core.Calls.decode(json) ?: return
-                if (PhoneDial.digits(dial.number) == null) return
-                arrive(InboxItem(sender, InboxKind.Call(dial.number, dial.name), peerId = from), L.f("Call from %@", sender), listOfNotNull(dial.name, dial.number).joinToString(" · "))
-            }
-            FeatureName.MESSAGES -> {
-                val compose = Messages.decode(json) ?: return
-                arrive(InboxItem(sender, InboxKind.Message(compose), peerId = from), L.f("Message from %@", sender), MessageIntent.summary(compose))
-            }
+            FeatureName.CALLS -> receiveCalls(from, kind, json)
+            FeatureName.MESSAGES -> receiveMessages(from, kind, json)
             FeatureName.REMOTE_INPUT -> if (from == trackpadPeer && (kind == "state" || kind == "error")) {
                 val state = FeatureWire.parse(json) ?: return
                 trackpadReady = kind == "state" && state.optBoolean("enabled")
@@ -769,6 +844,395 @@ class FeatureHub(
                 else if (devices().any { it.id == from && it.trust == TRUST_TRUSTED && it.platform.equals("android", true) }) receivePhoneNotification(from, sender, json)
             else -> Unit
         }
+    }
+
+    // Calls and SMS
+
+    private fun callsPeers(): List<NexusDevice> = devices().filter {
+        it.trust == TRUST_TRUSTED && it.online && "calls-remote" in it.capabilities &&
+            allows(DevicePermission.Calls, it.id)
+    }
+
+    private fun messagesPeers(): List<NexusDevice> = devices().filter {
+        it.trust == TRUST_TRUSTED && it.online && "messages-sync" in it.capabilities &&
+            allows(DevicePermission.Messages, it.id)
+    }
+
+    private fun callsGate(from: UUID, history: Boolean = false): String? = when {
+        !(if (history) shareCallHistory else shareCalls) -> "disabled"
+        !allows(DevicePermission.Calls, from) -> "disabled"
+        !(if (history) CallSharing.historyAllowed(app) else CallSharing.callsAllowed(app)) -> "permission"
+        else -> null
+    }
+
+    private fun messagesGate(from: UUID, send: Boolean): String? = when {
+        !shareMessages || !allows(DevicePermission.Messages, from) -> "disabled"
+        !(if (send) SmsSharing.sendAllowed(app) else SmsSharing.readAllowed(app)) -> "permission"
+        else -> null
+    }
+
+    private fun currentCallJson(kind: String = "state"): String =
+        CallWire.encode(callBoard.current() ?: CallWire.idle(), kind)
+
+    private fun sendCallStateTo(id: UUID) {
+        if (!shareCalls || !CallSharing.callsAllowed(app)) return
+        val device = devices().firstOrNull { it.id == id } ?: return
+        if (device.trust != TRUST_TRUSTED || !device.online || "calls-remote" !in device.capabilities ||
+            !allows(DevicePermission.Calls, id)) return
+        deliver(currentCallJson("state"), id)
+    }
+
+    private fun sendCallStateToAll() {
+        if (!CallSharing.callsAllowed(app)) return
+        val json = currentCallJson("state")
+        callsPeers().forEach { deliver(json, it.id) }
+    }
+
+    private fun systemCallsChanged(calls: List<CallInfo>) {
+        callBoard.setSystemCalls(calls)
+        publishCallChange()
+    }
+
+    private fun callNoticePosted(notice: PhoneCallNotice) {
+        val since = (if (notice.since > 0) notice.since else System.currentTimeMillis()).coerceIn(0, PHONE_MAX_TIME)
+        val info = CallInfo(
+            callId = "app-" + notice.id,
+            state = if (notice.state == "active") "active" else "ringing",
+            direction = "incoming",
+            number = CallWire.cleanNumber(notice.number),
+            name = (notice.name ?: notice.title).takeIf { it.isNotBlank() }?.let { FeatureWire.cut(it, 256) },
+            app = notice.app.takeIf { it.isNotBlank() }?.let { FeatureWire.cut(it, 256) },
+            since = since,
+            actions = notice.actions,
+            source = CallSource.App,
+        )
+        callBoard.setAppCall(info)
+        publishCallChange()
+    }
+
+    private fun callNoticeRemoved(id: String) {
+        callBoard.removeAppCall("app-$id")
+        publishCallChange()
+    }
+
+    private fun publishCallChange() {
+        val next = callBoard.current()
+        val events = CallEvents.between(publishedCall, next)
+        publishedCall = next
+        if (events.isEmpty()) return
+        if (!shareCalls || !CallSharing.callsAllowed(app)) return
+        val peers = callsPeers()
+        if (peers.isEmpty()) return
+        events.forEach { event ->
+            val json = CallWire.encode(event.call, event.kind)
+            peers.forEach { deliver(json, it.id) }
+        }
+    }
+
+    private fun callLogChanged() {
+        if (!shareCallHistory || !CallSharing.historyAllowed(app)) return
+        val json = FeatureWire.body(FeatureName.CALLS, "changed").put("scope", "history").toString()
+        callsPeers().forEach { deliver(json, it.id) }
+    }
+
+    private fun smsIncoming(json: String) {
+        if (!shareMessages || !SmsSharing.readAllowed(app)) return
+        messagesPeers().forEach { deliver(json, it.id) }
+    }
+
+    private fun smsChanged() {
+        if (!shareMessages || !SmsSharing.readAllowed(app)) return
+        val json = FeatureWire.body(FeatureName.MESSAGES, "changed").put("scope", "threads").toString()
+        messagesPeers().forEach { deliver(json, it.id) }
+    }
+
+    private fun startCallLogWatcher() {
+        if (callLogWatcher != null || !CallSharing.historyAllowed(app)) return
+        callLogWatcher = CallLogWatcher(app, main) { callLogChanged() }.also { it.start() }
+    }
+
+    private fun stopCallLogWatcher() {
+        callLogWatcher?.stop()
+        callLogWatcher = null
+    }
+
+    private fun startSmsObserver() {
+        if (smsObserver != null || !SmsSharing.readAllowed(app)) return
+        smsObserver = SmsObserver(
+            app, phoneIo, main,
+            allowed = { SmsSharing.readAllowed(app) },
+            onIncoming = { json -> smsIncoming(json) },
+            onChanged = { smsChanged() },
+        ).also { it.start() }
+    }
+
+    private fun stopSmsObserver() {
+        smsObserver?.stop()
+        smsObserver = null
+    }
+
+    private fun sendError(feature: String, requestId: String?, reason: String, to: UUID) {
+        deliver(FeatureWire.error(feature, requestId, reason), to)
+    }
+
+    private fun replyResult(feature: String, requestId: String?, ok: Boolean, error: String?, to: UUID) {
+        if (requestId == null) {
+            if (!ok) sendError(feature, null, error ?: "unavailable", to)
+            return
+        }
+        val body = FeatureWire.body(feature, "result").put("requestId", requestId).put("ok", ok)
+        if (!ok) body.put("error", error?.takeIf { it.isNotBlank() } ?: "unavailable")
+        deliver(body.toString(), to)
+    }
+
+    private fun rejectLegacy(feature: String, requestId: String?, reason: String, to: UUID) {
+        if (requestId != null) replyResult(feature, requestId, false, reason, to)
+        else sendError(feature, null, reason, to)
+    }
+
+    private fun errorReason(error: Throwable): String = when (error) {
+        is SecurityException -> "permission"
+        else -> "unavailable"
+    }
+
+    private fun openArrival(intent: Intent, item: InboxItem, title: String, text: String): Boolean {
+        if (isActive() && runCatching { app.startActivity(intent) }.isSuccess) {
+            addInbox(item.copy(done = true))
+            return true
+        }
+        return runCatching {
+            addInbox(item)
+            notifyArrival(intent, title, text)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun receiveCalls(from: UUID, kind: String, json: String) {
+        when (kind) {
+            "dial" -> receiveDial(from, json)
+            "command" -> receiveCallCommand(from, json)
+            "history-request" -> receiveHistory(from, json)
+            "state-request" -> {
+                val reason = callsGate(from)
+                if (reason != null) sendError(FeatureName.CALLS, null, reason, from)
+                else deliver(currentCallJson("state"), from)
+            }
+        }
+    }
+
+    private fun receiveDial(from: UUID, json: String) {
+        val body = FeatureWire.parse(json)
+        val requestId = body?.text("requestId")
+        val dial = nexus.android.core.Calls.decode(json)
+        if (dial == null) {
+            rejectLegacy(FeatureName.CALLS, requestId, "unavailable", from)
+            return
+        }
+        // Requests from older computers have no requestId and keep working with the dialer as before.
+        val legacy = requestId == null
+        val reason = if (legacy) {
+            if (allows(DevicePermission.Calls, from)) null else "disabled"
+        } else callsGate(from)
+        if (reason != null) {
+            rejectLegacy(FeatureName.CALLS, requestId, reason, from)
+            return
+        }
+        val intent = PhoneDial.intent(dial.number)
+        if (intent == null || (!legacy && intent.resolveActivity(app.packageManager) == null)) {
+            rejectLegacy(FeatureName.CALLS, requestId, "unavailable", from)
+            return
+        }
+        val clean = nexus.android.core.Calls.clean(dial.number) ?: dial.number
+        val sender = name(from)
+        if (!openArrival(intent, InboxItem(sender, InboxKind.Call(clean, dial.name), peerId = from),
+                L.f("Call from %@", sender), listOfNotNull(dial.name, clean).joinToString(" · "))) {
+            rejectLegacy(FeatureName.CALLS, requestId, "unavailable", from)
+            return
+        }
+        replyResult(FeatureName.CALLS, requestId, true, null, from)
+    }
+
+    private fun receiveCallCommand(from: UUID, json: String) {
+        val body = FeatureWire.parse(json) ?: return
+        val requestId = body.text("requestId") ?: return
+        val callId = body.text("callId") ?: return
+        val action = body.text("action") ?: return
+        val value = body.text("value")
+        val reason = callsGate(from)
+        if (reason != null) {
+            replyResult(FeatureName.CALLS, requestId, false, reason, from)
+            return
+        }
+        if (action == "dial") {
+            val number = CallWire.cleanNumber(value)
+            val intent = if (number.isNotEmpty()) PhoneDial.intent(number) else null
+            val ok = intent != null && intent.resolveActivity(app.packageManager) != null &&
+                runCatching { app.startActivity(intent) }.isSuccess
+            replyResult(FeatureName.CALLS, requestId, ok, if (ok) null else "unavailable", from)
+            return
+        }
+        val current = callBoard.current()
+        if (current == null || current.callId != callId || action !in current.actions) {
+            replyResult(FeatureName.CALLS, requestId, false, "unavailable", from)
+            return
+        }
+        val problem = when (current.source) {
+            CallSource.System -> SystemCallSource.command(callId, action, value)
+            CallSource.App -> if (action in setOf("answer", "decline", "end")) {
+                NotificationCallActions.perform(app, callId.removePrefix("app-"), action)
+            } else "unavailable"
+        }
+        replyResult(FeatureName.CALLS, requestId, problem == null, problem, from)
+    }
+
+    private fun receiveHistory(from: UUID, json: String) {
+        val body = FeatureWire.parse(json) ?: return
+        val requestId = body.text("requestId") ?: return
+        val denied = callsGate(from, history = true)
+        if (denied != null) {
+            sendError(FeatureName.CALLS, requestId, denied, from)
+            return
+        }
+        phoneIo.execute {
+            val outcome = runCatching {
+                CallHistory.page(app, body) {
+                    shareCallHistory && allows(DevicePermission.Calls, from) && CallSharing.historyAllowed(app)
+                }
+            }
+            main.post {
+                val problem = callsGate(from, history = true)
+                if (problem != null) {
+                    sendError(FeatureName.CALLS, requestId, problem, from)
+                } else {
+                    outcome.fold(
+                        { deliver(it.toString(), from) },
+                        { sendError(FeatureName.CALLS, requestId, errorReason(it), from) },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun receiveMessages(from: UUID, kind: String, json: String) {
+        when (kind) {
+            "compose" -> receiveCompose(from, json)
+            "threads-request" -> receiveThreads(from, json)
+            "thread-request" -> receiveThread(from, json)
+            "send" -> receiveSend(from, json)
+        }
+    }
+
+    private fun receiveCompose(from: UUID, json: String) {
+        val body = FeatureWire.parse(json)
+        val requestId = body?.text("requestId")
+        val compose = Messages.decode(json)
+        if (compose == null) {
+            rejectLegacy(FeatureName.MESSAGES, requestId, "unavailable", from)
+            return
+        }
+        // Old compose requests open the phone's Messages app without needing the SMS sync switch.
+        val legacy = requestId == null
+        val reason = if (legacy) {
+            if (allows(DevicePermission.Messages, from)) null else "disabled"
+        } else messagesGate(from, send = true)
+        if (reason != null) {
+            rejectLegacy(FeatureName.MESSAGES, requestId, reason, from)
+            return
+        }
+        val intent = MessageIntent.of(compose)
+        if (!legacy && intent.resolveActivity(app.packageManager) == null) {
+            rejectLegacy(FeatureName.MESSAGES, requestId, "unavailable", from)
+            return
+        }
+        val sender = name(from)
+        if (!openArrival(intent, InboxItem(sender, InboxKind.Message(compose), peerId = from),
+                L.f("Message from %@", sender), MessageIntent.summary(compose))) {
+            rejectLegacy(FeatureName.MESSAGES, requestId, "unavailable", from)
+            return
+        }
+        replyResult(FeatureName.MESSAGES, requestId, true, null, from)
+    }
+
+    private fun receiveThreads(from: UUID, json: String) {
+        val body = FeatureWire.parse(json) ?: return
+        val requestId = body.text("requestId") ?: return
+        val denied = messagesGate(from, send = false)
+        if (denied != null) {
+            sendError(FeatureName.MESSAGES, requestId, denied, from)
+            return
+        }
+        phoneIo.execute {
+            val outcome = runCatching {
+                SmsStore(app).threads(body) {
+                    shareMessages && allows(DevicePermission.Messages, from) && SmsSharing.readAllowed(app)
+                }
+            }
+            main.post {
+                val problem = messagesGate(from, send = false)
+                if (problem != null) {
+                    sendError(FeatureName.MESSAGES, requestId, problem, from)
+                } else {
+                    outcome.fold(
+                        { deliver(it.toString(), from) },
+                        { sendError(FeatureName.MESSAGES, requestId, errorReason(it), from) },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun receiveThread(from: UUID, json: String) {
+        val body = FeatureWire.parse(json) ?: return
+        val requestId = body.text("requestId") ?: return
+        val denied = messagesGate(from, send = false)
+        if (denied != null) {
+            sendError(FeatureName.MESSAGES, requestId, denied, from)
+            return
+        }
+        phoneIo.execute {
+            val outcome = runCatching {
+                SmsStore(app).thread(body) {
+                    shareMessages && allows(DevicePermission.Messages, from) && SmsSharing.readAllowed(app)
+                }
+            }
+            main.post {
+                val problem = messagesGate(from, send = false)
+                if (problem != null) {
+                    sendError(FeatureName.MESSAGES, requestId, problem, from)
+                } else {
+                    outcome.fold(
+                        { deliver(it.toString(), from) },
+                        { sendError(FeatureName.MESSAGES, requestId, errorReason(it), from) },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun receiveSend(from: UUID, json: String) {
+        val body = FeatureWire.parse(json) ?: return
+        val requestId = body.text("requestId") ?: return
+        val denied = messagesGate(from, send = true)
+        if (denied != null) {
+            sendError(FeatureName.MESSAGES, requestId, denied, from)
+            return
+        }
+        try {
+            SmsSender.send(app, from, body) { state -> onSmsStatus(from, requestId, state) }
+        } catch (_: SecurityException) {
+            sendError(FeatureName.MESSAGES, requestId, "permission", from)
+        } catch (_: Exception) {
+            sendError(FeatureName.MESSAGES, requestId, "unavailable", from)
+        }
+    }
+
+    private fun onSmsStatus(peer: UUID, requestId: String, state: String) {
+        if (state !in setOf("sent", "delivered", "failed")) return
+        if (!shareMessages || !SmsSharing.sendAllowed(app)) return
+        if (!allows(DevicePermission.Messages, peer)) return
+        val json = FeatureWire.body(FeatureName.MESSAGES, "status")
+            .put("requestId", requestId).put("messageId", requestId).put("state", state).toString()
+        deliver(json, peer)
     }
 
     private fun receivePhoneNotification(from: UUID, sender: String, json: String) {

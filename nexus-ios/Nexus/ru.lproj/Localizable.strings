@@ -72,6 +72,7 @@
 "Address copied" = "Адрес скопирован";
 "All" = "Все";
 "All day" = "Весь день";
+"All threads" = "Все переписки";
 "Allow" = "Разрешить";
 "Allow %@ to connect through Nexus Direct?" = "Разрешить устройству «%@» подключиться через Nexus Direct?";
 "Allow %@ to pair with this Mac." = "Разрешить сопряжение %@ с этим Mac.";
@@ -82,6 +83,7 @@
 "Allow Nexus in Accessibility on your Mac to use the trackpad." = "Чтобы пользоваться сенсорной панелью, разрешите Nexus управлять Mac в разделе «Универсальный доступ».";
 "Allow Nexus in Accessibility settings so the pointer can leave this screen." = "Разрешите Nexus в настройках Универсального доступа, чтобы курсор мог уходить с этого экрана.";
 "Allow Nexus in System Settings, General, Login Items." = "Разрешите Nexus в Системных настройках › Основные › Объекты входа.";
+"Allow Nexus to use Bluetooth in System Settings, Privacy & Security, Bluetooth." = "Разрешите Nexus использовать Bluetooth в «Системные настройки» › «Конфиденциальность и безопасность» › Bluetooth.";
 "Allow access to this data in Nexus on the phone." = "Разрешите доступ к этим данным в Nexus на телефоне.";
 "Allow location access to identify your Wi-Fi network, then try again." = "Разрешите доступ к геопозиции, чтобы определить сеть Wi-Fi, и повторите попытку.";
 "Allow this computer only if you recognize it. Trust is tied to its key, not its name. Allow asks for Touch ID or your password." = "Разрешайте, только если узнаёте этот компьютер. Доверие привязано к его ключу, а не к имени. «Разрешить» спросит Touch ID или пароль.";
@@ -121,11 +123,17 @@
 "Call" = "Позвонить";
 "Call %@" = "Позвонить: %@";
 "Call Again" = "Позвонить снова";
+"Call active" = "Разговор";
 "Call from the phone" = "Звонок с телефона";
+"Call history" = "Журнал звонков";
 "Call on Phone" = "Позвонить с телефона";
+"Call on hold" = "Звонок на удержании";
 "Call request sent to the phone." = "Запрос на звонок отправлен на телефон.";
+"Call sound stays on the phone until it is routed to this computer." = "Звук звонка остаётся на телефоне, пока его не переведут на этот компьютер.";
+"Calling…" = "Вызов…";
 "Calls" = "Звонки";
 "Calls & Messages" = "Звонки и сообщения";
+"Calls are off for this phone. Turn on Calls in Nexus › Devices." = "Звонки для этого телефона выключены. Включите «Звонки» в Nexus › «Устройства».";
 "Camera" = "Камера";
 "Camera & Mic for a computer" = "Камера и микрофон для компьютера";
 "Camera access was denied." = "Доступ к камере запрещён.";
@@ -149,6 +157,7 @@
 "Choose a computer on the Media tab in Nexus first." = "Сначала выберите компьютер на вкладке «Медиа» в Nexus.";
 "Choose a device" = "Выбрать устройство";
 "Choose a missing shortcut and confirm in Shortcuts. Keep its original name." = "Выберите недостающую команду и подтвердите добавление в «Быстрых командах». Сохраните исходное название.";
+"Choose a phone" = "Выберите телефон";
 "Choose folder" = "Выбрать папку";
 "Choose folder…" = "Выбрать папку…";
 "Choose the pages and features shown in the Nexus window." = "Выберите, какие страницы и функции показывать в окне Nexus.";
@@ -156,6 +165,8 @@
 "Choose…" = "Выбрать…";
 "Clear" = "Очистить";
 "Clear all" = "Очистить всё";
+"Clear history" = "Очистить журнал";
+"Clear local copy" = "Очистить локальную копию";
 "Click vibration" = "Вибрация при нажатии";
 "Clipboard" = "Буфер";
 "Clipboard sync" = "Общий буфер";
@@ -167,6 +178,7 @@
 "Codes expire from the clipboard after two minutes." = "Через две минуты код удалится из буфера обмена.";
 "Collapse sidebar" = "Свернуть боковую панель";
 "Coming later" = "Скоро";
+"Command accepted." = "Команда принята.";
 "Completed" = "Готово";
 "Computer" = "Компьютер";
 "Computer controls" = "Управление компьютером";
@@ -195,7 +207,9 @@
 "Connected over Bluetooth, no signal heard" = "Подключён по Bluetooth, сигнал не слышен";
 "Connected." = "Подключено.";
 "Connecting" = "Подключение";
+"Connecting…" = "Подключение…";
 "Connection" = "Соединение";
+"Connection failed" = "Ошибка подключения";
 "Connection lost." = "Связь потеряна.";
 "Connection messages will show up here." = "Здесь появятся сообщения о соединении.";
 "Connections, pairings, transfers, and errors show up here." = "Здесь появятся подключения, подтверждения, передачи и ошибки.";
@@ -219,16 +233,20 @@
 "Could not change Focus. Check your shortcuts." = "Не удалось изменить фокусирование. Проверьте команды.";
 "Could not prepare Focus shortcuts. Check your internet connection and try again." = "Не удалось подготовить команды фокусирования. Проверьте подключение к интернету и повторите попытку.";
 "Could not reach GitHub. Check the internet connection and try again." = "Не удалось связаться с GitHub. Проверьте подключение к интернету и попробуйте снова.";
+"Could not reach the phone." = "Не удалось связаться с телефоном.";
 "Could not read Focus status. Check your shortcuts." = "Не удалось прочитать состояние фокусирования. Проверьте команды.";
 "Could not restore the previous Wi-Fi network." = "Не удалось восстановить подключение к прежней сети Wi-Fi.";
 "Could not send. Try again." = "Не удалось отправить. Попробуйте ещё раз.";
 "Could not start the import. Check that Shortcuts is installed." = "Не удалось начать импорт. Проверьте, установлены ли «Быстрые команды».";
+"Could not start the phone headset helper." = "Не удалось запустить helper телефонной гарнитуры.";
 "Couldn't open the page. The link is %@" = "Не удалось открыть страницу. Ссылка: %@";
+"Current call" = "Текущий звонок";
 "Cursor speed" = "Скорость курсора";
 "Customize Nexus" = "Настроить Nexus";
 "Customize Nexus…" = "Настроить Nexus…";
 "Decline" = "Отклонить";
 "Delete" = "Удалить";
+"Delivered" = "Доставлено";
 "Details show up when the device is online." = "Сведения появятся, когда устройство будет в сети.";
 "Device" = "Устройство";
 "Device control" = "Управление устройством";
@@ -257,6 +275,7 @@
 "Edit…" = "Изменить…";
 "Email" = "Почта";
 "Enable notification sharing in Nexus on your phone." = "Включите передачу уведомлений в Nexus на телефоне.";
+"End" = "Завершить";
 "English" = "English";
 "Events from discovery, pairing, and transfers show up here." = "Здесь появляются события поиска, сопряжения и передач.";
 "Events from discovery, pairing, and transfers." = "События поиска, сопряжения и передач.";
@@ -274,6 +293,7 @@
 "Finish the active session before changing Wi-Fi." = "Перед сменой сети Wi-Fi завершите активный сеанс.";
 "Focus" = "Фокусирование";
 "Folder" = "Папка";
+"For SMS directly, enter one phone number. Use Open on Phone for several recipients or email." = "Для прямой отправки SMS укажите один номер телефона. Для нескольких получателей или почты используйте «Открыть на телефоне».";
 "For automatic changes on this iPad, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud." = "Для автоматического изменения на этом iPad включите «На всех устройствах» в настройках фокусирования Apple и настройте тихий режим на Mac. Для прямых запросов используйте команды Nexus Focus On и Nexus Focus Off с Mac, синхронизированные через iCloud.";
 "For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud." = "Для автоматических изменений на iPhone включите «На всех устройствах» в настройках фокусирования Apple и настройте «Не беспокоить» на Mac. Для прямых запросов используйте команды Nexus Focus On и Nexus Focus Off с Mac, синхронизированные через iCloud.";
 "Found a bug or have an idea? Write to us. Say which devices you use and what happened." = "Нашли ошибку или есть идея? Напишите нам. Укажите, какие у вас устройства и что произошло.";
@@ -284,15 +304,18 @@
 "Full" = "Заряжен";
 "General" = "Основные";
 "Get missing shortcuts" = "Добавить недостающие команды";
+"Grant the required permission to Nexus on your phone." = "Разрешите Nexus нужный доступ на телефоне.";
 "Handoff" = "Продолжение";
 "Hide" = "Скрыть";
 "Hide controls" = "Скрыть элементы управления";
 "History" = "История";
+"Hold" = "Удержать";
 "Idle" = "Простаивает";
 "In Shortcuts, choose a trigger such as opening an app and select Run Immediately. Add Take pending Do Not Disturb request. Use two If actions to turn Do Not Disturb on or off with Set Focus. For No change, do nothing." = "В «Быстрых командах» выберите триггер, например открытие приложения, и укажите «Немедленный запуск». Добавьте «Забрать запрос режима „Не беспокоить“». В двух условиях «Если» включите или выключите «Не беспокоить» действием «Установить фокусирование». Для «Без изменений» ничего не делайте.";
 "In background" = "В фоне";
 "In use by a browser" = "Использует браузер";
 "Inbox" = "Входящие";
+"Incoming call" = "Входящий звонок";
 "Incoming file" = "Входящий файл";
 "Incoming files are saved here." = "Входящие файлы сохраняются сюда.";
 "Incoming files folder" = "Папка входящих файлов";
@@ -307,6 +330,7 @@
 "Keep Nexus open on both devices while the Wi-Fi network starts." = "Оставьте Nexus открытым на обоих устройствах, пока создаётся сеть Wi-Fi.";
 "Keep the Nexus folder" = "Оставить папку Nexus";
 "Keyboard" = "Клавиатура";
+"Keypad" = "Клавиатура";
 "Language" = "Язык";
 "Language changes after Nexus restarts." = "Язык сменится после перезапуска Nexus.";
 "Last request: On" = "Последний запрос: вкл.";
@@ -319,6 +343,7 @@
 "Links" = "Ссылки";
 "Linux" = "Linux";
 "Load more" = "Загрузить ещё";
+"Load older messages" = "Загрузить более старые сообщения";
 "Lock" = "Заблокировать";
 "Lock this Mac when my phone goes away" = "Блокировать этот Mac, когда телефон уходит";
 "Lock when away" = "Блокировка при уходе";
@@ -343,12 +368,15 @@
 "Message" = "Сообщение";
 "Message from the phone" = "Сообщение с телефона";
 "Message request sent to the phone." = "Запрос на отправку сообщения передан на телефон.";
+"Messages" = "Сообщения";
+"Messages are off for this phone. Turn on Messages in Nexus › Devices." = "Сообщения для этого телефона выключены. Включите «Сообщения» в Nexus › «Устройства».";
 "Microphone" = "Микрофон";
 "Microphone access was denied." = "Доступ к микрофону запрещён.";
 "Microphone in use by a browser" = "Микрофон использует браузер";
 "Microphone level" = "Уровень микрофона";
 "Microphone permission is missing." = "Нет разрешения на микрофон.";
 "Middle mouse button" = "Средняя кнопка мыши";
+"Missed" = "Пропущен";
 "Model" = "Модель";
 "Model, system, and battery of this Mac and of paired devices nearby." = "Модель, система и батарея этого Mac и подключённых устройств рядом.";
 "Model, system, and battery of this iPad and of paired devices nearby." = "Модель, система и заряд этого iPad и сопряжённых устройств поблизости.";
@@ -371,6 +399,7 @@
 "Nearby devices" = "Устройства рядом";
 "Nearby via Bluetooth" = "Рядом по Bluetooth";
 "New code" = "Новый код";
+"New message" = "Новое сообщение";
 "New window" = "Новое окно";
 "Next" = "Дальше";
 "Nexus Direct" = "Nexus Direct";
@@ -408,6 +437,7 @@
 "Nexus needs Accessibility to lock this Mac." = "Чтобы блокировать этот Mac, Nexus нужен Универсальный доступ.";
 "Nexus needs Accessibility to press the media keys." = "Чтобы нажимать медиаклавиши, Nexus нужен Универсальный доступ.";
 "Nexus needs the current Wi-Fi name to reconnect after a Nexus Direct session." = "Чтобы вернуться в прежнюю сеть после сеанса Nexus Direct, приложению нужно узнать название текущей сети Wi-Fi.";
+"Nexus only reads and sends SMS through your phone. Sent messages may not appear in the phone's messaging app, and Nexus does not mark them read or delete them on the phone." = "Nexus только читает и отправляет SMS через телефон. Отправленные сообщения могут не появиться в приложении сообщений телефона, а Nexus не отмечает их прочитанными и не удаляет на телефоне.";
 "Nexus opens in the menu bar when you sign in to this Mac." = "Nexus открывается в строке меню, когда вы входите в этот Mac.";
 "Nexus prepares the required Focus shortcuts. Confirm the imports once in Shortcuts." = "Nexus подготовит необходимые команды фокусирования. Подтвердите их добавление в приложении «Команды» один раз.";
 "Nexus restarts to update. Transfers, screen sharing, and the phone camera and microphone stop." = "Для обновления Nexus перезапустится. Передачи, демонстрация экрана, камера и микрофон телефона остановятся.";
@@ -420,7 +450,10 @@
 "No battery" = "Без батареи";
 "No blocked devices" = "Заблокированных устройств нет";
 "No browsers are paired yet. Turn Nexus Web on and enter the pairing code in a browser." = "Пока нет подключённых браузеров. Включите Nexus Web и введите код сопряжения в браузере.";
+"No call" = "Нет звонка";
+"No calls yet." = "Звонков пока нет.";
 "No change" = "Без изменений";
+"No confirmation" = "Нет подтверждения";
 "No confirmed devices" = "Нет подтверждённых устройств";
 "No contacts yet" = "Контактов пока нет";
 "No device yet" = "Устройств пока нет";
@@ -448,6 +481,7 @@
 "Not confirmed" = "Не подтверждено";
 "Not connected" = "Не подключено";
 "Not connected." = "Не подключено.";
+"Not delivered" = "Не доставлено";
 "Not heard for %@ s" = "Не слышно %@ с";
 "Not heard for %lld s" = "Не слышно %lld с";
 "Not heard yet" = "Пока не слышно";
@@ -503,8 +537,10 @@
 "Open links right away" = "Открывать ссылки сразу";
 "Open on Computer" = "Открыть на компьютере";
 "Open on Device" = "Открыть на устройстве";
+"Open on Phone" = "Открыть на телефоне";
 "Open the release page" = "Открыть страницу выпуска";
 "Open the setup address once to install this computer's certificate, then open the HTTPS address and enter the pairing code." = "Один раз откройте адрес настройки, чтобы установить сертификат этого компьютера, затем откройте HTTPS-адрес и введите код сопряжения.";
+"Opened on the phone." = "Открыто на телефоне.";
 "Opens a link on a trusted computer, or puts text on its clipboard." = "Открывает ссылку на доверенном компьютере или кладёт текст в его буфер.";
 "Opens iOS Settings, where Nexus has its own language." = "Откроет Настройки iOS, где у Nexus свой язык.";
 "Operating system" = "Система";
@@ -517,6 +553,7 @@
 "Page" = "Страница";
 "Pair" = "Сопряжение";
 "Pair a phone with this Mac to use Lock when away." = "Свяжите телефон с этим Mac, чтобы включить блокировку при уходе.";
+"Pair your phone with this Mac in Bluetooth settings first." = "Сначала сопрягите телефон с этим Mac в настройках Bluetooth.";
 "Paired browsers" = "Подключённые браузеры";
 "Pairing code" = "Код сопряжения";
 "Pairing code %@" = "Код сопряжения %@";
@@ -531,6 +568,7 @@
 "Permissions" = "Разрешения";
 "Phone" = "Телефон";
 "Phone data" = "Данные";
+"Phone headset" = "Телефон-гарнитура";
 "Phone number" = "Номер телефона";
 "Phone remote" = "Пульт с телефона";
 "Phone sound on this Mac" = "Звук телефона на этом Mac";
@@ -568,6 +606,7 @@
 "Quiet mode" = "Не беспокоить";
 "Quit Nexus" = "Выйти из Nexus";
 "Quit OBS and open it again: Nexus Camera shows up after a restart." = "Закройте OBS и откройте снова: Nexus Camera появится после перезапуска.";
+"Read and send messages through this phone." = "Читать и отправлять сообщения через этот телефон.";
 "Receive links and text from this device" = "Принимать ссылки и текст с этого устройства";
 "Received" = "Полученные";
 "Received files" = "Полученные файлы";
@@ -598,6 +637,7 @@
 "Requested files will arrive in the save folder." = "Запрошенные файлы поступят в папку сохранения.";
 "Resolution" = "Разрешение";
 "Restart Nexus" = "Перезапустить Nexus";
+"Resume" = "Возобновить";
 "Retry" = "Повторить";
 "Revoke" = "Отозвать";
 "Revoke this browser?" = "Отозвать доверие у этого браузера?";
@@ -631,7 +671,9 @@
 "Sending" = "Отправка";
 "Sending to %@" = "Передаётся на %@";
 "Sending to %@." = "Отправка на %@.";
+"Sending…" = "Отправка…";
 "Sends the files copied in Finder" = "Отправляет файлы, скопированные в Finder";
+"Sent" = "Отправлено";
 "Sent to %@" = "Отправлено на %@";
 "Sent to %@." = "Отправлено на %@.";
 "Set a device passcode before pairing a new device." = "Задайте код-пароль устройства, прежде чем подключать новое.";
@@ -655,6 +697,8 @@
 "Sharing %@." = "Показываю %@.";
 "Sharing %@. Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard." = "Показываю %@. Разрешите Nexus в настройках Универсального доступа, чтобы этот Mac принимал курсор и клавиатуру.";
 "Show Log" = "Показать лог";
+"Show and control calls from this phone." = "Показывать звонки с этого телефона и управлять ими.";
+"Show call window when a call arrives" = "Показывать окно звонка при входящем вызове";
 "Show controls" = "Показать элементы управления";
 "Show in Files" = "Показать в «Файлах»";
 "Show in Finder" = "Показать в Finder";
@@ -671,6 +715,7 @@
 "Sound in all apps stops for a second while Nexus Microphone is removed." = "Пока удаляется Nexus Microphone, звук во всех приложениях прервётся на секунду.";
 "Sound on phone" = "Звук на телефоне";
 "Sound on the phone" = "Звук на телефоне";
+"Sound on this computer" = "Звук на этом компьютере";
 "Start" = "Запустить";
 "Start screen sharing in Nexus on a trusted computer to connect here." = "Запустите демонстрацию экрана в Nexus на доверенном компьютере, чтобы подключиться здесь.";
 "Start sending" = "Начать передачу";
@@ -705,6 +750,7 @@
 "That device did not take the files. Update Nexus on it, or confirm it on the Devices tab." = "То устройство не приняло файлы. Обновите на нём Nexus или подтвердите его на вкладке «Устройства».";
 "That device is not on this network." = "Этого устройства нет в этой сети.";
 "That file could not be opened." = "Этот файл не открылся.";
+"That is not a phone number." = "Это не номер телефона.";
 "That photo is too large to sync." = "Это фото слишком большое для синхронизации.";
 "That request was not valid." = "Неверный запрос.";
 "That text is too long to sync." = "Этот текст слишком длинный для синхронизации.";
@@ -715,6 +761,7 @@
 "The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone can also control the mouse and type on this Mac." = "На вкладке «Пульт» доверенного iPhone или телефона на Android можно заблокировать Mac, перевести его или дисплей в режим сна, изменить громкость и управлять воспроизведением. Телефон также может управлять мышью и вводить текст на этом Mac.";
 "The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone." = "Вкладка «Пульт» на доверенном iPhone или телефоне на Android блокирует этот Mac, усыпляет его или экран, меняет громкость и ставит на паузу или переключает треки в любом играющем приложении. Телефон — пульт, сам телефон ничем не управляется.";
 "The app no longer takes a reply to this notification." = "Приложение больше не принимает ответ на это уведомление.";
+"The bundled phone headset helper is missing. Rebuild Nexus." = "Встроенный helper телефонной гарнитуры отсутствует. Пересоберите Nexus.";
 "The calendar is not shared on the phone. Turn on Calendar in Nexus on the phone, under Settings › Share from this phone." = "Телефон не делится календарём. Включите «Календарь» в Nexus на телефоне: Настройки › Доступ с этого телефона.";
 "The call starts once you tap Call on the phone." = "Звонок начнётся, когда вы нажмёте «Позвонить» на телефоне.";
 "The camera could not start in the background." = "Камера не запустилась в фоне.";
@@ -744,6 +791,7 @@
 "The file could not be sent." = "Файл не отправлен.";
 "The files could not be sent." = "Файлы не отправлены.";
 "The hardware encoder could not start." = "Аппаратный кодировщик не запустился.";
+"The headset connection was lost. The call stays on the phone." = "Связь с гарнитурой потеряна. Звонок остаётся на телефоне.";
 "The installer receipt" = "Запись установщика";
 "The link could not be sent. Try again." = "Не удалось отправить ссылку. Попробуйте ещё раз.";
 "The message opens on the phone. Tap Send there." = "Сообщение откроется на телефоне — нажмите там «Отправить».";
@@ -768,7 +816,9 @@
 "The phone and its headphones work as a speaker." = "Телефон с наушниками работает как колонка.";
 "The phone camera as the Nexus Camera source in OBS." = "Камера телефона как источник Nexus Camera в OBS.";
 "The phone camera as the Nexus Camera source in OBS. OBS is not installed on this Mac yet." = "Камера телефона как источник Nexus Camera в OBS. OBS на этом Mac пока не установлен.";
+"The phone could not complete the request." = "Телефон не смог выполнить запрос.";
 "The phone did not answer. Open Nexus on the phone and keep it on screen." = "Телефон не ответил. Откройте Nexus на телефоне и не сворачивайте его.";
+"The phone did not respond." = "Телефон не ответил.";
 "The phone did not start the camera." = "Телефон не включил камеру.";
 "The phone did not start the microphone." = "Телефон не включил микрофон.";
 "The phone has no access to Calendars. Allow it on an iPhone in Settings › Nexus › Calendars, on Android in Settings › Apps › Nexus › Permissions." = "У телефона нет доступа к Календарям. Разрешите его на iPhone в Настройках › Nexus › Календари, на Android — в Настройках › Приложения › Nexus › Разрешения.";
@@ -776,9 +826,11 @@
 "The phone has no access to Photos. Allow it on an iPhone in Settings › Nexus › Photos, on Android in Settings › Apps › Nexus › Permissions." = "У телефона нет доступа к Фото. Разрешите его на iPhone в Настройках › Nexus › Фото, на Android — в Настройках › Приложения › Nexus › Разрешения.";
 "The phone has no contacts to show." = "На телефоне нет контактов.";
 "The phone has no photos to show." = "На телефоне нет фото.";
+"The phone headset helper stopped." = "Helper телефонной гарнитуры остановился.";
 "The phone is not available for this action." = "Телефон недоступен для этого действия.";
 "The phone is not on this network." = "Телефона нет в этой сети.";
 "The phone media could not start." = "Камера и микрофон телефона не запустились.";
+"The phone sent an invalid reply." = "Телефон прислал некорректный ответ.";
 "The phone started sending its own sound." = "Телефон начал передавать свой звук.";
 "The phone's microphone as an input for other apps." = "Микрофон телефона как вход для других программ.";
 "The phone's microphone as an input for other apps. macOS asks for an administrator password once." = "Микрофон телефона как вход для других программ. macOS один раз спросит пароль администратора.";
@@ -818,6 +870,7 @@
 "This Mac is playing a sound." = "Этот Mac играет звук.";
 "This Mac's display now" = "Сейчас монитор этого Mac";
 "This PC does not take remote commands. Turn it on in Nexus › Settings › Phone remote." = "Этот ПК не принимает команды пульта. Включите их в Nexus › Настройки › Пульт с телефона.";
+"This action is unavailable on the phone." = "Это действие недоступно на телефоне.";
 "This build has no app group, so the broadcast extension cannot use the iPad's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode." = "В этой сборке нет группы приложений, поэтому расширение трансляции не может использовать идентификатор iPad. Подпишите цели Nexus и NexusBroadcast с группой приложений в Xcode.";
 "This build has no app group, so the broadcast extension cannot use the iPhone's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode." = "У этой сборки нет App Group, поэтому расширение трансляции не может взять ключ этого iPhone. Подпишите цели Nexus и NexusBroadcast с App Group в Xcode.";
 "This camera did not report a frame size." = "Камера не сообщила размер кадра.";
@@ -838,6 +891,8 @@
 "This network may have no internet access. Stay connected until the transfer finishes." = "В этой сети может не быть интернета. Оставайтесь в ней до конца передачи.";
 "This notification is gone from the phone or takes no reply." = "Этого уведомления уже нет на телефоне, или на него нельзя ответить.";
 "This notification takes no reply." = "На это уведомление нельзя ответить.";
+"This phone does not share calls. Update Nexus on the phone or turn on Calls in Settings › Share from this phone." = "Этот телефон не делится звонками. Обновите Nexus на телефоне или включите «Звонки» в «Настройки › Доступ с этого телефона».";
+"This phone does not share messages. Update Nexus on the phone or turn on Messages in Settings › Share from this phone." = "Этот телефон не делится сообщениями. Обновите Nexus на телефоне или включите «Сообщения» в «Настройки › Доступ с этого телефона».";
 "This phone has no camera." = "У этого телефона нет камеры.";
 "This phone no longer shares its notifications." = "Этот телефон больше не делится уведомлениями.";
 "This screen" = "Этот экран";
@@ -859,12 +914,14 @@
 "Turn off Do Not Disturb" = "Выключить «Не беспокоить»";
 "Turn on Do Not Disturb" = "Включить «Не беспокоить»";
 "Turn on Do Not Disturb sync in Nexus on both devices." = "Включите синхронизацию «Не беспокоить» в Nexus на обоих устройствах.";
+"Turn on sharing for this feature on your phone." = "Включите доступ к этой функции на телефоне.";
 "Two minutes later the clipboard goes back." = "Через две минуты буфер вернётся к прежнему.";
 "Unblock" = "Разблокировать";
 "Unconfirmed" = "Неподтверждённые";
 "Uninstall" = "Удалить";
 "Uninstall Nexus" = "Удалить Nexus";
 "Uninstall Nexus…" = "Удалить Nexus…";
+"Unknown caller" = "Неизвестный номер";
 "Unknown command." = "Неизвестная команда.";
 "Unknown media key." = "Неизвестная медиаклавиша.";
 "Unmute" = "Включить звук";
@@ -876,6 +933,8 @@
 "Updated %@" = "Обновлено %@";
 "Use as Display" = "Сделать монитором";
 "Use the Remote tab on your phone to control this Mac." = "Управляйте этим Mac на вкладке «Пульт» на телефоне.";
+"Use this computer as phone headset" = "Использовать этот компьютер как гарнитуру телефона";
+"Use this computer for sound" = "Перевести звук на этот компьютер";
 "Verbose" = "Подробно";
 "Version %@" = "Версия %@";
 "Version %@ is available." = "Доступна версия %@.";
@@ -902,9 +961,11 @@
 "Waiting for confirmation" = "Ждёт подтверждения";
 "Waiting for details." = "Жду сведения.";
 "Waiting for the other device to allow this connection." = "Жду, пока другое устройство разрешит подключение.";
+"Waiting for the phone…" = "Ждём телефон…";
 "Waiting…" = "Ожидание…";
 "Web" = "Веб";
 "What this Mac plays goes to the phone, so the phone and its headphones work as a speaker on the same network. Nexus's own sounds stay here. It needs Screen & System Audio Recording, as Remote desktop does. The phone keeps playing in the background and shows play and pause on its lock screen." = "Звук этого Mac уходит на телефон, и телефон с наушниками работают как колонка в той же сети. Звуки самого Nexus остаются здесь. Нужно разрешение «Запись экрана и системного звука», как для удалённого стола. Телефон играет и в фоне и показывает паузу на экране блокировки.";
+"When on, Nexus connects to the chosen paired phone as a Bluetooth hands-free headset. When off, the helper does not run and calls stay on the phone." = "Если включено, Nexus подключается к выбранному сопряжённому телефону как Bluetooth-гарнитура Hands-Free. Если выключено, helper не запускается, а звонки остаются на телефоне.";
 "When this is off, a link from another device goes to the clipboard instead." = "Если выключено, ссылка с другого устройства попадёт в буфер.";
 "Where should received files go?" = "Куда сохранять полученные файлы?";
 "With buttons" = "С кнопками";

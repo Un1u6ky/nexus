@@ -8,6 +8,7 @@ import NexusDeviceControl
 import NexusMediaStreaming
 import NexusMessages
 import NexusNotifications
+import NexusPhoneHeadset
 import NexusPhotoLibrary
 import NexusQuietMode
 import NexusRemoteDesktop
@@ -487,7 +488,10 @@ struct ContentView: View {
         case .share: return onlineChoices
         // A phone can be a display of this Mac, so the Display page lists phones as well.
         case .screen: return model.area == .virtualDisplay ? onlineChoices : onlineChoices.filter { !isPhone($0.platform) }
-        case .phone: return onlineChoices.filter { isPhone($0.platform) }
+        // iPhone is handled by macOS itself for calls; it stays available only for Phone data.
+        case .phone:
+            let phoneData = model.area == .photos || model.area == .contacts || model.area == .calendar
+            return onlineChoices.filter { phoneData ? isPhone($0.platform) : $0.platform == .android }
         // Media takes phones and the computers that announced they can send their own camera, microphone, or sound.
         case .media: return onlineChoices.filter {
             isPhone($0.platform)
@@ -510,7 +514,11 @@ struct ContentView: View {
 
     /// Only the picked device, for a page that would otherwise list them all.
     private func only<Peer: Identifiable>(_ peers: [Peer]) -> [Peer] where Peer.ID == UUID {
-        guard let id = target?.deviceId else { return peers }
+        guard let id = target?.deviceId else {
+            // Calls and notifications only work with Android; Phone data handles both platforms.
+            let phoneData = model.area == .photos || model.area == .contacts || model.area == .calendar
+            return section == .phone && !phoneData ? [] : peers
+        }
         return peers.filter { $0.id == id }
     }
 
@@ -537,61 +545,71 @@ struct ContentView: View {
     }
 
     @ViewBuilder
+    private var devicesPage: some View {
+        if let id = model.deviceDetail,
+           let record = model.trusted.first(where: { $0.deviceId == id && $0.state == .trusted }) {
+            deviceDetailPage(id: id, record: record)
+        } else {
+            DevicesScreen(
+                localName: model.deviceName,
+                local: model.localDevice,
+                devices: model.devices,
+                trusted: model.trusted,
+                details: model.deviceDetails,
+                statusMessage: model.statusMessage,
+                trusting: model.trusting,
+                findPlayingHere: model.findPlaying,
+                presenceLabels: presenceLabels,
+                trust: model.trustDevice,
+                removeTrusted: model.removeTrusted,
+                open: model.openDevice,
+                stopFindHere: model.stopLocalFind
+            )
+        }
+    }
+
+    private func deviceDetailPage(id: UUID, record: TrustedDeviceRecord) -> some View {
+        DeviceDetailScreen(
+            record: record,
+            device: model.devices.first { $0.deviceId == id },
+            details: model.deviceDetails[id],
+            presence: presenceLabels[id],
+            hub: hub,
+            pageVisibility: model.pageVisibility,
+            back: { model.deviceDetail = nil },
+            ringing: model.findsOut.contains(id),
+            play: { model.playFind(id) },
+            stopSound: { model.stopRemoteFind(id) },
+            sendFiles: { model.sendFiles(to: id) },
+            connectDirect: { model.connectDirect(id) },
+            connecting: model.trusting,
+            statusMessage: model.statusMessage,
+            openArea: { area in
+                switch area {
+                case .remoteCamera: model.cameraSelection = id
+                case .remoteAudio: model.audioSelection = id
+                case .mediaStreaming: if hub.streaming.playing == nil { hub.streaming.phone = id }
+                case .sharedPointer: model.selectPointer(id)
+                default: break
+                }
+                show(area)
+            },
+            remove: {
+                model.deviceDetail = nil
+                model.removeTrusted(id)
+            },
+            block: {
+                model.deviceDetail = nil
+                model.blockTrusted(id)
+            }
+        )
+    }
+
+    @ViewBuilder
     private var page: some View {
             switch model.area {
             case .devices:
-                if let id = model.deviceDetail, let record = model.trusted.first(where: { $0.deviceId == id && $0.state == .trusted }) {
-                    DeviceDetailScreen(
-                        record: record,
-                        device: model.devices.first { $0.deviceId == id },
-                        details: model.deviceDetails[id],
-                        presence: presenceLabels[id],
-                        hub: hub,
-                        pageVisibility: model.pageVisibility,
-                        back: { model.deviceDetail = nil },
-                        ringing: model.findsOut.contains(id),
-                        play: { model.playFind(id) },
-                        stopSound: { model.stopRemoteFind(id) },
-                        sendFiles: { model.sendFiles(to: id) },
-                        connectDirect: { model.connectDirect(id) },
-                        connecting: model.trusting,
-                        statusMessage: model.statusMessage,
-                        openArea: { area in
-                            switch area {
-                            case .remoteCamera: model.cameraSelection = id
-                            case .remoteAudio: model.audioSelection = id
-                            case .mediaStreaming: if hub.streaming.playing == nil { hub.streaming.phone = id }
-                            case .sharedPointer: model.selectPointer(id)
-                            default: break
-                            }
-                            show(area)
-                        },
-                        remove: {
-                            model.deviceDetail = nil
-                            model.removeTrusted(id)
-                        },
-                        block: {
-                            model.deviceDetail = nil
-                            model.blockTrusted(id)
-                        }
-                    )
-                } else {
-                    DevicesScreen(
-                        localName: model.deviceName,
-                        local: model.localDevice,
-                        devices: model.devices,
-                        trusted: model.trusted,
-                        details: model.deviceDetails,
-                        statusMessage: model.statusMessage,
-                        trusting: model.trusting,
-                        findPlayingHere: model.findPlaying,
-                        presenceLabels: presenceLabels,
-                        trust: model.trustDevice,
-                        removeTrusted: model.removeTrusted,
-                        open: model.openDevice,
-                        stopFindHere: model.stopLocalFind
-                    )
-                }
+                devicesPage
             case .handoff:
                 HandoffScreen(peers: only(hub.peers(FeatureName.handoff)), model: hub.handoff) { message, peer in
                     hub.send(message, to: peer.id)
@@ -612,10 +630,12 @@ struct ContentView: View {
                     phones: only(hub.peers(FeatureName.contacts, phonesOnly: true)),
                     model: hub.contacts,
                     call: model.pageVisibility.shows(.callsMessages) ? { number, name in
+                        if let id = target?.deviceId { hub.callPhone = id }
                         hub.dial(number, name: name)
                     } : nil,
                     message: model.pageVisibility.shows(.callsMessages) ? { number in
-                        hub.messages.to = number
+                        if let id = target?.deviceId { hub.callPhone = id }
+                        hub.startMessage(to: number)
                         model.selectArea(.callsMessages)
                     } : nil
                 )
@@ -843,19 +863,60 @@ private struct CallsMessagesPage: View {
     var only: UUID?
 
     var body: some View {
-        let phones = hub.peers(FeatureName.calls, phonesOnly: true).filter { only == nil || $0.id == only }
+        let phone = hub.phonePeer(only)
         Form {
-            CallsSection(phones: phones, model: hub.calls, phone: $hub.callPhone) { dial, phone in
-                hub.send(dial, to: phone.id)
-                hub.calls.dialed(dial, on: phone.name)
+            if let phone {
+                phoneSections(phone)
+            } else {
+                Section {
+                    Label("No trusted phone is nearby.", systemImage: "iphone.slash")
+                        .foregroundStyle(.secondary)
+                }
             }
-            MessagesSection(
-                phone: hub.peers(FeatureName.messages, phonesOnly: true).first { $0.id == (only ?? hub.callPhone) } ?? (only == nil ? hub.peers(FeatureName.messages, phonesOnly: true).first : nil),
-                model: hub.messages
-            ) { compose, phone in
-                hub.send(compose, to: phone.id)
-            }
+            PhoneHeadsetView(model: hub.headset)
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private func phoneSections(_ phone: FeaturePeer) -> some View {
+        if !hub.supports(FeatureName.calls, phone: phone.id) {
+            Section("Calls") {
+                Text("This phone does not share calls. Update Nexus on the phone or turn on Calls in Settings › Share from this phone.")
+                    .foregroundStyle(.secondary)
+            }
+        } else if !hub.permissions.allows(.calls, phone.id) {
+            Section("Calls") {
+                Text("Calls are off for this phone. Turn on Calls in Nexus › Devices.")
+                    .foregroundStyle(.secondary)
+            }
+        } else if let model = hub.callsModel(for: phone.id) {
+            CallsSection(model: model)
+                .id("calls-\(phone.id)")
+        } else {
+            Section("Calls") {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+        if !hub.supports(FeatureName.messages, phone: phone.id) {
+            Section("Messages") {
+                Text("This phone does not share messages. Update Nexus on the phone or turn on Messages in Settings › Share from this phone.")
+                    .foregroundStyle(.secondary)
+            }
+        } else if !hub.permissions.allows(.messages, phone.id) {
+            Section("Messages") {
+                Text("Messages are off for this phone. Turn on Messages in Nexus › Devices.")
+                    .foregroundStyle(.secondary)
+            }
+        } else if let model = hub.messagesModel(for: phone.id) {
+            MessagesSection(model: model)
+                .id("messages-\(phone.id)")
+        } else {
+            Section("Messages") {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
     }
 }

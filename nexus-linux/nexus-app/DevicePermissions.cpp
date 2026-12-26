@@ -12,6 +12,8 @@ constexpr DevicePermissions::Kind kKinds[] = {
     DevicePermissions::Kind::Clipboard,
     DevicePermissions::Kind::Remote,
     DevicePermissions::Kind::Notifications,
+    DevicePermissions::Kind::Calls,
+    DevicePermissions::Kind::Messages,
     DevicePermissions::Kind::Links,
     DevicePermissions::Kind::Pointer,
 };
@@ -82,6 +84,8 @@ const char* permissionKey(DevicePermissions::Kind kind) {
     case DevicePermissions::Kind::Clipboard: return "clipboard";
     case DevicePermissions::Kind::Remote: return "remote";
     case DevicePermissions::Kind::Notifications: return "notifications";
+    case DevicePermissions::Kind::Calls: return "calls";
+    case DevicePermissions::Kind::Messages: return "messages";
     case DevicePermissions::Kind::Links: return "links";
     case DevicePermissions::Kind::Pointer: return "pointer";
     }

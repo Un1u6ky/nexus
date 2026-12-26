@@ -11,6 +11,7 @@ using Nexus.MediaControl;
 using Nexus.MediaStreaming;
 using Nexus.Messages;
 using Nexus.Pairing;
+using Nexus.PhoneHeadset;
 using Nexus.PhoneNotifications;
 using Nexus.PhotoLibrary;
 using Nexus.Presence;
@@ -32,6 +33,8 @@ public sealed class FeatureHub : IDisposable
     readonly PresenceMonitor presenceMonitor = new();
     readonly PhoneTrackpad trackpad = new();
     readonly Dictionary<Guid, (int Count, DateTimeOffset Until)> expected = new();
+    readonly Dictionary<Guid, CallsModel> callModels = new();
+    readonly Dictionary<Guid, MessagesModel> messageModels = new();
     readonly AwayWatch away = new();
     readonly string dataDirectory;
     DispatcherQueueTimer? awayTimer;
@@ -50,6 +53,7 @@ public sealed class FeatureHub : IDisposable
         Away = AwaySettings.Load(dataDirectory);
         Permissions = DevicePermissions.Load(PermissionsFile);
         Quiet = new QuietModeModel(dataDirectory);
+        PhoneHeadset = new PhoneHeadsetModel(dispatch: action => dispatcher.TryEnqueue(() => action()));
         Quiet.Send = (json, id) => session.SendFeature(id, json);
         Quiet.SendBluetooth = session.SendQuietBluetooth;
         session.OnQuietBluetooth = Quiet.ReceiveState;
@@ -93,6 +97,10 @@ public sealed class FeatureHub : IDisposable
         {
             var peers = trusted.ToHashSet();
             trackpad.ReleaseWhere(peer => !peers.Contains(peer));
+            foreach (var peer in trusted)
+            {
+                GreetCalls(peer);
+            }
         };
         Remote.Changed += () =>
         {
@@ -128,9 +136,8 @@ public sealed class FeatureHub : IDisposable
 
     public QuietModeModel Quiet { get; }
     public HandoffModel Handoff { get; }
+    public PhoneHeadsetModel PhoneHeadset { get; }
     public RemoteNotificationList Notifications { get; } = new();
-    public CallsModel Calls { get; } = new();
-    public MessagesModel Messages { get; } = new();
     public RemoteControlModel Remote { get; }
     public PhotoBrowserModel Photos { get; } = new();
     public ContactsBrowserModel Contacts { get; } = new();
@@ -147,8 +154,102 @@ public sealed class FeatureHub : IDisposable
 
     string PermissionsFile => Path.Combine(dataDirectory, "device-permissions.json");
 
+    string PhoneFile(Guid id, string feature) => Path.Combine(dataDirectory, "Phone", $"{id:D}-{feature}.json");
+
+    /// The calls model of one paired phone. Requests, timers, and replies never cross phones.
+    public CallsModel CallsFor(Guid id)
+    {
+        if (callModels.TryGetValue(id, out var existing))
+        {
+            return existing;
+        }
+
+        var model = new CallsModel(PhoneFile(id, FeatureName.Calls));
+        model.Send = json =>
+        {
+            if (Permissions.Allows(DevicePermissions.Kind.Calls, id))
+            {
+                session.SendFeature(id, json);
+            }
+        };
+        model.After = Later;
+        model.Changed += () => Changed?.Invoke();
+        model.LiveChanged += () => LiveCall?.Invoke(id, NameOf(id), model.Current);
+        callModels[id] = model;
+        return model;
+    }
+
+    /// The messages model of one paired phone. Requests, timers, and replies never cross phones.
+    public MessagesModel MessagesFor(Guid id)
+    {
+        if (messageModels.TryGetValue(id, out var existing))
+        {
+            return existing;
+        }
+
+        var model = new MessagesModel(PhoneFile(id, FeatureName.Messages));
+        model.Send = json =>
+        {
+            if (Permissions.Allows(DevicePermissions.Kind.Messages, id))
+            {
+                session.SendFeature(id, json);
+            }
+        };
+        model.After = Later;
+        model.Changed += () => Changed?.Invoke();
+        model.IncomingSms += (thread, sms) => IncomingSms?.Invoke(id, NameOf(id), thread, sms);
+        messageModels[id] = model;
+        return model;
+    }
+
+    public bool HasFeature(Guid id, string feature) => session.Devices.Any(device => device.DeviceId == id
+        && device.Trust == TrustState.Trusted && device.Capabilities.Any(capability => capability.RawValue == feature));
+
+    public bool IsPhonePeer(Guid id) => session.Devices.Any(device => device.DeviceId == id
+        && device.Trust == TrustState.Trusted && (device.Platform is DevicePlatform.Ios or DevicePlatform.Android));
+
+    public PhoneCall? CurrentCall(Guid id) => callModels.TryGetValue(id, out var model) ? model.Current : null;
+
+    /// Any live call from a phone this PC still allows Calls from. Used when the iPhone is only reachable
+    /// through ANCS notifications and is not in the Phone menu.
+    public (Guid Peer, string Name, PhoneCall Call)? ActiveCall()
+    {
+        foreach (var (peer, model) in callModels)
+        {
+            if (model.Current is { } call && Permissions.Allows(DevicePermissions.Kind.Calls, peer))
+            {
+                return (peer, NameOf(peer), call);
+            }
+        }
+
+        return null;
+    }
+
+    public bool CallCommand(Guid id, PhoneCall call, string action, string? value = null)
+    {
+        if (!Permissions.Allows(DevicePermissions.Kind.Calls, id) || !HasFeature(id, FeatureName.CallsRemote))
+        {
+            return false;
+        }
+
+        var model = CallsFor(id);
+        if (model.Current?.CallId != call.CallId || !model.Current.Can(action))
+        {
+            return false;
+        }
+
+        model.Command(model.Current, action, value);
+        return true;
+    }
+
     /// Runs after a device's permissions change, so the window can drop or take that device.
     public event Action? PermissionsChanged;
+
+    /// A live call started, changed, or ended on a paired phone. The call is null when it ended.
+    public event Action<Guid, string, PhoneCall?>? LiveCall;
+
+    /// A new SMS arrived from a paired phone.
+    public event Action<Guid, string, SmsThread, Sms>? IncomingSms;
 
     public void SetPermission(DevicePermissions.Kind kind, Guid id, bool allowed)
     {
@@ -157,8 +258,22 @@ public sealed class FeatureHub : IDisposable
             trackpad.Release(id);
         }
 
+        if (kind == DevicePermissions.Kind.Calls && !allowed && callModels.TryGetValue(id, out var calls))
+        {
+            calls.Disconnect();
+        }
+
+        if (kind == DevicePermissions.Kind.Messages && !allowed && messageModels.TryGetValue(id, out var messages))
+        {
+            messages.Disconnect();
+        }
+
         Permissions.Set(kind, id, allowed);
         Permissions.Save(PermissionsFile);
+        if (allowed && kind == DevicePermissions.Kind.Calls)
+        {
+            GreetCalls(id);
+        }
         PermissionsChanged?.Invoke();
         Changed?.Invoke();
     }
@@ -167,9 +282,27 @@ public sealed class FeatureHub : IDisposable
     public void ForgetPermissions(Guid id)
     {
         trackpad.Release(id);
+        ForgetPhoneCopies(id);
         Permissions.Forget(id);
         Permissions.Save(PermissionsFile);
         PermissionsChanged?.Invoke();
+    }
+
+    void ForgetPhoneCopies(Guid id)
+    {
+        if (callModels.Remove(id, out var calls))
+        {
+            calls.Disconnect();
+            LiveCall?.Invoke(id, NameOf(id), null);
+        }
+
+        if (messageModels.Remove(id, out var messages))
+        {
+            messages.Disconnect();
+        }
+
+        PhoneRequests.Delete(PhoneFile(id, FeatureName.Calls));
+        PhoneRequests.Delete(PhoneFile(id, FeatureName.Messages));
     }
 
     /// A notification arrived (to show as a toast) or went away.
@@ -184,6 +317,7 @@ public sealed class FeatureHub : IDisposable
 
     public void Start()
     {
+        PhoneHeadset.Start();
         presenceMonitor.Start();
         Quiet.Tick();
         quietTimer = dispatcher.CreateTimer();
@@ -199,6 +333,10 @@ public sealed class FeatureHub : IDisposable
         trackpadTimer.Interval = TimeSpan.FromMilliseconds(100);
         trackpadTimer.Tick += (_, _) => trackpad.Tick();
         trackpadTimer.Start();
+        foreach (var peer in Peers(FeatureName.Calls, true))
+        {
+            GreetCalls(peer.Id);
+        }
     }
 
     public void Dispose()
@@ -208,6 +346,7 @@ public sealed class FeatureHub : IDisposable
         awayTimer?.Stop();
         trackpadTimer?.Stop();
         trackpad.Dispose();
+        PhoneHeadset.Dispose();
         presenceMonitor.Dispose();
         Streaming.Dispose();
     }
@@ -231,7 +370,9 @@ public sealed class FeatureHub : IDisposable
         .Where(peer => peer.IsPhone)
         .ToList();
 
-    string NameOf(Guid id) => session.Devices.FirstOrDefault(device => device.DeviceId == id)?.DeviceName ?? "Device";
+    string NameOf(Guid id) => session.Devices.FirstOrDefault(device => device.DeviceId == id)?.DeviceName
+        ?? session.Trusted.FirstOrDefault(record => record.DeviceId == id)?.DeviceName
+        ?? "Device";
 
     public void Send<T>(T message, Guid id) => session.SendFeature(id, FeatureWire.Encode(message));
 
@@ -264,6 +405,20 @@ public sealed class FeatureHub : IDisposable
         if (session.Devices.Any(device => device.DeviceId == id && device.Trust == TrustState.Trusted && device.Capabilities.Contains(new Capability(FeatureName.Presence))))
         {
             SendPresence(presenceMonitor.Current, id);
+        }
+        GreetCalls(id);
+    }
+
+    /// Asks a phone that shares calls for its current call, so a ringing call is not missed while the page is hidden.
+    void GreetCalls(Guid id)
+    {
+        if (Permissions.Allows(DevicePermissions.Kind.Calls, id)
+            && IsPhonePeer(id)
+            && HasFeature(id, FeatureName.Calls)
+            && HasFeature(id, FeatureName.CallsRemote)
+            && session.Devices.Any(device => device.DeviceId == id && device.Online))
+        {
+            CallsFor(id).StateRequest();
         }
     }
 
@@ -334,7 +489,8 @@ public sealed class FeatureHub : IDisposable
 
     public bool Dial(string number, string? name)
     {
-        var phones = Peers(FeatureName.Calls, true);
+        var phones = Peers(FeatureName.Calls, true)
+            .Where(peer => Permissions.Allows(DevicePermissions.Kind.Calls, peer.Id)).ToList();
         var phone = phones.FirstOrDefault(peer => peer.Id == CallPhone) ?? phones.FirstOrDefault();
         if (phone is null || CallDial.Clean(number) is not string clean)
         {
@@ -342,14 +498,14 @@ public sealed class FeatureHub : IDisposable
         }
 
         var dial = new CallDial { Number = clean, Name = name };
-        Send(dial, phone.Id);
-        Calls.Dialed(dial, phone.Name);
+        CallsFor(phone.Id).Dialed(dial, phone.Name, HasFeature(phone.Id, FeatureName.CallsRemote));
         return true;
     }
 
     public bool Compose(string to, string body)
     {
-        var phones = Peers(FeatureName.Messages, true);
+        var phones = Peers(FeatureName.Messages, true)
+            .Where(peer => Permissions.Allows(DevicePermissions.Kind.Messages, peer.Id)).ToList();
         var phone = phones.FirstOrDefault(peer => peer.Id == CallPhone) ?? phones.FirstOrDefault();
         var recipients = MessageDraft.Recipients(to);
         if (phone is null || (recipients.Count == 0 && body.Length == 0))
@@ -357,9 +513,16 @@ public sealed class FeatureHub : IDisposable
             return false;
         }
 
-        Send(MessageCompose.Make(recipients, body), phone.Id);
-        Messages.Composed(phone.Name);
+        MessagesFor(phone.Id).Compose(MessageCompose.Make(recipients, body), HasFeature(phone.Id, FeatureName.MessagesSync));
         return true;
+    }
+
+    MessagesModel? MessageTarget()
+    {
+        var phones = Peers(FeatureName.Messages, true)
+            .Where(peer => Permissions.Allows(DevicePermissions.Kind.Messages, peer.Id)).ToList();
+        var phone = phones.FirstOrDefault(peer => peer.Id == CallPhone) ?? phones.FirstOrDefault();
+        return phone is null ? null : MessagesFor(phone.Id);
     }
 
     /// A tel: or sms: link opened with Nexus. The answer is the page to show, or null when it was not one.
@@ -379,7 +542,7 @@ public sealed class FeatureHub : IDisposable
         {
             if (MessageDraft.Parse(link) is { } compose)
             {
-                Messages.Fill(compose);
+                MessageTarget()?.Fill(compose);
             }
 
             return "calls";
@@ -448,21 +611,52 @@ public sealed class FeatureHub : IDisposable
                     NotificationRemoved?.Invoke(removed);
                 }
 
+                // An older phone has no call state messages: its call notification is all this PC gets.
+                if ((request?.Kind is "post" or "dismiss") && IsPhonePeer(id)
+                    && Permissions.Allows(DevicePermissions.Kind.Calls, id)
+                    && HasFeature(id, FeatureName.Calls) && !HasFeature(id, FeatureName.CallsRemote))
+                {
+                    CallsFor(id).Notification(json, sender);
+                }
+
                 break;
             case FeatureName.Calls:
-                // Another computer asks this PC to call: Windows hands the tel: link to Phone Link or the
-                // app chosen for it, which calls through the phone and asks first.
-                if (FeatureWire.Decode<CallDial>(json) is { } dial && CallsModel.TelLink(dial) is string tel)
+                if (request?.Kind == "dial")
                 {
-                    Launch(tel);
+                    // Another computer asks this PC to call: Windows hands the tel: link to Phone Link or the
+                    // app chosen for it, which calls through the phone and asks first.
+                    if (FeatureWire.Decode<CallDial>(json) is { } dial && CallsModel.TelLink(dial) is string tel)
+                    {
+                        Launch(tel);
+                    }
+                    break;
+                }
+
+                if (IsPhonePeer(id) && Permissions.Allows(DevicePermissions.Kind.Calls, id)
+                    && HasFeature(id, FeatureName.CallsRemote)
+                    && (request?.Kind is "state" or "ringing" or "ended" or "changed" or "history" or "result" or "error"))
+                {
+                    CallsFor(id).Receive(json);
                 }
 
                 break;
             case FeatureName.Messages:
-                if (FeatureWire.Decode<MessageCompose>(json) is { } compose)
+                if (request?.Kind == "compose")
                 {
-                    Messages.Fill(compose);
-                    Launch(MessageDraft.Link(compose));
+                    if (Permissions.Allows(DevicePermissions.Kind.Messages, id)
+                        && FeatureWire.Decode<MessageCompose>(json) is { } compose)
+                    {
+                        MessageTarget()?.Fill(compose);
+                        Launch(MessageDraft.Link(compose));
+                    }
+                    break;
+                }
+
+                if (IsPhonePeer(id) && Permissions.Allows(DevicePermissions.Kind.Messages, id)
+                    && HasFeature(id, FeatureName.MessagesSync)
+                    && (request?.Kind is "threads" or "thread" or "incoming" or "changed" or "result" or "status" or "error"))
+                {
+                    MessagesFor(id).Receive(json);
                 }
 
                 break;

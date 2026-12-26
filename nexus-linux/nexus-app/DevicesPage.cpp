@@ -880,6 +880,8 @@ void DevicesPage::renderDevice() {
     row(Kind::Clipboard, "Shared clipboard", "Copies go to this device and come from it.");
     if (phone) {
         row(Kind::Remote, "Remote: control this PC", "Lock, sleep, volume, tracks, phone mouse and keyboard");
+        row(Kind::Calls, "Calls", "Show and control calls from this phone.");
+        row(Kind::Messages, "Messages", "Read and send messages through this phone.");
         row(Kind::Notifications, "Notifications on this PC", device.platform == "ios" ? "They come over Bluetooth, as to an accessory." : "They come through Nexus while the phone is on this network.");
     } else {
         row(Kind::Pointer, "Shared pointer", "The pointer and keyboard go to this computer and come from it");

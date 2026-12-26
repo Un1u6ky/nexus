@@ -13,7 +13,7 @@ internal sealed class WindowSections
         ["phone"] =
         [
             Single("notifications", "Notifications"),
-            Single("calls", "Calls"),
+            Single("calls", "Calls & Messages"),
             new("data", "Phone data", [new("photos", "Photos"), new("contacts", "Contacts"), new("calendar", "Calendar")]),
         ],
         ["media"] =

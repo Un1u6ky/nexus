@@ -36,6 +36,10 @@ pub enum Capability {
     QuietMode,
     /// The device can receive phone-side features, even when its platform is iOS.
     PhoneClient,
+    /// The platform implements call state, controls, and call history.
+    CallsRemote,
+    /// The platform implements SMS threads, sending, and delivery reports.
+    MessagesSync,
 }
 
 impl Capability {
@@ -72,6 +76,8 @@ impl Capability {
             Self::MediaControl => "media-control",
             Self::QuietMode => "quiet-mode",
             Self::PhoneClient => "phone-client",
+            Self::CallsRemote => "calls-remote",
+            Self::MessagesSync => "messages-sync",
         }
     }
 }
@@ -105,6 +111,8 @@ pub fn parse_capability(name: &str) -> Option<Capability> {
         "media-control" => Capability::MediaControl,
         "quiet-mode" => Capability::QuietMode,
         "phone-client" => Capability::PhoneClient,
+        "calls-remote" => Capability::CallsRemote,
+        "messages-sync" => Capability::MessagesSync,
         _ => return None,
     })
 }
@@ -155,10 +163,10 @@ mod tests {
     fn newer_names_stay_out_of_the_signature() {
         let old: Vec<String> = ["file-transfer", "clipboard", "find-device"].iter().map(|s| s.to_string()).collect();
         let mut new = old.clone();
-        new.extend(["photos", "contacts", "calendar", "media-control", "quiet-mode", "phone-client"].iter().map(|s| s.to_string()));
+        new.extend(["photos", "contacts", "calendar", "media-control", "quiet-mode", "phone-client", "calls-remote", "messages-sync"].iter().map(|s| s.to_string()));
         assert_eq!(signed_bits_of_names(&new), signed_bits_of_names(&old));
         assert_eq!(signed_bits_of_names(&old), bits_of_names(&old));
-        for cap in [Capability::Photos, Capability::Contacts, Capability::Calendar, Capability::MediaControl, Capability::QuietMode, Capability::PhoneClient] {
+        for cap in [Capability::Photos, Capability::Contacts, Capability::Calendar, Capability::MediaControl, Capability::QuietMode, Capability::PhoneClient, Capability::CallsRemote, Capability::MessagesSync] {
             assert_eq!(parse_capability(cap.wire_name()), Some(cap));
             assert_eq!(cap.bit() & SIGNED_MASK, 0);
         }

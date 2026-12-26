@@ -7,7 +7,7 @@ import nexus.android.core.Messages
 
 /**
  * A message a computer asked this phone to write. The Messages app opens with the recipients and the text, and
- * the person taps Send: Nexus does not send SMS by itself.
+ * the person taps Send. Direct SMS uses the separate, opt-in send request.
  */
 object MessageIntent {
     fun of(message: MessageCompose): Intent =

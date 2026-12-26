@@ -10,6 +10,7 @@ import NexusMediaControl
 import NexusMediaStreaming
 import NexusMessages
 import NexusNotifications
+import NexusPhoneHeadset
 import NexusPhotoLibrary
 import NexusRemoteInput
 import NexusPresence
@@ -22,8 +23,14 @@ final class FeatureHub: ObservableObject {
     let quiet = QuietMode()
     let handoff = HandoffModel()
     let notifications = NotificationsModel()
-    let calls = CallsModel()
-    let messages = MessagesModel()
+    let headset = PhoneHeadsetManager.shared
+    /// One call model and one message model per trusted phone that speaks the feature and is allowed here.
+    private var callModels: [UUID: CallsModel] = [:]
+    private var messageModels: [UUID: MessagesModel] = [:]
+    @Published private(set) var phoneModelsRevision = 0
+    private var dataDirectory: URL?
+    private var suppressPhoneSync = false
+    private var pendingCompose: MessageCompose?
     private var remoteSubscription: AnyCancellable?
     let trackpad = PhoneTrackpad()
     let remote = RemoteControlModel()
@@ -39,6 +46,7 @@ final class FeatureHub: ObservableObject {
             UserDefaults.standard.set(permissions.stored, forKey: "Nexus.devicePermissions")
             trackpad.releaseDisabled { !permissions.allows(.remote, $0) }
             onPermissions?()
+            if !suppressPhoneSync { refreshPhones() }
         }
     }
     /// Runs after a device's permissions change, so the shared pointer can drop or take that computer.
@@ -66,14 +74,16 @@ final class FeatureHub: ObservableObject {
     /// Files this Mac asked a phone for: they are taken without a prompt until the time runs out.
     private var expected: [UUID: (count: Int, until: Date)] = [:]
 
-    /// Every name this Mac speaks. Old cores know all of these except the four newest, which stay out of the signed HELLO.
+    /// Every name this Mac speaks. Old cores know the signed HELLO names; the newer ones travel in the
+    /// advertisement only and are checked per message. `calls-remote` and `messages-sync` enable the extended phone schemas.
     static let capabilities = [
-        FeatureName.handoff, FeatureName.notifications, FeatureName.calls, FeatureName.messages,
+        FeatureName.handoff, FeatureName.notifications, FeatureName.calls, FeatureName.callsRemote,
+        FeatureName.messages, FeatureName.messagesSync,
         FeatureName.deviceControl, FeatureName.mediaControl, FeatureName.presence, FeatureName.remoteInput,
         FeatureName.photos, FeatureName.contacts, FeatureName.calendar, FeatureName.mediaStreaming, FeatureName.quietMode,
     ]
 
-    var deliver: ((String, UUID) -> Void)?
+    var deliver: ((String, UUID) -> Bool)?
     var localID: UUID?
     var webMediaOpen: ((UUID, Bool, Bool) -> Void)?
     var webMediaStop: ((UUID) -> Void)?
@@ -86,7 +96,7 @@ final class FeatureHub: ObservableObject {
     init() {
         lockWhenAway = UserDefaults.standard.bool(forKey: "Nexus.lockWhenAway")
         awayPhone = UserDefaults.standard.string(forKey: "Nexus.awayPhone").flatMap(UUID.init(uuidString:))
-        let send: (String, UUID) -> Void = { [weak self] json, id in self?.deliver?(json, id) }
+        let send: (String, UUID) -> Void = { [weak self] json, id in _ = self?.deliver?(json, id) }
         remoteSubscription = remote.$allowed.sink { [weak self] allowed in
             if !allowed { self?.trackpad.releaseDisabled { _ in true } }
         }
@@ -106,12 +116,145 @@ final class FeatureHub: ObservableObject {
     }
 
     func start(dataDirectory: URL) {
-        quiet.send = { [weak self] json, id in self?.deliver?(json, id) }
+        headset.startIfEnabled()
+        self.dataDirectory = dataDirectory
+        quiet.send = { [weak self] json, id in _ = self?.deliver?(json, id) }
         quiet.peers = { [weak self] in self?.quietPeers() ?? [] }
         quiet.start()
         contacts.setCache(dataDirectory)
         presenceMonitor.onChange = { [weak self] state in self?.broadcast(state) }
         presenceMonitor.start()
+        refreshPhones()
+    }
+
+    // MARK: Phone calls and messages
+
+    func callsModel(for id: UUID) -> CallsModel? { callModels[id] }
+    func messagesModel(for id: UUID) -> MessagesModel? { messageModels[id] }
+
+    /// The trusted Android phone on screen for Calls & Messages; iPhone is handled by macOS itself.
+    func phonePeer(_ id: UUID?) -> FeaturePeer? {
+        let phones = devices().filter {
+            $0.trust == .trusted && $0.online && $0.platform == .android
+        }
+        let device = id.flatMap { wanted in phones.first { $0.deviceId == wanted } } ?? (id == nil ? phones.first : nil)
+        return device.map { FeaturePeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, online: $0.online) }
+    }
+
+    func supports(_ feature: String, phone id: UUID) -> Bool {
+        devices().contains {
+            $0.deviceId == id && $0.trust == .trusted && $0.online
+                && $0.capabilities.contains(Capability(rawValue: feature))
+        }
+    }
+
+    /// Keeps one live channel and one local copy per allowed phone and drops the ones that went away.
+    func refreshPhones() {
+        guard let directory = dataDirectory else { return }
+        let phones = devices().filter {
+            $0.trust == .trusted && $0.online && ($0.platform == .ios || $0.platform == .android)
+        }
+        var callWanted: [UUID: Bool] = [:]
+        var messageWanted: [UUID: Bool] = [:]
+        for device in phones {
+            let caps = device.capabilities
+            if permissions.allows(.calls, device.deviceId), caps.contains(Capability(rawValue: FeatureName.calls)) {
+                callWanted[device.deviceId] = caps.contains(Capability(rawValue: FeatureName.callsRemote))
+            }
+            if permissions.allows(.messages, device.deviceId), caps.contains(Capability(rawValue: FeatureName.messages)) {
+                messageWanted[device.deviceId] = caps.contains(Capability(rawValue: FeatureName.messagesSync))
+            }
+        }
+        var changed = false
+        for id in Array(callModels.keys) {
+            guard let extended = callWanted[id], extended == callModels[id]?.channel.extended else {
+                callModels.removeValue(forKey: id)?.stop()
+                changed = true
+                continue
+            }
+        }
+        for (id, extended) in callWanted where callModels[id] == nil {
+            guard let device = phones.first(where: { $0.deviceId == id }) else { continue }
+            let channel = PhoneChannel(directory: directory, id: id, feature: FeatureName.calls, extended: extended)
+            channel.send = { [weak self] json in self?.deliverToPhone(json, id: id, permission: .calls) ?? false }
+            channel.banner = { [weak self] text in self?.showCallBanner(text) }
+            let model = CallsModel(channel: channel, phone: device.deviceName)
+            callModels[id] = model
+            model.start()
+            changed = true
+        }
+        for id in Array(messageModels.keys) {
+            guard let extended = messageWanted[id], extended == messageModels[id]?.channel.extended else {
+                messageModels.removeValue(forKey: id)?.stop()
+                changed = true
+                continue
+            }
+        }
+        for (id, extended) in messageWanted where messageModels[id] == nil {
+            guard let device = phones.first(where: { $0.deviceId == id }) else { continue }
+            let channel = PhoneChannel(directory: directory, id: id, feature: FeatureName.messages, extended: extended)
+            channel.send = { [weak self] json in self?.deliverToPhone(json, id: id, permission: .messages) ?? false }
+            let model = MessagesModel(channel: channel, phone: device.deviceName)
+            model.onIncoming = { [weak self] thread, message in self?.incomingSMS(thread, message) }
+            messageModels[id] = model
+            if let draft = pendingCompose, callPhone == nil || callPhone == id {
+                model.fill(draft)
+                pendingCompose = nil
+            }
+            model.start()
+            changed = true
+        }
+        if changed { phoneModelsRevision &+= 1 }
+    }
+
+    private func deliverToPhone(_ json: String, id: UUID, permission: DevicePermissions.Kind) -> Bool {
+        guard permissions.allows(permission, id) else { return false }
+        return deliver?(json, id) ?? false
+    }
+
+    private func dropPhoneModels(_ id: UUID) {
+        var changed = false
+        if let model = callModels.removeValue(forKey: id) {
+            model.stop()
+            changed = true
+        }
+        if let model = messageModels.removeValue(forKey: id) {
+            model.stop()
+            changed = true
+        }
+        if changed { phoneModelsRevision &+= 1 }
+    }
+
+    /// Removes a phone's local copies and permissions after Remove or Block.
+    func forget(_ id: UUID) {
+        dropPhoneModels(id)
+        if let directory = dataDirectory { PhoneChannel.remove(directory, id) }
+        if callPhone == id { callPhone = nil }
+        suppressPhoneSync = true
+        var next = permissions
+        next.forget(id)
+        if next != permissions { permissions = next }
+        suppressPhoneSync = false
+    }
+
+    /// Stops every phone channel and closes any call window, without deleting the local copies.
+    func stop() {
+        for id in Array(callModels.keys) { callModels.removeValue(forKey: id)?.stop() }
+        for id in Array(messageModels.keys) { messageModels.removeValue(forKey: id)?.stop() }
+        phoneModelsRevision &+= 1
+    }
+
+    private func showCallBanner(_ text: String?) {
+        if let text {
+            notifications.showLocalBanner(title: text, body: "", id: "nexus.call.banner")
+        } else {
+            notifications.removeLocalBanner(id: "nexus.call.banner")
+        }
+    }
+
+    private func incomingSMS(_ thread: SmsThread, _ message: SmsMessage) {
+        let title = thread.name?.isEmpty == false ? thread.name! : thread.address
+        notifications.showLocalBanner(title: title, body: message.body, id: "nexus.sms.\(message.messageId)")
     }
 
     // MARK: Lock when the phone goes away
@@ -152,7 +295,7 @@ final class FeatureHub: ObservableObject {
 
     func send<T: Encodable>(_ message: T, to id: UUID) {
         guard let json = FeatureWire.encode(message) else { return }
-        deliver?(json, id)
+        _ = deliver?(json, id)
     }
 
     /// Adds what this Mac tells one device beside its presence: where the shared pointer keeps that computer.
@@ -215,11 +358,27 @@ final class FeatureHub: ObservableObject {
     // MARK: Outgoing
 
     func dial(_ number: String, name: String?) {
-        guard let phone = peers(FeatureName.calls, phonesOnly: true).first(where: { $0.id == callPhone }) ?? peers(FeatureName.calls, phonesOnly: true).first,
-              let clean = CallDial.clean(number) else { return }
-        let dial = CallDial(number: clean, name: name)
-        send(dial, to: phone.id)
-        calls.dialed(dial, on: phone.name)
+        guard let clean = CallDial.clean(number) else { return }
+        refreshPhones()
+        let choices = peers(FeatureName.calls, phonesOnly: true).filter { permissions.allows(.calls, $0.id) }
+        guard let phone = choices.first(where: { $0.id == callPhone }) ?? choices.first else { return }
+        if let model = callModels[phone.id] {
+            model.dial(clean, name: name)
+        } else {
+            send(CallDial(number: clean, name: name), to: phone.id)
+        }
+    }
+
+    /// A message draft started from Contacts: pick the selected phone's model or keep it for when one connects.
+    func startMessage(to address: String) {
+        refreshPhones()
+        let choices = peers(FeatureName.messages, phonesOnly: true).filter { permissions.allows(.messages, $0.id) }
+        if let phone = choices.first(where: { $0.id == callPhone }) ?? choices.first,
+           let model = messageModels[phone.id] {
+            model.fill(MessageCompose(recipients: [address], body: ""))
+        } else {
+            pendingCompose = MessageCompose(recipients: [address], body: "")
+        }
     }
 
     /// A tel: or sms: link opened on this Mac.
@@ -231,7 +390,14 @@ final class FeatureHub: ObservableObject {
             return true
         case "sms":
             guard let compose = MessageDraft.parse(sms: url) else { return false }
-            messages.fill(compose)
+            refreshPhones()
+            let choices = peers(FeatureName.messages, phonesOnly: true).filter { permissions.allows(.messages, $0.id) }
+            if let phone = choices.first(where: { $0.id == callPhone }) ?? choices.first,
+               let model = messageModels[phone.id] {
+                model.fill(compose)
+            } else {
+                pendingCompose = compose
+            }
             return true
         default:
             return false
@@ -243,28 +409,44 @@ final class FeatureHub: ObservableObject {
     func receive(from id: UUID, feature: String, json: String) {
         let sender = name(of: id)
         let request = FeatureWire.envelope(json)
+        if feature == FeatureName.calls || feature == FeatureName.messages || feature == FeatureName.notifications {
+            refreshPhones()
+        }
         switch feature {
         case FeatureName.quietMode:
             if quietPeers().contains(id) { quiet.receive(json, from: id) }
         case FeatureName.handoff:
             handoff.receive(json, from: sender, linksAllowed: permissions.allows(.links, id))
         case FeatureName.notifications:
+            if permissions.allows(.calls, id), let model = callModels[id] {
+                model.notification(json)
+            }
             guard permissions.allows(.notifications, id) else { break }
             notifications.receive(json, from: sender, id: id)
         case FeatureName.calls:
             // A Mac places a call through its own iPhone with FaceTime, which asks first.
-            if let dial = FeatureWire.decode(CallDial.self, json), let url = URL(string: "tel:" + dial.number.filter { !$0.isWhitespace }) {
+            if request?.kind == "dial" {
+                guard permissions.allows(.calls, id),
+                      let dial = FeatureWire.decode(CallDial.self, json),
+                      let url = URL(string: "tel:" + dial.number.filter { !$0.isWhitespace }) else { break }
                 NSWorkspace.shared.open(url)
+                break
             }
+            guard permissions.allows(.calls, id), let model = callModels[id] else { break }
+            model.receive(json)
         case FeatureName.messages:
-            if let compose = FeatureWire.decode(MessageCompose.self, json) {
-                messages.fill(compose)
+            if request?.kind == "compose" {
+                guard let compose = FeatureWire.decode(MessageCompose.self, json) else { break }
+                (callPhone.flatMap { messageModels[$0] } ?? messageModels.values.first)?.fill(compose)
                 var link = "sms:" + compose.recipients.joined(separator: ",")
                 if !compose.body.isEmpty, let body = compose.body.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
                     link += "&body=" + body
                 }
                 if let url = URL(string: link) { NSWorkspace.shared.open(url) }
+                break
             }
+            guard permissions.allows(.messages, id), let model = messageModels[id] else { break }
+            model.receive(json)
         case FeatureName.remoteInput:
             guard let input = FeatureWire.decode(InputMessage.self, json),
                   devices().contains(where: { $0.deviceId == id && ($0.platform == .ios || $0.platform == .android) && $0.trust == .trusted }) else { return }

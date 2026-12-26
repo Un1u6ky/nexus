@@ -49,7 +49,7 @@
 		<string>_nexus-web._tcp</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Nexus uses Bluetooth to detect computers that are close to this Mac.</string>
+	<string>Nexus uses Bluetooth to detect nearby computers and connect to your phone for calls.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Nexus uses Bluetooth to announce this Mac to nearby computers.</string>
 	<key>NSSystemExtensionUsageDescription</key>
@@ -57,7 +57,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Nexus sends this Mac's camera to a computer you approved when it asks, so you can use this camera there.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Nexus sends this Mac's microphone to a computer you approved when it asks, so you can use this microphone there.</string>
+	<string>Nexus uses this Mac's microphone for phone calls and shares it with a computer you approve on request.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

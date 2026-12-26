@@ -27,6 +27,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Nexus", targets: ["Nexus"]),
+        .executable(name: "NexusHeadset", targets: ["NexusHeadset"]),
         .executable(name: "nexus-cli", targets: ["nexus-cli"]),
         .executable(name: "nexus-bridge-tests", targets: ["nexus-bridge-tests"]),
         .executable(name: "nexus-rd-tests", targets: ["nexus-rd-tests"]),
@@ -45,6 +46,7 @@ let package = Package(
         .executable(name: "nexus-handoff-tests", targets: ["nexus-handoff-tests"]),
         .executable(name: "nexus-notifications-tests", targets: ["nexus-notifications-tests"]),
         .executable(name: "nexus-calls-tests", targets: ["nexus-calls-tests"]),
+        .executable(name: "nexus-headset-tests", targets: ["nexus-headset-tests"]),
         .executable(name: "nexus-messages-tests", targets: ["nexus-messages-tests"]),
         .executable(name: "nexus-device-control-tests", targets: ["nexus-device-control-tests"]),
         .executable(name: "nexus-media-control-tests", targets: ["nexus-media-control-tests"]),
@@ -134,6 +136,18 @@ let package = Package(
         .target(name: "NexusMediaStreaming", dependencies: ["NexusCore", "NexusDeviceControl"], path: "features/media-streaming/Sources/NexusMediaStreaming", swiftSettings: settings, linkerSettings: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("CoreMedia"), .linkedFramework("AVFoundation")]),
         .target(name: "NexusNotifications", dependencies: ["NexusCore"], path: "features/notifications/Sources/NexusNotifications", swiftSettings: settings, linkerSettings: [.linkedFramework("UserNotifications")]),
         .target(name: "NexusCalls", dependencies: ["NexusCore"], path: "features/calls/Sources/NexusCalls", swiftSettings: settings),
+        .target(name: "HeadsetWire", path: "features/calls/Sources/HeadsetWire", swiftSettings: settings),
+        .target(name: "HeadsetLaunch", path: "features/calls/Sources/HeadsetLaunch", publicHeadersPath: "."),
+        .target(
+            name: "NexusPhoneHeadset", dependencies: ["HeadsetWire"],
+            path: "features/calls/Sources/NexusPhoneHeadset", swiftSettings: settings,
+            linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("CoreBluetooth")]
+        ),
+        .executableTarget(
+            name: "NexusHeadset", dependencies: ["HeadsetWire"],
+            path: "features/calls/Sources/NexusHeadset", swiftSettings: settings,
+            linkerSettings: [.linkedFramework("IOBluetooth")]
+        ),
         .target(name: "NexusMessages", dependencies: ["NexusCore"], path: "features/messages/Sources/NexusMessages", swiftSettings: settings),
         .target(
             name: "NexusDeviceContext",
@@ -255,7 +269,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusBattery", "NexusFFI", "NexusDirect", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusQuietMode", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate", "NexusUninstall", "NexusRemoteInput", "NexusWeb"],
+            dependencies: ["HeadsetLaunch", "HeadsetWire", "NexusPhoneHeadset", "NexusCore", "NexusBattery", "NexusFFI", "NexusDirect", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusQuietMode", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate", "NexusUninstall", "NexusRemoteInput", "NexusWeb"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [
@@ -378,6 +392,12 @@ let package = Package(
             name: "nexus-calls-tests",
             dependencies: ["NexusCalls", "NexusCore"],
             path: "features/calls/Tests/CallsTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-headset-tests",
+            dependencies: ["NexusPhoneHeadset", "HeadsetWire"],
+            path: "features/calls/Tests/HeadsetTests",
             swiftSettings: settings
         ),
         .executableTarget(

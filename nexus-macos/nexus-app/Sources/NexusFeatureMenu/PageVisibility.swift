@@ -53,7 +53,7 @@ public enum AppSection: String, CaseIterable, Hashable {
         ]
         case .phone: return [
             Tab(title: "Notifications", areas: [.notifications]),
-            Tab(title: "Calls", areas: [.callsMessages]),
+            Tab(title: "Calls & Messages", areas: [.callsMessages]),
             Tab(title: "Phone data", areas: [.photos, .contacts, .calendar]),
         ]
         case .media: return [

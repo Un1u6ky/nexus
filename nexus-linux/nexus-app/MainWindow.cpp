@@ -224,7 +224,7 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     connect(session_, &Session::changed, find, &FindPage::render);
     devicesPage_ = new DevicesPage(session_, presence_, devicePage_, find, this);
     devicesPage_->canOpenTab = [this](const QString& path) { return allowsPath(path); };
-    calls_ = new CallsPage(session_, this);
+    calls_ = new CallsPage(session_, notifications_, this);
     auto* soundPage = new SoundPage(session_, this);
     const std::vector<Page*> all = {
         devicesPage_,
@@ -1003,6 +1003,7 @@ QStackedWidget* MainWindow::buildSettings(RemotePage* remote) {
     autostart->setChecked(autostartOn());
     connect(autostart, &Switch::toggled, this, [](bool on) { setAutostart(on); });
     addBasic(settingRow("Start with Linux", "", autostart));
+    addBasic(calls_->windowSetting());
 
     // Long paths wrap in the row without widening the settings page.
     auto* choose = button("Choose folder");

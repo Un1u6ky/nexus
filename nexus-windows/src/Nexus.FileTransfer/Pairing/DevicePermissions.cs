@@ -16,6 +16,8 @@ public sealed class DevicePermissions
         Links,
         /// The shared pointer goes to the computer and comes from it.
         Pointer,
+        Calls,
+        Messages,
     }
 
     readonly Dictionary<Kind, HashSet<Guid>> off = new();

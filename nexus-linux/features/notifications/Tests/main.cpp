@@ -109,6 +109,10 @@ int main() {
     expect(whole && !whole->app && whole->uid == 0x12A && whole->get(kAncsTitle) == "Anna" && whole->get(kAncsMessage) == "Incoming call", "the pieces make one answer");
     expect(!assembler.waiting(), "a whole answer ends the wait");
     const IphoneNotification ring = iphoneNotification(*added, *whole, "", 99);
+    auto missed = *added;
+    missed.category = kAncsMissedCall;
+    const auto previous = iphoneNotification(missed, *whole, "", 99);
+    expect(previous.missed && !previous.call && !ring.missed, "a missed call never rings");
     expect(ring.call && ring.app == "mobilephone" && ring.heading() == "Anna" && ring.body() == "Incoming call", "a call with no app name falls back to the identifier");
     expect(ring.positive == "Answer" && ring.negative == "Decline", "a missing label of a call is Answer");
     expect(ring.time == *ancsDate("20261108T143005") && ring.time != 99, "the iPhone's date is taken");

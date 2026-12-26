@@ -8,6 +8,8 @@ public struct DevicePermissions: Equatable, Sendable {
         case clipboard
         case remote
         case notifications
+        case calls
+        case messages
         /// A computer's links open in the browser here; off, they go to the clipboard.
         case links
         /// The shared pointer goes to the computer and comes from it.

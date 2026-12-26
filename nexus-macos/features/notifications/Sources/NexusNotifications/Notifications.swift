@@ -120,6 +120,24 @@ public final class NotificationsModel: ObservableObject {
         center?.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
+    /// A local banner from Nexus itself, such as an incoming call or text message.
+    public func showLocalBanner(title: String, body: String, id: String) {
+        guard showBanners, !title.isEmpty, let center else { return }
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            if granted { center.add(request) }
+        }
+    }
+
+    public func removeLocalBanner(id: String) {
+        center?.removeDeliveredNotifications(withIdentifiers: [id])
+    }
+
     public func receive(_ json: String, from name: String, id peer: UUID? = nil) {
         guard let envelope = FeatureWire.envelope(json) else { return }
         if envelope.kind == "error", let error = FeatureWire.decode(FeatureError.self, json) {

@@ -9,6 +9,8 @@ public enum FeatureName {
     public static let notifications = "notifications"
     public static let calls = "calls"
     public static let messages = "messages"
+    public static let callsRemote = "calls-remote"
+    public static let messagesSync = "messages-sync"
     public static let deviceControl = "device-control"
     public static let mediaControl = "media-control"
     public static let presence = "presence"
@@ -141,6 +143,7 @@ public struct NotificationReply: Codable, Equatable, Sendable {
 public struct CallDial: Codable, Equatable, Sendable {
     public var feature = FeatureName.calls
     public var kind = "dial"
+    public var requestId: String?
     public var number: String
     public var name: String?
 
@@ -168,6 +171,7 @@ public struct CallDial: Codable, Equatable, Sendable {
 public struct MessageCompose: Codable, Equatable, Sendable {
     public var feature = FeatureName.messages
     public var kind = "compose"
+    public var requestId: String?
     public var recipients: [String]
     public var body: String
 

@@ -189,4 +189,17 @@ RU_ANDROID = {
     # Settings › About › Update.
     "Android did not install the update.": "Android не установил обновление.",
     "Allow Nexus to install apps, then press Update again.": "Разрешите Nexus устанавливать приложения и снова нажмите «Обновить».",
+    # Calls and messages, call history, SMS and phone headset.
+    "Calls & messages": "Звонки и сообщения",
+    "Call history": "Журнал звонков",
+    "Messages": "Сообщения",
+    "Calls and messages go only to trusted computers that are allowed for this phone.": "Звонки и сообщения уходят только доверенным компьютерам, которым это разрешено для этого телефона.",
+    "Answer, decline, and end calls from trusted computers.": "Отвечать на звонки, отклонять и завершать их с доверенных компьютеров.",
+    "Show this phone's call log on trusted computers.": "Показывать журнал звонков этого телефона на доверенных компьютерах.",
+    "Read and send SMS from trusted computers.": "Читать и отправлять SMS с доверенных компьютеров.",
+    "Calls in apps need notification access.": "Для звонков в приложениях нужен доступ к уведомлениям.",
+    "Allow Phone permissions for calls in Android settings.": "Разрешите Nexus доступ к телефону в настройках Android.",
+    "Allow call log permission in Android settings.": "Разрешите Nexus доступ к журналу звонков в настройках Android.",
+    "Allow SMS permissions for messages in Android settings.": "Разрешите Nexus доступ к SMS в настройках Android.",
+    "Nexus does not mark SMS as read or delete them. SMS sent through Nexus may not appear in the messaging app.": "Nexus не отмечает SMS прочитанными и не удаляет их. Отправленные через Nexus SMS могут не появиться в приложении сообщений.",
 }
