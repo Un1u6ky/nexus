@@ -348,6 +348,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 key = { id, context -> runCatching { core.udpKey(id, context) }.getOrNull() }
                 enabled = { hub.shareNotifications }
                 quietState = hub::quietForBluetooth
+                receiveQuiet = hub::receiveQuietBluetooth
                 onQuietMissing = nearby::refreshForQuietSubscriber
                 transmit = nearby::sendNotification
                 disconnect = nearby::disconnectNotification

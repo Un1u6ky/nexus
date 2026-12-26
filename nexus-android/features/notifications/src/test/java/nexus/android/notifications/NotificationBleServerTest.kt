@@ -32,6 +32,38 @@ class NotificationBleServerTest {
         assertEquals("7175581e9f94a9fe8d2a65007e507aa8", NotificationBleServer.proof(secret, "ipad").joinToString("") { "%02x".format(it) })
     }
 
+    @Test fun quietWritesRequireAuthenticationSharingAndFreshSequence() {
+        val received = mutableListOf<Triple<UUID, Boolean, Long>>()
+        server.receiveQuiet = { id, on, since -> received.add(Triple(id, on, since)) }
+        server.quietState = { "state" }
+        fun write(sequence: Long, corrupt: Boolean = false) {
+            val nonce = ByteArray(12) { it.toByte() }
+            val packet = nonce + Cipher.getInstance("AES/GCM/NoPadding").run {
+                init(Cipher.ENCRYPT_MODE, SecretKeySpec(secret, "AES"), GCMParameterSpec(128, nonce))
+                updateAAD("NEXUS-IOS-QUIET-1".toByteArray())
+                doFinal(ByteBuffer.allocate(20).putLong(sequence).putLong(42).putInt(1).array())
+            }
+            if (corrupt) packet[0] = 1
+            repeat(3) { server.write(address, byteArrayOf((8 + it).toByte()) + packet.copyOfRange(it * 16, it * 16 + 16)) }
+        }
+        server.subscribed(address, true)
+        server.write(address, hello(peer).also { it[0] = 7 })
+        write(1)
+        assertTrue(received.isEmpty())
+        server.sent(address, true)
+        server.write(address, byteArrayOf(3) + NotificationBleServer.proof(secret, "iphone"))
+        write(1, true)
+        assertTrue(received.isEmpty())
+        write(1)
+        write(1)
+        server.quietState = { null }
+        write(2)
+        server.quietState = { "state" }
+        server.key = { _, _ -> null }
+        write(3)
+        assertEquals(listOf(Triple(peer, true, 42L)), received)
+    }
+
     @Test fun onlyAuthenticatedTabletReceivesEncryptedNotification() {
         server.subscribed(address, true)
         server.write(address, hello(peer))

@@ -25,6 +25,12 @@ int main() {
     std::iota(nonce.begin(), nonce.end(), 0);
     std::iota(presence.begin(), presence.end(), 0);
     const auto packet = sealQuiet(presence, {true, 1699999999}, 1700000000, key, nonce);
+    const auto incoming = openQuiet(packet, 1700000060, key);
+    expect(incoming && incoming->on && incoming->since == 1699999999, "iOS state at freshness boundary");
+    expect(!openQuiet(packet, 1700000061, key), "expired state");
+    auto modified = packet;
+    modified[4] ^= 1;
+    expect(!openQuiet(modified, 1700000000, key), "modified presence");
     std::string hex;
     for (auto byte : packet) {
         hex += "0123456789abcdef"[byte >> 4];

@@ -15,6 +15,24 @@ public sealed record QuietState(bool On, ulong Since)
 public static class QuietBluetooth
 {
     public const string Context = "NEXUS-BLE-DESKTOP-QUIET-1";
+    public const string FromIosContext = "NEXUS-BLE-IOS-TO-DESKTOP-QUIET-1";
+
+    public static bool IsQuiet(ReadOnlySpan<byte> packet) => packet.Length == 155 && packet.StartsWith("NXQ1"u8);
+
+    public static QuietState? Open(ReadOnlySpan<byte> packet, ulong now, byte[] key)
+    {
+        if (!IsQuiet(packet) || key.Length != 32) return null;
+        Span<byte> body = stackalloc byte[107];
+        using var aes = new AesGcm(key, 16);
+        try
+        {
+            aes.Decrypt(packet.Slice(20, 12), packet.Slice(32, 107), packet[139..], body, packet[..20]);
+        }
+        catch (CryptographicException) { return null; }
+        ulong sent = BinaryPrimitives.ReadUInt64BigEndian(body);
+        if (Math.Max(sent, now) - Math.Min(sent, now) > 60 || body[8] > 1) return null;
+        return new QuietState(body[8] == 1, BinaryPrimitives.ReadUInt64BigEndian(body[9..]));
+    }
 
     public static byte[] Seal(Guid presence, QuietState state, ulong sent, byte[] key, ReadOnlySpan<byte> nonce)
     {
@@ -193,7 +211,12 @@ public sealed class QuietModeModel
         if (!Enabled) return;
         if (FeatureWire.Envelope(json)?.Kind == "state-request") { Greet(id); return; }
         var incoming = FeatureWire.Decode<QuietState>(json);
-        if (incoming is null || incoming.Kind != "state" || incoming.Feature != FeatureName.QuietMode) return;
+        if (incoming is not null) ReceiveState(incoming);
+    }
+
+    public void ReceiveState(QuietState incoming)
+    {
+        if (!Enabled || incoming.Kind != "state" || incoming.Feature != FeatureName.QuietMode) return;
         Tick();
         if (pending is { } request && !request.Takes(incoming)) return;
         if (state is { } known && !known.Takes(incoming)) return;

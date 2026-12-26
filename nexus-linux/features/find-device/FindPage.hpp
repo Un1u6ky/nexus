@@ -44,6 +44,7 @@ public:
     QString ring(const QString& id, bool play);
     void sendQuiet(const std::string& id, const std::vector<std::uint8_t>& packet);
     void clearQuiet();
+    std::function<bool(const std::vector<std::uint8_t>&)> receiveQuiet;
     bool playing() const;
     // Lock when away: how strong a known Nexus device's Bluetooth advertisement was, in dBm.
     std::function<void(const QString& deviceId, int rssi)> onSignal;

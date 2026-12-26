@@ -444,6 +444,10 @@ class FeatureHub(
 
     fun quietForBluetooth(): String? = if (shareQuiet) quietState.encode() else null
 
+    fun receiveQuietBluetooth(peer: UUID, on: Boolean, since: Long) {
+        if (shareQuiet) applyQuiet(QuietState(on, since), peer)
+    }
+
     fun quietSettings(): Intent = quiet.settings()
 
     fun changeShareQuiet(on: Boolean) {
@@ -476,7 +480,10 @@ class FeatureHub(
             deliver(quietState.encode(), from)
             return
         }
-        val incoming = QuietState.decode(json) ?: return
+        applyQuiet(QuietState.decode(json) ?: return, from)
+    }
+
+    private fun applyQuiet(incoming: QuietState, from: UUID) {
         val newer = incoming.since > quietState.since
         val differs = incoming.on != quietState.on
         if (!QuietRules.takes(quietState, incoming) && !(newer && !differs)) return

@@ -20,6 +20,20 @@ struct QuietState: Codable, Equatable {
 enum DesktopQuietPacket {
     static let marker = Data("NXQ1".utf8)
     static let context = Data("NEXUS-BLE-DESKTOP-QUIET-1".utf8)
+    static let toDesktop = Data("NEXUS-BLE-IOS-TO-DESKTOP-QUIET-1".utf8)
+
+    static func seal(_ state: QuietState, presence: UUID, now: UInt64, key: Data,
+                     nonce: AES.GCM.Nonce = AES.GCM.Nonce()) -> Data? {
+        guard key.count == 32 else { return nil }
+        let header = marker + withUnsafeBytes(of: presence.uuid) { Data($0) }
+        var body = withUnsafeBytes(of: now.bigEndian) { Data($0) }
+        body.append(state.on ? 1 : 0)
+        withUnsafeBytes(of: state.since.bigEndian) { body.append(contentsOf: $0) }
+        body.append(Data(count: 90))
+        guard let box = try? AES.GCM.seal(body, using: SymmetricKey(data: key), nonce: nonce,
+                                          authenticating: header).combined else { return nil }
+        return header + box
+    }
 
     static func open(_ packet: Data, now: UInt64, key: (UUID, Data) -> Data?) -> (UUID, QuietState)? {
         guard packet.count == 155, packet.starts(with: marker) else { return nil }
@@ -55,14 +69,18 @@ enum FocusCommand {
     }
 }
 
-/// A filter wakes the app to sample the shared status, including when the filter is cleared.
+/// The user attaches this filter to Do Not Disturb in iOS Settings.
 struct NexusFocusFilter: SetFocusFilterIntent {
     static var title: LocalizedStringResource = "Share Focus status with Nexus"
+    // iOS can return an empty configuration when no filter is active.
+    @Parameter(title: "Share Do Not Disturb")
+    var share: Bool?
+
     var displayRepresentation: DisplayRepresentation { .init(title: "Share Focus status with Nexus") }
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        QuietMode.live?.refresh()
+        await QuietMode.live?.refreshFilter()
         return .result()
     }
 }
@@ -72,7 +90,7 @@ struct RefreshFocusIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        QuietMode.live?.refresh()
+        await QuietMode.live?.refreshFilter()
         return .result()
     }
 }
@@ -108,6 +126,11 @@ final class QuietMode: ObservableObject {
     }
     @Published private(set) var launchFailed = false
     @Published private(set) var importFailed = false
+    // Shortcuts does not expose its library or confirm that an import was accepted.
+    @Published private var confirmedShortcuts: Set<Bool> {
+        didSet { defaults.set(Array(confirmedShortcuts), forKey: Self.confirmedShortcutsKey) }
+    }
+    var unconfirmedShortcuts: [Bool] { [true, false].filter { !confirmedShortcuts.contains($0) } }
     @Published var bluetoothConnected = false
     var onEnabled: ((Bool) -> Void)?
     private var running: (token: UUID, on: Bool)?
@@ -126,6 +149,7 @@ final class QuietMode: ObservableObject {
         let peer: UUID
     }
     private static let requestKey = "Nexus.pendingFocusRequest"
+    private static let confirmedShortcutsKey = "Nexus.confirmedFocusShortcuts"
     private var attempted: QuietState?
     private var handedOff: QuietState?
     private var tapped: QuietState?
@@ -142,6 +166,13 @@ final class QuietMode: ObservableObject {
         }
     }
     var send: ((String, UUID) -> Void)?
+    var sendBluetooth: ((QuietState) -> Void)?
+    var bluetoothState: QuietState? {
+        guard enabled, let state, current == state.on, !statusUnconfirmed else { return nil }
+        return state
+    }
+    private var filterActive = false
+    private var filterRead = 0
     var peers: () -> [UUID] = { [] }
     private var state: QuietState?
     private var timer: Timer?
@@ -162,6 +193,7 @@ final class QuietMode: ObservableObject {
         self.open = open
         enabled = defaults.bool(forKey: "Nexus.shareQuiet")
         automatic = defaults.bool(forKey: "Nexus.autoFocus")
+        confirmedShortcuts = Set(defaults.array(forKey: Self.confirmedShortcutsKey) as? [Bool] ?? [])
         if let data = defaults.data(forKey: "Nexus.quietState") {
             state = try? JSONDecoder().decode(QuietState.self, from: data)
         }
@@ -171,14 +203,13 @@ final class QuietMode: ObservableObject {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in
+                await self?.refreshFilter()
                 if self?.pending != nil && UIApplication.shared.applicationState == .active {
                     self?.applyIfActive()
-                } else {
-                    self?.refresh()
                 }
             }
         }
-        refresh()
+        Task { await refreshFilter() }
     }
 
     func setEnabled(_ on: Bool) {
@@ -190,6 +221,8 @@ final class QuietMode: ObservableObject {
             for id in peers() { request(id) }
             Task { await authorize() }
         } else {
+            filterRead += 1
+            filterActive = false
             automatic = false
             running = nil
             handedOff = nil
@@ -201,12 +234,34 @@ final class QuietMode: ObservableObject {
 
     func authorize() async {
         _ = await INFocusStatusCenter.default.requestAuthorization()
+        await refreshFilter()
+    }
+
+    func refreshFilter() async {
+        guard enabled else { return }
+        filterRead += 1
+        let read = filterRead
+        let active: Bool
+        do {
+            active = try await NexusFocusFilter.current.share == true
+        } catch SetFocusFilterIntentError.notFound {
+            active = false
+        } catch {
+            return refresh()
+        }
+        guard enabled, read == filterRead else { return }
+        updateFilter(active)
+    }
+
+    func updateFilter(_ active: Bool) {
+        guard enabled else { return }
+        filterActive = active
         refresh()
     }
 
     func refresh() {
         guard enabled else { return }
-        guard let observed = readStatus() else {
+        guard let observed = filterActive ? true : readStatus() else {
             current = nil
             return
         }
@@ -221,7 +276,7 @@ final class QuietMode: ObservableObject {
             record(handedOff)
         } else if state?.on != observed {
             if state != nil { self.pending = nil }
-            record(QuietState(on: observed, since: state == nil ? 0 : nextTimestamp()))
+            record(QuietState(on: observed, since: state == nil && !filterActive ? 0 : nextTimestamp()))
         } else if !announced, let state {
             record(state)
         }
@@ -291,6 +346,11 @@ final class QuietMode: ObservableObject {
         }
     }
 
+    func confirmShortcuts() {
+        importFailed = false
+        confirmedShortcuts = [true, false]
+    }
+
     func runShortcut(_ on: Bool) {
         let token = UUID()
         guard enabled, let url = FocusCommand.runURL(on, token: token) else { return }
@@ -314,6 +374,7 @@ final class QuietMode: ObservableObject {
         running = nil
         returnedAt = uptime()
         if result == "success" {
+            confirmedShortcuts.insert(command.on)
             needsOff = command.on && current != true
             if needsOff, let pending, pending.on {
                 self.pending = nil
@@ -322,6 +383,8 @@ final class QuietMode: ObservableObject {
                 record(pending)
                 announced = false
             }
+        } else if result == "error" {
+            confirmedShortcuts.remove(command.on)
         }
         refresh()
         launchFailed = result == "error"
@@ -347,6 +410,9 @@ final class QuietMode: ObservableObject {
         state = value
         defaults.set(try? JSONEncoder().encode(value), forKey: "Nexus.quietState")
         announced = true
-        if shouldBroadcast { for id in peers() { greet(id) } }
+        if shouldBroadcast {
+            for id in peers() { greet(id) }
+            if let bluetoothState { sendBluetooth?(bluetoothState) }
+        }
     }
 }

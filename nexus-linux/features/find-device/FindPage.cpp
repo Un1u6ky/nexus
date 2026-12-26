@@ -215,7 +215,9 @@ void FindPage::startRadio() {
     radio_ = new BluetoothNearby(this);
     direct_ = new Direct(session_, radio_, this);
     direct_->changed = [this] { emit directChanged(); };
-    radio_->onFind = [this](const std::vector<std::uint8_t>& packet) { received(packet); };
+    radio_->onFind = [this](const std::vector<std::uint8_t>& packet) {
+        if (!receiveQuiet || !receiveQuiet(packet)) received(packet);
+    };
     radio_->resolve = [this](Presence& found) {
         Core* core = session_->core();
         if (core == nullptr) {

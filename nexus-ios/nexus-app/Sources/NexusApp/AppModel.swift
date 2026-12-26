@@ -309,6 +309,18 @@ final class AppModel: ObservableObject {
             }
             radio.presence = { [weak client] in client?.presenceID() }
             radio.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
+            radio.onDesktopLink = { [weak self] id in
+                Task { @MainActor in
+                    guard let self, self.features.quiet.enabled, self.features.quiet.isTrusted(id) else { return }
+                    let quiet = self.features.quiet
+                    let previous = quiet.bluetoothState
+                    await quiet.refreshFilter()
+                    // A change already went to every peer. Replay an unchanged state on reconnect.
+                    if let state = quiet.bluetoothState, state == previous {
+                        self.sendDesktopQuiet(state, to: id)
+                    }
+                }
+            }
             appleDirect = AppleDirect(core: client)
             let hotspot = HotspotDirect(core: client)
             hotspot.busy = { [weak self] in
@@ -332,6 +344,11 @@ final class AppModel: ObservableObject {
                 let phone = UIDevice.current.userInterfaceIdiom == .phone
                 let notifications = NotificationBleClient()
                 notifications.quietOnly = phone
+                notifications.quietState = { [weak self] in self?.features.quiet.bluetoothState }
+                features.quiet.sendBluetooth = { [weak self, weak notifications] state in
+                    notifications?.sendQuiet(state)
+                    self?.sendDesktopQuiet(state)
+                }
                 notifications.presence = { [weak client] in client?.presenceID() }
                 notifications.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
                 notifications.key = { [weak client] id, context in try? client?.udpKey(id, context: context) }
@@ -345,7 +362,10 @@ final class AppModel: ObservableObject {
                           ["post", "dismiss"].contains(envelope.kind) else { return }
                     self.features.receive(from: id, feature: FeatureName.notifications, json: json)
                 }
-                features.quiet.onEnabled = { [weak self] _ in self?.updateBluetoothPeers() }
+                features.quiet.onEnabled = { [weak self] enabled in
+                    if !enabled { self?.radio?.clearQuiet() }
+                    self?.updateBluetoothPeers()
+                }
                 notifications.onConnected = { [weak self] count in
                     self?.features.quiet.bluetoothConnected = count > 0
                     if !phone { self?.features.inbox.bluetoothConnected = count > 0 }
@@ -558,6 +578,17 @@ final class AppModel: ObservableObject {
             }
         @unknown default:
             leaveForeground()
+        }
+    }
+
+    private func sendDesktopQuiet(_ state: QuietState, to target: UUID? = nil) {
+        guard let client, let radio, let presence = client.presenceID(),
+              let peers = try? client.trusted() else { return }
+        for peer in peers where peer.state == .trusted && (target == nil || target == peer.id)
+            && (peer.platform == "windows" || peer.platform == "linux") {
+            guard let key = try? client.udpKey(peer.id, context: DesktopQuietPacket.toDesktop),
+                  let packet = DesktopQuietPacket.seal(state, presence: presence, now: FeatureWire.now(), key: key) else { continue }
+            radio.sendQuiet(device: peer.id, packet: packet)
         }
     }
 

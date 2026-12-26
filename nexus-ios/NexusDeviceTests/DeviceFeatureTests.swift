@@ -3,11 +3,73 @@ import class Nexus.HotspotDirect
 @testable import class Nexus.LocalAlerts
 import struct Nexus.NexusDevice
 import LocalAuthentication
+import CryptoKit
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
+    @MainActor
+    func testEmptyFilterDoesNotSuppressAndroidOnRequest() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "Nexus.shareQuiet")
+        var launches = [URL]()
+        let quiet = QuietMode(defaults: defaults, readStatus: { false }) { url, done in
+            launches.append(url)
+            done(true)
+        }
+        quiet.automatic = true
+        quiet.updateFilter(NexusFocusFilter().share == true)
+        XCTAssertEqual(quiet.current, false)
+        quiet.receive(try XCTUnwrap(FeatureWire.encode(QuietState(on: true, since: 10))), from: UUID())
+        XCTAssertEqual(launches.count, 1)
+    }
+
+    @MainActor
+    func testFocusFilterSharesBothChangesEvenWhenSharedStatusStaysOff() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "Nexus.shareQuiet")
+        let quiet = QuietMode(defaults: defaults, readStatus: { false })
+        quiet.refresh()
+        var bluetooth = [QuietState]()
+        var lan = [QuietState]()
+        let peer = UUID()
+        quiet.peers = { [peer] }
+        quiet.sendBluetooth = { bluetooth.append($0) }
+        quiet.send = { json, _ in
+            if let state = FeatureWire.decode(QuietState.self, json) { lan.append(state) }
+        }
+        quiet.updateFilter(true)
+        quiet.refresh()
+        XCTAssertEqual(quiet.current, true)
+        XCTAssertEqual(quiet.bluetoothState, bluetooth.last)
+        quiet.updateFilter(false)
+        XCTAssertEqual(quiet.current, false)
+        XCTAssertEqual(bluetooth.map(\.on), [true, false])
+        XCTAssertEqual(lan, bluetooth)
+        XCTAssertGreaterThan(try XCTUnwrap(lan.last).since, try XCTUnwrap(lan.first).since)
+        quiet.setEnabled(false)
+        quiet.updateFilter(true)
+        XCTAssertNil(quiet.bluetoothState)
+        XCTAssertEqual(bluetooth.count, 2)
+    }
+
+    func testQuietBluetoothWrites() throws {
+        let key = Data(0..<32)
+        let writes = NotificationBleWire.quietWrites(on: true, since: 42, sequence: 1, key: key)
+        XCTAssertEqual(writes.map(\.count), [17, 17, 17])
+        XCTAssertEqual(writes.compactMap(\.first), [8, 9, 10])
+        let packet = Data(writes.flatMap { $0.dropFirst() })
+        let box = try AES.GCM.SealedBox(combined: packet)
+        let body = try AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: Data("NEXUS-IOS-QUIET-1".utf8))
+        XCTAssertEqual(Array(body), [0,0,0,0,0,0,0,1, 0,0,0,0,0,0,0,42, 0,0,0,1])
+        XCTAssertNil(NotificationBleWire.open(packet, key: key))
+    }
+
     @MainActor
     func testShortcutImportOpensOnlySelectedBundleResource() throws {
         var files = [URL]()
@@ -25,6 +87,37 @@ final class DeviceFeatureTests: XCTestCase {
             XCTAssertEqual(file.deletingLastPathComponent().standardizedFileURL, Bundle.main.bundleURL.standardizedFileURL)
             XCTAssertGreaterThan(try Data(contentsOf: file).count, 0)
         }
+    }
+
+    @MainActor
+    func testFocusShortcutConfirmationSurvivesRelaunch() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "Nexus.shareQuiet")
+        var opened: URL?
+        let quiet = QuietMode(defaults: defaults, readStatus: { nil }) { url, done in
+            opened = url
+            done(true)
+        }
+
+        quiet.importShortcut(true)
+        XCTAssertEqual(quiet.unconfirmedShortcuts, [true, false])
+        quiet.runShortcut(true)
+        let run = try XCTUnwrap(opened)
+        let callbacks = try XCTUnwrap(URLComponents(url: run, resolvingAgainstBaseURL: false)?.queryItems)
+        let success = try XCTUnwrap(callbacks.first { $0.name == "x-success" }?.value.flatMap(URL.init(string:)))
+        quiet.returnedFromShortcut(success)
+        XCTAssertEqual(quiet.unconfirmedShortcuts, [false])
+
+        quiet.confirmShortcuts()
+        XCTAssertTrue(QuietMode(defaults: defaults).unconfirmedShortcuts.isEmpty)
+        quiet.runShortcut(false)
+        let retry = try XCTUnwrap(opened)
+        let retryCallbacks = try XCTUnwrap(URLComponents(url: retry, resolvingAgainstBaseURL: false)?.queryItems)
+        let error = try XCTUnwrap(retryCallbacks.first { $0.name == "x-error" }?.value.flatMap(URL.init(string:)))
+        quiet.returnedFromShortcut(error)
+        XCTAssertEqual(QuietMode(defaults: defaults).unconfirmedShortcuts, [false])
     }
 
     func testNotificationFinishesOnMainBeforeOpeningShortcuts() async {
@@ -860,12 +953,43 @@ final class DeviceFeatureTests: XCTestCase {
         })
         let key: (UUID, Data) -> Data? = { _, _ in Data(0..<32) }
         let (sender, state) = try XCTUnwrap(DesktopQuietPacket.open(packet, now: 1700000000, key: key))
+        let nonce = try AES.GCM.Nonce(data: Data(0..<12))
+        XCTAssertEqual(DesktopQuietPacket.seal(state, presence: sender, now: 1700000000,
+                                               key: Data(0..<32), nonce: nonce), packet)
+        XCTAssertNotEqual(DesktopQuietPacket.toDesktop, DesktopQuietPacket.context)
         XCTAssertEqual(sender, UUID(uuidString: "00010203-0405-0607-0809-0a0b0c0d0e0f"))
         XCTAssertEqual(state, QuietState(on: true, since: 1699999999))
         XCTAssertNil(DesktopQuietPacket.open(packet, now: 1700000061, key: key))
         XCTAssertNil(DesktopQuietPacket.open(packet, now: 1700000000) { _, _ in nil })
         packet[4] ^= 1
         XCTAssertNil(DesktopQuietPacket.open(packet, now: 1700000000, key: key))
+    }
+
+    @MainActor
+    func testDesktopOffOverBluetoothAndLANOpensOneShortcut() throws {
+        let hex = "4e585131000102030405060708090a0b0c0d0e0f000102030405060708090a0b4702d61ba0b6331b8d41978bb18c2b9d7cd68734f07b5f7c3867e5851d6900b20110aefcafc1129874a47fed88872838ee59608d5ad6a3da3f972a1918e3f5eef03cc67ad3d126611c54aa6eef8f0ee8388ac96276635368fdfd9ecc78f0b98dcbf859e6a441c81a9e1c3e017a45b3405ff7ca3b9a0ed3a28d265a"
+        let packet = Data(stride(from: 0, to: hex.count, by: 2).compactMap {
+            UInt8(hex.dropFirst($0).prefix(2), radix: 16)
+        })
+        let (sender, state) = try XCTUnwrap(DesktopQuietPacket.open(packet, now: 1700000000) { _, context in
+            XCTAssertEqual(context, Data("NEXUS-BLE-DESKTOP-QUIET-1".utf8))
+            return Data(0..<32)
+        })
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "Nexus.shareQuiet")
+        var launches = [URL]()
+        let quiet = QuietMode(defaults: defaults, readStatus: { true }) { url, done in
+            launches.append(url)
+            done(true)
+        }
+        quiet.automatic = true
+        quiet.receive(try XCTUnwrap(FeatureWire.encode(state)), from: sender)
+        quiet.receive(#"{"on":false,"since":1699999999,"feature":"quiet-mode","kind":"state"}"#, from: sender)
+        XCTAssertEqual(launches.count, 1)
+        let url = try XCTUnwrap(launches.first)
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "Nexus Focus Off")
     }
 
     func testNotificationBleWireMatchesAndroid() throws {

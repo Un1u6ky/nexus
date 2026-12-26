@@ -177,7 +177,29 @@ void QuietPage::receive(const QString& peerId, const QString& json) {
     if (kind != "state" || !known_) {
         return;
     }
-    const QuietState incoming{message.value("on").toBool(), static_cast<std::uint64_t>(message.value("since").toDouble())};
+    receiveState(peerId, {message.value("on").toBool(), static_cast<std::uint64_t>(message.value("since").toDouble())});
+}
+
+bool QuietPage::receiveBluetooth(const std::vector<std::uint8_t>& packet) {
+    if (!isQuietPacket(packet)) return false;
+    auto* core = session_->core();
+    if (!sync_->isChecked() || !known_ || !core) return true;
+    const auto id = session_->resolvePresence(QString::fromStdString(formatUuid(packet.data() + 4)));
+    const auto& peers = session_->trusted();
+    if (std::none_of(peers.begin(), peers.end(), [&](const auto& peer) {
+        return peer.trust == 1 && peer.platform == "ios" && peer.id == id.toStdString();
+    })) return true;
+    NexusUuid sender{};
+    QuietKey key{};
+    if (parseUuid(id.toStdString(), sender.bytes)
+        && core->check(nexus_udp_key(core->raw(), &sender, reinterpret_cast<const std::uint8_t*>(kQuietFromIos),
+                                     sizeof(kQuietFromIos) - 1, key.data()))) {
+        if (const auto state = openQuiet(packet, now(), key)) receiveState(id, *state);
+    }
+    return true;
+}
+
+void QuietPage::receiveState(const QString& peerId, QuietState incoming) {
     const bool newer = incoming.since > state_.since;
     const bool differs = incoming.on != state_.on;
     if (!quietTakes(state_, incoming) && !(newer && !differs)) {

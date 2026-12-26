@@ -31,6 +31,7 @@ public:
     void render() override;
     std::function<void(const std::string&, const std::vector<std::uint8_t>&)> sendBluetooth;
     std::function<void()> clearBluetooth;
+    bool receiveBluetooth(const std::vector<std::uint8_t>& packet);
 
 private:
     void readLocal(const QString& text);
@@ -40,6 +41,7 @@ private:
     void broadcastBluetooth(const QString& except = {});
     void send(const QString& peerId);
     void receive(const QString& peerId, const QString& json);
+    void receiveState(const QString& peerId, QuietState incoming);
     void save() const;
 
     Session* session_;

@@ -15,6 +15,19 @@ enum BlePeerCache {
 }
 
 enum NotificationBleWire {
+    // Three 17-byte writes also fit the default ATT MTU and older GATT servers.
+    static func quietWrites(on: Bool, since: UInt64, sequence: UInt64, key: Data) -> [Data] {
+        guard key.count == 32, sequence > 0, since <= Int64.max else { return [] }
+        var body = withUnsafeBytes(of: sequence.bigEndian) { Data($0) }
+        withUnsafeBytes(of: since.bigEndian) { body.append(contentsOf: $0) }
+        body.append(contentsOf: [0, 0, 0, on ? 1 : 0])
+        guard let packet = try? AES.GCM.seal(body, using: SymmetricKey(data: key),
+                                             authenticating: Data("NEXUS-IOS-QUIET-1".utf8)).combined else { return [] }
+        return (0..<3).map { part in
+            Data([UInt8(8 + part)]) + packet.dropFirst(part * 16).prefix(16)
+        }
+    }
+
     static func proof(_ secret: Data, role: String) -> Data {
         Data(HMAC<SHA256>.authenticationCode(for: Data(role.utf8), using: SymmetricKey(data: secret)).prefix(16))
     }

@@ -16,6 +16,7 @@ class NotificationBleServer {
     var key: (UUID, ByteArray) -> ByteArray? = { _, _ -> null }
     var enabled: () -> Boolean = { false }
     var quietState: () -> String? = { null }
+    var receiveQuiet: (UUID, Boolean, Long) -> Unit = { _, _, _ -> }
     var onQuietMissing: () -> Unit = {}
     var transmit: (String, ByteArray) -> Boolean = { _, _ -> false }
     var disconnect: (String) -> Unit = {}
@@ -31,6 +32,8 @@ class NotificationBleServer {
         var secret: ByteArray? = null
         var authenticated = false
         var sequence = 0L
+        var received = 0L
+        var quietPacket = byteArrayOf()
         var mtu = 23
         val queue = ArrayDeque<Piece>()
         val queued = HashSet<Event>()
@@ -100,6 +103,8 @@ class NotificationBleServer {
                 link.secret = secret
                 link.authenticated = false
                 link.sequence = 0
+                link.received = 0
+                link.quietPacket = byteArrayOf()
                 link.queue.clear()
                 link.queued.clear()
                 link.queue.add(Piece(byteArrayOf(CHALLENGE.toByte()) + nonce))
@@ -117,6 +122,34 @@ class NotificationBleServer {
                     expire()
                     history.forEach { enqueue(link, it) }
                 }
+            }
+            8, 9, 10 -> {
+                if (!link.authenticated || value.size != 17) return
+                val part = value[0].toInt() - 8
+                if (part == 0) link.quietPacket = byteArrayOf()
+                if (link.quietPacket.size != part * 16) return
+                link.quietPacket += value.copyOfRange(1, 17)
+                if (part != 2) return
+                val packet = link.quietPacket
+                link.quietPacket = byteArrayOf()
+                val peer = link.peer ?: return
+                val context = link.context ?: return
+                val secret = link.secret ?: return
+                if (quietState() == null || !MessageDigest.isEqual(secret, key(peer, context))) return
+                val body = runCatching {
+                    Cipher.getInstance("AES/GCM/NoPadding").run {
+                        init(Cipher.DECRYPT_MODE, SecretKeySpec(secret, "AES"), GCMParameterSpec(128, packet, 0, 12))
+                        updateAAD("NEXUS-IOS-QUIET-1".toByteArray(Charsets.US_ASCII))
+                        ByteBuffer.wrap(doFinal(packet, 12, 36))
+                    }
+                }.getOrNull() ?: return
+                val sequence = body.long
+                val since = body.long
+                val on = body.int
+                if (sequence <= link.received || since < 0 || on !in 0..1) return
+                link.received = sequence
+                receiveQuiet(peer, on == 1, since)
+                return
             }
             else -> return
         }

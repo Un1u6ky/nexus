@@ -14,6 +14,7 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
     var key: (UUID, Data) -> Data? = { _, _ in nil }
     var onMessage: (UUID, String) -> Void = { _, _ in }
     var onConnected: (Int) -> Void = { _ in }
+    var quietState: () -> QuietState? = { nil }
     // iPhone subscribes only to quiet state. Older Android servers ignore this hello.
     var quietOnly = false
 
@@ -24,6 +25,8 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
         var context: Data?
         var authenticated = false
         var sequence: UInt64 = 0
+        var sent: UInt64 = 0
+        var channel: CBCharacteristic?
         var packet = Data()
         var expected = 0
         init(_ peripheral: CBPeripheral) { self.peripheral = peripheral }
@@ -66,6 +69,20 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
     func resume() {
         ignored = ignored.filter { $0.value > Date() }
         scan()
+    }
+
+    func sendQuiet(_ state: QuietState) {
+        for link in links.values where link.authenticated { sendQuiet(state, to: link) }
+    }
+
+    private func sendQuiet(_ state: QuietState, to link: Link) {
+        guard let peer = link.peer, trusted.contains(peer), let channel = link.channel,
+              let secret = link.secret, let context = link.context, key(peer, context) == secret,
+              link.sent < Int64.max else { return }
+        link.sent += 1
+        for write in NotificationBleWire.quietWrites(on: state.on, since: state.since, sequence: link.sent, key: secret) {
+            link.peripheral.writeValue(write, for: channel, type: .withResponse)
+        }
     }
 
     private func scan() {
@@ -261,16 +278,20 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
             link.context = context
             link.authenticated = false
             link.sequence = 0
+            link.sent = 0
             link.packet = Data()
             link.expected = 0
             peripheral.writeValue(Data([3]) + NotificationBleWire.proof(secret, role: quietOnly ? "iphone" : "ipad"), for: characteristic, type: .withResponse)
         case 6:
             guard let secret = link.secret, value.count == 17, Data(value.dropFirst()) == NotificationBleWire.proof(secret, role: "android") else { close(link); return }
+            guard !link.authenticated else { return }
             link.authenticated = true
+            link.channel = characteristic
             if known[peripheral.identifier] != peer {
                 known = BlePeerCache.remember(peripheral.identifier, for: peer, in: known)
             }
             publish()
+            if let state = quietState() { sendQuiet(state, to: link) }
         case 4, 5:
             guard link.authenticated else { return }
             guard let secret = link.secret, let context = link.context, key(peer, context) == secret else { close(link); return }

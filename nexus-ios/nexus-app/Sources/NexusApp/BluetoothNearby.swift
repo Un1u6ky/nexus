@@ -58,6 +58,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     var onNearby: ((NearbyAdvertisement) -> Void)?
     var onFind: ((Data) -> Void)?
+    var onDesktopLink: ((UUID) -> Void)?
 
     private let queue = DispatchQueue(label: "nexus.bluetooth")
     private var central: CBCentralManager?
@@ -99,7 +100,35 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     /// The computer behind each device id that wrote its info over a link, and when.
     private var linkedCentral: [UUID: (central: CBCentral, at: Date)] = [:]
     /// Notifications that did not fit while iOS's queue was full.
-    private var outbox: [(Data, CBCentral)] = []
+    private var outbox: [(piece: Data, central: CBCentral, quiet: Bool)] = []
+    private var quietWrites: [UUID: (packet: Data, expires: Date)] = [:]
+    private var writingQuiet = Set<UUID>()
+
+    func sendQuiet(device: UUID, packet: Data) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.quietWrites[device] = nil
+            if self.ringLinked(device: device, packet: packet) { return }
+            // The phone can also be the central if it has seen the computer advertise.
+            guard let peripheral = self.peripheralOf[device], let central = self.central,
+                  central.state == .poweredOn, self.pending[device] == nil,
+                  self.wake?.peripheral !== peripheral else { return }
+            self.quietWrites[device] = (packet, Date().addingTimeInterval(60))
+            if self.writingQuiet.contains(peripheral.identifier) { return }
+            if peripheral.state == .connected {
+                peripheral.discoverServices([Self.service])
+            } else if peripheral.state == .disconnected {
+                self.read(peripheral, central)
+            }
+        }
+    }
+
+    func clearQuiet() {
+        queue.async { [weak self] in
+            self?.quietWrites.removeAll()
+            self?.outbox.removeAll { $0.quiet }
+        }
+    }
 
     func ring(device: UUID, packet: Data) {
         queue.async { [weak self] in
@@ -109,6 +138,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             }
             self.pending[device] = packet
             if let peripheral = self.peripheralOf[device], let central = self.central {
+                if self.writingQuiet.contains(peripheral.identifier) { return }
                 peripheral.delegate = self
                 if peripheral.state == .connected {
                     peripheral.discoverServices([Self.service])
@@ -284,6 +314,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     /// The link dropped: the device can be read again.
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        writingQuiet.remove(peripheral.identifier)
         reading[peripheral.identifier] = nil
         infoReads[peripheral.identifier] = nil
         seen[peripheral.identifier] = nil
@@ -369,6 +400,13 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
                 peripheral.writeValue(packet, for: find, type: .withResponse)
                 return
             }
+            if let quiet = quietWrites.removeValue(forKey: sighting.id), quiet.expires > Date(),
+               let service = characteristic.service,
+               let find = Self.characteristics(of: service).first(where: { $0.uuid == Self.find }) {
+                writingQuiet.insert(peripheral.identifier)
+                peripheral.writeValue(quiet.packet, for: find, type: .withResponse)
+                return
+            }
         } else if reads > 1 {
             // Another copy of the service may still answer.
             infoReads[peripheral.identifier] = reads - 1
@@ -392,8 +430,18 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             return
         }
         guard characteristic.uuid == Self.find, let nexus = nexusOf[peripheral.identifier] else { return }
-        if error == nil {
+        if writingQuiet.remove(peripheral.identifier) != nil {
+            if let packet = pending[nexus] {
+                peripheral.writeValue(packet, for: characteristic, type: .withResponse)
+                return
+            }
+        } else if error == nil {
             pending[nexus] = nil
+        }
+        if let quiet = quietWrites.removeValue(forKey: nexus), quiet.expires > Date(), error == nil {
+            writingQuiet.insert(peripheral.identifier)
+            peripheral.writeValue(quiet.packet, for: characteristic, type: .withResponse)
+            return
         }
         central?.cancelPeripheralConnection(peripheral)
         seen[peripheral.identifier] = nil
@@ -452,6 +500,9 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         infoAt[sighting.id] = Date()
         infoFailed[sighting.id] = nil
         onNearby?(sighting)
+        if sighting.platform == "windows" || sighting.platform == "linux" {
+            onDesktopLink?(sighting.id)
+        }
         return true
     }
 
@@ -464,20 +515,24 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
               // before the last publish) raises an exception.
               let central = link.subscribedCentrals?.first(where: { $0.identifier == linked.central.identifier }) else { return false }
         let packet = Data(packet)
+        let quiet = packet.starts(with: DesktopQuietPacket.marker)
+        if quiet {
+            outbox.removeAll { $0.quiet && $0.central.identifier == central.identifier }
+        }
         let room = max(central.maximumUpdateValueLength - 3, 17)
         let count = (packet.count + room - 1) / room
         guard count > 0, count < 256 else { return false }
         for index in 0..<count {
             var piece = Data([Self.linkFindMark, UInt8(index), UInt8(count)])
             piece.append(packet[(index * room)..<min(packet.count, (index + 1) * room)])
-            outbox.append((piece, central))
+            outbox.append((piece, central, quiet))
         }
         sendOutbox(peripheralManager, link)
         return true
     }
 
     private func sendOutbox(_ manager: CBPeripheralManager, _ link: CBMutableCharacteristic) {
-        while let (piece, central) = outbox.first {
+        while let (piece, central, _) = outbox.first {
             guard link.subscribedCentrals?.contains(where: { $0.identifier == central.identifier }) == true else {
                 outbox.removeFirst()
                 continue
@@ -494,6 +549,9 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {
         guard characteristic.uuid == Self.link else { return }
+        for (id, link) in linkedCentral where link.central.identifier == central.identifier {
+            onDesktopLink?(id)
+        }
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {

@@ -26,7 +26,12 @@ struct NexusApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             model.sceneChanged(to: phase)
-            if phase == .active { model.features.quiet.applyIfActive() }
+            if phase == .active {
+                Task {
+                    await model.features.quiet.refreshFilter()
+                    model.features.quiet.applyIfActive()
+                }
+            }
         }
     }
 }

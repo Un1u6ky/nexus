@@ -52,6 +52,7 @@ public sealed class FeatureHub : IDisposable
         Quiet = new QuietModeModel(dataDirectory);
         Quiet.Send = (json, id) => session.SendFeature(id, json);
         Quiet.SendBluetooth = session.SendQuietBluetooth;
+        session.OnQuietBluetooth = Quiet.ReceiveState;
         Quiet.StopBluetooth = session.StopQuietBluetooth;
         Quiet.Peers = () => Peers(FeatureName.QuietMode).Select(peer => peer.Id);
         Quiet.Changed += () => Changed?.Invoke();

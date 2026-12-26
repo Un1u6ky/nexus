@@ -115,6 +115,25 @@ public sealed class SessionModel : IDisposable, IWebBackend
 
     internal void StopQuietBluetooth() => radio?.ClearQuiet();
 
+    internal Action<QuietState>? OnQuietBluetooth { get; set; }
+
+    void ReceiveBluetooth(byte[] packet)
+    {
+        if (!QuietBluetooth.IsQuiet(packet))
+        {
+            ReceiveFind(packet);
+            return;
+        }
+        dispatcher.TryEnqueue(() =>
+        {
+            var sender = ResolvePresence(new Guid(packet.AsSpan(4, 16), bigEndian: true));
+            if (!Trusted.Any(p => p.DeviceId == sender && p.State == TrustState.Trusted && p.Platform == DevicePlatform.Ios)) return;
+            var key = AgreeUdp(sender, Encoding.ASCII.GetBytes(QuietBluetooth.FromIosContext));
+            if (key is not null && QuietBluetooth.Open(packet, FeatureWire.Now(), key) is { } state)
+                OnQuietBluetooth?.Invoke(state);
+        });
+    }
+
     /// The key of one screen or pointer session. The core decides, from its own trust store, whether `id` is
     /// trusted: the window's list also holds blocked devices, and a blocked laptop kept getting the key.
     public byte[]? AgreeUdp(Guid id, byte[] context)
@@ -370,7 +389,7 @@ public sealed class SessionModel : IDisposable, IWebBackend
             if (ApproveDirect is { } approve)
                 radio.DirectReceiver = new Nexus.Direct.DirectReceiver(core, approve, direct.Request);
             radio.OnDiagnostic = Note;
-            radio.OnFind = ReceiveFind;
+            radio.OnFind = ReceiveBluetooth;
             radio.OnSignal = (id, rssi) => Signal?.Invoke(id, rssi);
             radio.SignalOwner = address => SignalOwner?.Invoke(address);
             radio.WatchSignal = watchSignal;
