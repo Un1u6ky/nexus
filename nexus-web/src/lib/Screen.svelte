@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
+  import { screenDevices, type NexusDevice } from './api';
   import Icon from './Icon.svelte';
   import { translate, type Language, type MessageKey } from './i18n';
   import { avcCodec, errorKey, readHeader, screenPoint } from './vision';
@@ -20,6 +21,12 @@
 
   let quality = 1;
   let rate = 60;
+  let devices: NexusDevice[] = [];
+  let selectedDevice = '';
+  $: deviceLabel = (device: NexusDevice) => {
+    if (device.host) return `${device.name} · ${t('thisComputer')}`;
+    return device.name;
+  };
   let mode: 'desktop' | 'virtual' = 'desktop';
   let viewing = false;
   let connecting = false;
@@ -77,6 +84,10 @@
       error = 'video';
     }
     statsTimer = setInterval(reportStats, 1000);
+    void screenDevices().then((list) => {
+      devices = list;
+      if (!list.some((device) => device.deviceId === selectedDevice)) selectedDevice = list[0]?.deviceId ?? '';
+    }).catch(() => { /* the start request reports the same error */ });
   });
 
   function resetDecoder(clearConfig = true) {
@@ -129,6 +140,7 @@
         virtual: mode === 'virtual',
         ...selectedQuality,
         fps: rate,
+        ...(selectedDevice ? { device: selectedDevice } : {}),
       }));
       ticksWindowStart = performance.now();
       ticksThisSecond = 0;
@@ -611,6 +623,14 @@
   <section class="card">
     <div class="screen-controls">
       <div class="screen-options">
+        {#if devices.length > 0}
+          <label class="setting-row">
+            <span>{t('targetComputer')}</span>
+            <select bind:value={selectedDevice} disabled={viewing || connecting}>
+              {#each devices as device}<option value={device.deviceId}>{deviceLabel(device)}</option>{/each}
+            </select>
+          </label>
+        {/if}
         <label class="setting-row">
           <span>{t('screenQuality')}</span>
           <select bind:value={quality} on:change={changeQuality} disabled={connecting}>

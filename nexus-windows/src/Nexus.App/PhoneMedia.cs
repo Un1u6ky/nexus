@@ -30,6 +30,9 @@ public sealed class PhoneMedia : IDisposable
     public event Action<byte[], bool, ulong>? VideoFrame;
     public Guid? CameraSelection { get; private set; }
     public Guid? AudioSelection { get; private set; }
+    /// True while an incoming camera/microphone session belongs to Nexus Web's relay to another PC:
+    /// that session carries the browser's frames, so it must not start this PC's own camera.
+    public Func<Guid?, bool>? IsRelayOpen { get; set; }
     public string CameraConnection { get; private set; } = "Not connected";
     public string AudioConnection { get; private set; } = "Not connected";
     public string CameraState { get; private set; } = "Off";
@@ -147,6 +150,93 @@ public sealed class PhoneMedia : IDisposable
         Changed?.Invoke();
     }
 
+    /// Nexus Web sends a browser camera and microphone through another computer: open one media session
+    /// to that PC and receive its picture and sound here, as this PC does for a phone's media.
+    public void ReceiveWebMedia(Guid id, bool camera, bool microphone)
+    {
+        if (!camera && !microphone)
+        {
+            StopWebMedia(id);
+            return;
+        }
+
+        var target = model.Devices.FirstOrDefault(item => item.DeviceId == id && item.Trust == TrustState.Trusted && item.Online);
+        if (target?.Lan?.Host is not string host || target.Lan.Port is not int port || port <= 0)
+        {
+            return;
+        }
+
+        StopLocalCaptures();
+        CameraSelection = id;
+        AudioSelection = id;
+        mediaHost = host;
+        mediaPort = port;
+        cameraWanted = camera;
+        audioWanted = microphone;
+        pendingVideo = null;
+        pendingAudio = false;
+        Sound.Reset();
+        Notice = "";
+        CameraWidth = 0;
+        CameraHeight = 0;
+        CameraFps = 0;
+        CameraConnection = camera ? "Connecting" : "Not connected";
+        AudioConnection = microphone ? "Connecting" : "Not connected";
+        CameraState = "Off";
+        MicrophoneState = "Off";
+        try
+        {
+            model.OpenMedia(host, port, camera, microphone, camera ? 1920 : 0, camera ? 1080 : 0, camera ? 60 : 0);
+        }
+        catch (Exception exception)
+        {
+            cameraWanted = false;
+            audioWanted = false;
+            mediaHost = null;
+            CameraConnection = "Not connected";
+            AudioConnection = "Not connected";
+            Notice = exception is NexusException nexus ? nexus.UserMessage : "The browser media could not start.";
+        }
+
+        Changed?.Invoke();
+    }
+
+    public void StopWebMedia(Guid id)
+    {
+        if (CameraSelection != id && AudioSelection != id)
+        {
+            return;
+        }
+
+        if (SendingCamera || SendingMicrophone || (!cameraWanted && !audioWanted && CameraConnection == "Not connected" && AudioConnection == "Not connected"))
+        {
+            return;
+        }
+
+        cameraWanted = false;
+        audioWanted = false;
+        mediaHost = null;
+        pendingVideo = null;
+        pendingAudio = false;
+        Sound.Reset();
+        CameraWidth = 0;
+        CameraHeight = 0;
+        CameraConnection = "Not connected";
+        AudioConnection = "Not connected";
+        CameraState = "Off";
+        MicrophoneState = "Off";
+        StopLocalCaptures();
+        try
+        {
+            model.StopMedia();
+        }
+        catch (Exception)
+        {
+        }
+
+        Changed?.Invoke();
+    }
+
     public void Apply(NexusMedia media)
     {
         switch (media)
@@ -197,6 +287,11 @@ public sealed class PhoneMedia : IDisposable
         switch (media)
         {
             case NexusMedia.Opened opened:
+                if (IsRelayOpen?.Invoke(opened.Device) == true)
+                {
+                    return;
+                }
+
                 BeginLocalCapture(opened);
                 break;
             case NexusMedia.Ready ready:

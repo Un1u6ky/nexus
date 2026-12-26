@@ -686,7 +686,7 @@ void Session::deliverMedia(const NexusMediaC& event) {
     if (media_) {
         media_(event);
     }
-    if (webMedia_ && (event.kind == NEXUS_MEDIA_AUDIO || event.kind == NEXUS_MEDIA_VIDEO)) {
+    if (webMedia_) {
         webMedia_(event);
     }
 }

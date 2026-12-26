@@ -85,9 +85,10 @@ impl NexusCore {
         let node = Arc::clone(&self.node);
         config.host_media = Some(Arc::new(move |json: &str| {
             if let Ok(value) = serde_json::from_str::<Value>(json) {
+                let local_target = value.get("device").and_then(Value::as_str).is_none_or(|device| device == host_id.to_string());
                 let starting = value.get("camera").and_then(Value::as_bool) == Some(true)
                     || value.get("microphone").and_then(Value::as_bool) == Some(true);
-                if starting && node.media_busy() {
+                if starting && local_target && node.media_busy() {
                     return Err("The camera or microphone is already in use by another device.".into());
                 }
             }

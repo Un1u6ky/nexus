@@ -22,6 +22,8 @@ pub const FEATURE_NAMES: &[&str] = &[
     "calendar",
     "quiet-mode",
     "remote-input",
+    // Desktop-to-desktop Nexus Web camera/microphone relay (the capability already named `camera`).
+    "camera",
 ];
 
 const MAX_ID: usize = 128;
@@ -471,6 +473,19 @@ pub fn check_feature(bytes: &[u8]) -> Result<FeatureEnvelope, ProtocolError> {
             ensure(body.actions.len() <= INPUT_ACTIONS.len() && body.actions.iter().all(|a| INPUT_ACTIONS.contains(&a.as_str())))?;
         }
         ("remote-input", "state-request" | "release") => {}
+        ("camera", "web-open") => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct WebMediaOpen {
+                #[serde(default)]
+                camera: bool,
+                #[serde(default)]
+                microphone: bool,
+            }
+            let body: WebMediaOpen = parse(bytes)?;
+            ensure(body.camera || body.microphone)?;
+        }
+        ("camera", "web-stop") => {}
         ("photos" | "contacts", "list") => check_list(bytes)?,
         ("photos", "items") => {
             let body: PageReply = parse(bytes)?;
@@ -581,6 +596,8 @@ mod tests {
             r#"{"feature":"remote-input","kind":"state","enabled":true,"actions":["move","text"]}"#,
             r#"{"feature":"remote-input","kind":"release"}"#,
             r#"{"feature":"remote-input","kind":"error","reason":"disabled"}"#,
+            r#"{"feature":"camera","kind":"web-open","camera":true,"microphone":true}"#,
+            r#"{"feature":"camera","kind":"web-stop"}"#,
         ];
         for sample in samples {
             assert_eq!(round(sample), ProtocolMessage::Feature(sample.as_bytes().to_vec()), "{sample}");

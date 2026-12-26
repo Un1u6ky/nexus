@@ -41,6 +41,9 @@ public sealed class DesktopViewer : IDisposable
     public bool Interrupted => interrupted;
     public bool Accepted => accepted;
     public bool Running => running;
+    /// Set before AttachHeadless. Decodes without a window and hands each newest picture to this sink as NV12.
+    public Action<byte[], int, int>? OnDecoded { get; set; }
+    public bool Headless { get; private set; }
 
     public bool HasRecentVideo(int milliseconds) => lastVideo != 0 && Environment.TickCount64 - Volatile.Read(ref lastVideo) < milliseconds;
 
@@ -86,6 +89,15 @@ public sealed class DesktopViewer : IDisposable
     }
 
     public void Attach(IntPtr window) => picture.Attach(window);
+
+    /// Uses no window: decoded frames go to OnDecoded instead of a swap chain.
+    public void AttachHeadless()
+    {
+        Headless = true;
+        picture.Headless = true;
+        picture.OnDecoded = OnDecoded;
+        picture.Attach(IntPtr.Zero);
+    }
 
     public void Resize(int width, int height) => picture.Resize(width, height);
 
@@ -149,7 +161,7 @@ public sealed class DesktopViewer : IDisposable
 
             var frame = ready[index];
             var last = index == ready.Count - 1;
-            if (!picture.HasWindow)
+            if (!picture.HasWindow && !Headless)
             {
                 continue;
             }

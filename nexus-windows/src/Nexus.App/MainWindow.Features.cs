@@ -34,6 +34,8 @@ public sealed partial class MainWindow
     private void LoadFeatures()
     {
         hub = new FeatureHub(model, DispatcherQueue);
+        hub.WebMediaOpen = (id, camera, microphone) => DispatcherQueue.TryEnqueue(() => phone.ReceiveWebMedia(id, camera, microphone));
+        hub.WebMediaStop = id => DispatcherQueue.TryEnqueue(() => phone.StopWebMedia(id));
         model.WebPolicy = (kind, id) => kind switch
         {
             1 => model.WebClipboardEnabled && hub.Permissions.Allows(DevicePermissions.Kind.Clipboard, id),

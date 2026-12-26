@@ -6,6 +6,7 @@
 
   export let language: Language;
   export let deviceState: DeviceState | null = null;
+  export let device = '';
 
   let busy = '';
   let notice = '';
@@ -32,7 +33,7 @@
     notice = '';
     error = '';
     try {
-      await deviceCommand(action);
+      await deviceCommand(action, undefined, device);
       notice = t('commandSent');
     } catch (_error) {
       error = t('commandFailed');
@@ -70,7 +71,7 @@
   </section>
 
   <section class="card">
-    <ComputerVolume {language} {deviceState} disabled={!!busy} />
+    <ComputerVolume {language} {deviceState} {device} disabled={!!busy} />
     <div class="control-tile-grid compact">
       <button class="control-tile" disabled={!!busy} on:click={() => run('volume-down')}>
         <span class="control-tile-icon"><Icon name="volume" size={20} /></span><span>{t('volumeDown')}</span>

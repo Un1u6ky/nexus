@@ -188,6 +188,7 @@ public sealed partial class MainWindow : Window
         LoadPaneWidth();
         LoadFeatures();
         webRuntime = new WebRuntime(model, hub, DispatcherQueue);
+        phone.IsRelayOpen = id => webRuntime?.IsRelayingMediaTo(id) == true;
         // After LoadFeatures: the pointer's place travels in the feature hub's presence message.
         LoadPointerSide();
         LoadPhoneNotifications();

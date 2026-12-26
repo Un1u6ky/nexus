@@ -37,6 +37,12 @@ public:
     void stopAudio();
     bool canStartCamera() const;
     bool canStartAudio() const;
+    /// Nexus Web sends a browser camera/microphone through another PC: open one media session to it
+    /// and receive its picture and sound here, as this PC does for a phone's media.
+    void receiveWeb(const QString& id, bool camera, bool microphone);
+    void stopWeb(const QString& id);
+    /// True while an incoming camera/microphone session belongs to Nexus Web's relay to another PC.
+    std::function<bool(const QString&)> webRelay;
 
     QString cameraConnection;
     QString audioConnection;
@@ -57,6 +63,7 @@ public:
     // Called on the core's media thread; the bytes are valid only during the call.
     std::function<void(const std::uint8_t*, std::size_t, bool keyframe, std::uint64_t timestampUs)> onVideo;
     std::function<void(const std::int16_t*, std::size_t)> onAudio;
+    std::function<void()> onCameraStarted;
     std::function<void()> onCameraStopped;
     std::function<void()> onAudioStarted;
     std::function<void()> onAudioStopped;

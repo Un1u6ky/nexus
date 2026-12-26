@@ -136,6 +136,8 @@ public sealed class FeatureHub : IDisposable
     public PresenceBook Presence { get; } = new();
     public AwaySettings Away { get; }
     public Guid? CallPhone { get; set; }
+    public Action<Guid, bool, bool>? WebMediaOpen { get; set; }
+    public Action<Guid>? WebMediaStop { get; set; }
 
     /// What each confirmed device may do with this PC, from its page under Devices. This PC checks it here.
     public DevicePermissions Permissions { get; }
@@ -403,6 +405,11 @@ public sealed class FeatureHub : IDisposable
             ReceiveTrackpad(id, json);
             return;
         }
+        if (feature == FeatureName.Camera)
+        {
+            ReceiveWebMedia(id, json);
+            return;
+        }
 
         var sender = NameOf(id);
         var request = FeatureWire.Envelope(json);
@@ -458,6 +465,14 @@ public sealed class FeatureHub : IDisposable
                 break;
             case FeatureName.DeviceControl:
             case FeatureName.MediaControl:
+                if (request?.Kind == "state" && id != session.LocalId)
+                {
+                    // Another computer answered a browser's state request: the app passes it back to Nexus Web
+                    // by sending it to its own id, which the core hands to the running web server.
+                    session.SendFeature(session.LocalId, json);
+                    break;
+                }
+
                 Control(json, request?.Kind, feature, id, sender);
                 break;
             case FeatureName.Presence:
@@ -505,6 +520,38 @@ public sealed class FeatureHub : IDisposable
         }
 
         Changed?.Invoke();
+    }
+
+    void ReceiveWebMedia(Guid id, string json)
+    {
+        if (!Permissions.Allows(DevicePermissions.Kind.Remote, id))
+        {
+            return;
+        }
+        var request = FeatureWire.Envelope(json);
+        if (request?.Kind == "web-stop")
+        {
+            WebMediaStop?.Invoke(id);
+            return;
+        }
+        if (request?.Kind != "web-open")
+        {
+            return;
+        }
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            var root = document.RootElement;
+            var camera = root.TryGetProperty("camera", out var cameraValue) && cameraValue.ValueKind == System.Text.Json.JsonValueKind.True;
+            var microphone = root.TryGetProperty("microphone", out var microphoneValue) && microphoneValue.ValueKind == System.Text.Json.JsonValueKind.True;
+            if (camera || microphone)
+            {
+                WebMediaOpen?.Invoke(id, camera, microphone);
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+        }
     }
 
     void ReceiveTrackpad(Guid id, string json)

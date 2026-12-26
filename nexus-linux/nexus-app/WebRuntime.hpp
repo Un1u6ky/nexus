@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -25,6 +26,7 @@ namespace nexus {
 class DesktopPortal;
 class Session;
 class CameraDecoder;
+struct RemoteScreen;
 
 // Nexus Web on this PC: the screen as H.264, remote pointer/keyboard through the desktop portal,
 // the browser camera/microphone as Nexus Camera/Microphone, and this PC's sound to browsers.
@@ -43,6 +45,12 @@ public:
     WebRuntime(Session* session, MicrophonePush pushMicrophone, MicrophoneReset resetMicrophone,
         SoundStart startSound, SoundMute muteSound, SoundStop stopSound, QObject* parent = nullptr);
     ~WebRuntime() override;
+
+    /// True while a browser camera or microphone relayed to another PC uses this PC's media session.
+    bool relaysMediaTo(const QString& id) const {
+        std::lock_guard<std::mutex> guard(mediaRelayLock_);
+        return !mediaRelayTarget_.isEmpty() && mediaRelayTarget_ == id && (mediaRelayCamera_ || mediaRelayMicrophone_);
+    }
 
 public slots:
     void screenEvent(const QString& json);
@@ -67,6 +75,14 @@ private:
 
     void webMediaNotice(const NexusMediaC& event);
     void stopAll();
+
+    // Remote screen and input of another trusted computer through its NXRD host.
+    std::shared_ptr<RemoteScreen> ensureRemoteSession(const QString& device, bool display, int width, int height);
+    void remoteScreenEvent(const QString& device, const QJsonObject& value);
+    void remoteInputEvent(const QString& device, const QJsonObject& value);
+    void releaseRemoteInput(const std::shared_ptr<RemoteScreen>& session);
+    void stopRemoteSession(const QString& device);
+    void stopAllRemoteScreens();
 
     Session* session_;
     MicrophonePush pushMicrophone_;
@@ -104,6 +120,12 @@ private:
     bool microphoneActive_ = false;
     bool soundActive_ = false;
     bool closing_ = false;
+    QString mediaRelayTarget_;
+    bool mediaRelayCamera_ = false;
+    bool mediaRelayMicrophone_ = false;
+    bool mediaRelaySending_ = false;
+    mutable std::mutex mediaRelayLock_;
+    std::map<QString, std::shared_ptr<RemoteScreen>> remote_;
 };
 
 }

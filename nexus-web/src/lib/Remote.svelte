@@ -6,6 +6,7 @@
 
   export let language: Language;
   export let platform = '';
+  export let device = '';
 
   $: t = (key: MessageKey, values: Record<string, string> = {}) => translate(language, key, values);
   $: errorText = error ? t(errorKey(error)) : '';
@@ -18,6 +19,7 @@
         : null) as MessageKey | null;
 
   let active = false;
+  let startedDevice = '';
   let connecting = false;
   let error = '';
   let pointerLocked = false;
@@ -93,6 +95,7 @@
     if (active || connecting) return;
     error = '';
     sentEvents = 0;
+    startedDevice = device;
     connecting = true;
     const ws = new WebSocket(`wss://${location.host}/api/v1/screen`);
     socket = ws;
@@ -100,7 +103,7 @@
       if (socket !== ws) return;
       connecting = false;
       active = true;
-      ws.send(JSON.stringify({ kind: 'control', action: 'start', screen: false, input: true }));
+      ws.send(JSON.stringify({ kind: 'control', action: 'start', screen: false, input: true, ...(device ? { device } : {}) }));
     };
     ws.onmessage = (event) => {
       if (socket !== ws || typeof event.data !== 'string') return;
@@ -279,6 +282,8 @@
     window.addEventListener('keydown', onDocumentKeyDown);
     window.addEventListener('keyup', onDocumentKeyUp);
   });
+
+  $: if (active && device !== startedDevice) stop();
 
   // ---------- Touchpad ----------
   function centroid(): { x: number; y: number } {

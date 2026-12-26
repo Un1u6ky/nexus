@@ -207,8 +207,11 @@ final class AppModel: ObservableObject {
     let web = WebModel()
     let webAccess = WebAccessPolicy()
     private var webScreen: WebScreenController?
+    private var webRemote: WebRemoteDesktop?
     private var webSoundOn = false
     private let webInput = WebInputController()
+    private var webRelayTarget: UUID?
+    private var webRelaySending = false
     private lazy var webMedia: WebMediaSource = {
         let source = WebMediaSource(videoSink: CameraPlaybackSink(playback: cameraPlayback))
         source.onStateChange = { [weak self] camera, microphone in
@@ -429,6 +432,7 @@ final class AppModel: ObservableObject {
             web.autostart()
             let identity = try client.identity()
             selfId = identity.id
+            features.localID = identity.id
             deviceName = identity.name
             if nameDraft.isEmpty {
                 nameDraft = deviceName
@@ -769,12 +773,127 @@ final class AppModel: ObservableObject {
     func stopWebIntegrations() {
         webScreen?.stop()
         webScreen = nil
+        if let target = webRelayTarget {
+            try? client?.sendFeature(#"{"feature":"camera","kind":"web-stop"}"#, to: target)
+        }
+        webRelayTarget = nil
+        webRelaySending = false
+        webRemote?.stopAll()
+        webRemote = nil
         webInput.stop()
         webSoundOn = false
         features.streaming.stopWebSound()
         webMedia.stop()
         browserCameraActive = false
         browserMicrophoneActive = false
+    }
+
+    private func remoteDesktop() -> WebRemoteDesktop {
+        if let webRemote { return webRemote }
+        let remote = WebRemoteDesktop(
+            hostID: selfId,
+            endpoint: { [weak self] id in
+                guard let device = self?.devices.first(where: { $0.deviceId == id }),
+                      let host = device.lanService?.host, !host.isEmpty else { return nil }
+                // NXRD listens on its own UDP port, not the NXS1 file port from the device's LAN service.
+                return (host, 47_623)
+            },
+            identity: { [weak self] in try? self?.client?.devicePublicKey() },
+            agree: { [weak self] id, context in try? self?.client?.udpKey(id, context: context) },
+            presence: { [weak self] in self?.presenceID() },
+            sendFrame: { [weak self] data, timestamp, keyframe, width, height, fps in
+                try? self?.client?.webScreenFrame(data: data, timestampUs: timestamp, keyframe: keyframe, width: width, height: height, fps: fps)
+            },
+            reportError: { [weak self] code, message in
+                try? self?.client?.webReportError(code: code, message: message)
+            }
+        )
+        webRemote = remote
+        return remote
+    }
+
+    private func handleWebMedia(_ json: String) {
+        guard let data = json.data(using: .utf8),
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        let camera = (value["camera"] as? Bool) ?? false
+        let microphone = (value["microphone"] as? Bool) ?? false
+        let requested = (value["device"] as? String).flatMap(UUID.init(uuidString:))
+        let target = requested == selfId ? nil : requested
+        if webRelayTarget != target {
+            if let old = webRelayTarget {
+                try? client?.sendFeature(#"{"feature":"camera","kind":"web-stop"}"#, to: old)
+            }
+            if webRelaySending {
+                client?.stopMedia()
+                webRelaySending = false
+            }
+            webRelayTarget = target
+        }
+        if let target {
+            if camera || microphone {
+                let payload: [String: Any] = ["feature": "camera", "kind": "web-open", "camera": camera, "microphone": microphone]
+                if let body = try? JSONSerialization.data(withJSONObject: payload), let text = String(data: body, encoding: .utf8) {
+                    try? client?.sendFeature(text, to: target)
+                }
+            } else {
+                try? client?.sendFeature(#"{"feature":"camera","kind":"web-stop"}"#, to: target)
+                if webRelaySending {
+                    client?.stopMedia()
+                    webRelaySending = false
+                }
+                webRelayTarget = nil
+            }
+        }
+        webMedia.handle(json: json)
+    }
+
+    /// The browser camera/microphone goes to another computer: that computer asked this Mac for media
+    /// (it opened a media session), so send the browser frames instead of capturing this Mac's own camera.
+    private func startWebMediaReceive(from id: UUID, camera: Bool, microphone: Bool) {
+        guard let device = devices.first(where: { $0.deviceId == id }),
+              let host = device.lanService?.host, !host.isEmpty,
+              let port = device.lanService?.port, port > 0 else { return }
+        stopLocalMedia()
+        cameraPlayback.reset()
+        audioPlayback.reset()
+        cameraSelection = id
+        audioSelection = id
+        cameraWanted = camera
+        audioWanted = microphone
+        mediaHost = host
+        mediaPort = port
+        mediaAttempt += 1
+        if camera {
+            cameraConnection = String(localized: "Connecting")
+            cameraState = String(localized: "Off")
+        }
+        if microphone {
+            audioConnection = String(localized: "Connecting")
+            microphoneState = String(localized: "Off")
+            SystemMicrophone.claim()
+        }
+        beginMediaWait()
+        do {
+            try client?.openMedia(
+                host: host,
+                port: port,
+                video: camera,
+                audio: microphone,
+                maxWidth: camera ? 1920 : 0,
+                maxHeight: camera ? 1080 : 0,
+                maxFps: camera ? 60 : 0
+            )
+        } catch {
+            cameraWanted = false
+            audioWanted = false
+            cameraConnection = String(localized: "Not connected")
+            audioConnection = String(localized: "Not connected")
+        }
+    }
+
+    private func stopWebMediaReceive() {
+        stopRemoteCamera()
+        stopRemoteAudio()
     }
 
     private func webMediaStateChanged(camera: Bool, microphone: Bool) {
@@ -883,6 +1002,13 @@ final class AppModel: ObservableObject {
                 mediaAttempt += 1
             }
         case .video(let timestampUs, let keyframe, let bytes):
+            if webRelayTarget != nil {
+                // The browser's camera goes to another computer: this Mac does not also become Nexus Camera.
+                if webRelaySending {
+                    try? client?.sendMedia(video: true, flags: keyframe ? 1 : 0, timestampUs: timestampUs, bytes: bytes)
+                }
+                return
+            }
             if webMedia.camera {
                 webMedia.video(bytes, timestampUs: timestampUs, keyframe: keyframe)
                 return
@@ -890,7 +1016,14 @@ final class AppModel: ObservableObject {
             guard cameraWanted, !sendingCamera else { return }
             lastVideo = Date()
             cameraPlayback.decode(bytes: bytes, timestampUs: timestampUs, keyframe: keyframe)
-        case .audio(_, let bytes):
+        case .audio(let timestampUs, let bytes):
+            if webRelayTarget != nil {
+                // The browser's microphone goes to another computer: this Mac does not also become Nexus Microphone.
+                if webRelaySending {
+                    try? client?.sendMedia(video: false, flags: 0, timestampUs: timestampUs, bytes: bytes)
+                }
+                return
+            }
             if webMedia.microphone {
                 webMedia.audio(bytes)
                 return
@@ -904,6 +1037,7 @@ final class AppModel: ObservableObject {
             cameraWanted = false
             audioWanted = false
             mediaHost = nil
+            webRelaySending = false
             stopLocalMedia()
             cameraPlayback.reset()
             audioPlayback.reset()
@@ -918,7 +1052,19 @@ final class AppModel: ObservableObject {
                 statusMessage = String(localized: String.LocalizationValue(text))
             }
         case .opened(let device, let video, let audio, let maxWidth, let maxHeight, let maxFps):
-            beginLocalMedia(device: device, video: video, audio: audio, maxWidth: Int(maxWidth), maxHeight: Int(maxHeight), maxFps: Int(maxFps))
+            if let device, webRelayTarget == device, webMedia.camera || webMedia.microphone {
+                stopLocalMedia()
+                webRelaySending = true
+                try? client?.mediaReady(
+                    width: webMedia.camera ? 1920 : 0,
+                    height: webMedia.camera ? 1080 : 0,
+                    fps: webMedia.camera ? 30 : 0,
+                    sampleRate: webMedia.microphone ? 48_000 : 0,
+                    channels: webMedia.microphone ? 1 : 0
+                )
+            } else {
+                beginLocalMedia(device: device, video: video, audio: audio, maxWidth: Int(maxWidth), maxHeight: Int(maxHeight), maxFps: Int(maxFps))
+            }
         case .keyframeWanted:
             localCameraCapture?.requestKeyframe()
         case .streamStopped(let reason):
@@ -1127,6 +1273,19 @@ final class AppModel: ObservableObject {
         }
         features.closeStream = { [weak client] in client?.stopStream() }
         features.start(dataDirectory: dataDirectory)
+        features.webMediaOpen = { [weak self] id, camera, microphone in
+            Task { @MainActor in self?.startWebMediaReceive(from: id, camera: camera, microphone: microphone) }
+        }
+        features.webMediaStop = { [weak self] id in
+            Task { @MainActor in
+                guard let self, self.cameraSelection == id || self.audioSelection == id else { return }
+                if self.cameraWanted || self.audioWanted { self.stopWebMediaReceive() }
+            }
+        }
+        features.onRemoteState = { [weak self] json in
+            guard let self, let client = self.client else { return }
+            try? client.sendFeature(json, to: self.selfId)
+        }
         FeatureLinks.handler = { [weak self] url in
             guard let self else { return false }
             let handled = self.features.open(url)
@@ -2197,14 +2356,16 @@ final class AppModel: ObservableObject {
         case .feature(let id, let feature, let json):
             features.receive(from: id, feature: feature, json: json)
         case .webScreen(let json):
+            if remoteDesktop().handleScreen(json: json) { break }
             webScreen?.handle(json: json)
         case .webInput(let json):
+            if remoteDesktop().handleInput(json: json) { break }
             let input = webInput
             DispatchQueue.global(qos: .userInteractive).async {
                 input.handle(json)
             }
         case .webMedia(let json):
-            webMedia.handle(json: json)
+            handleWebMedia(json)
         case .webSound(let action):
             switch action {
             case "start":

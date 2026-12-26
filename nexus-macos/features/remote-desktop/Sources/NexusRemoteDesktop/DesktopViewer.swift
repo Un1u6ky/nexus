@@ -40,6 +40,7 @@ final class DesktopViewer {
     var onFps: ((Int) -> Void)?
     var onStatus: ((String) -> Void)?
     var onStopped: (() -> Void)?
+    var onDecoded: ((CVPixelBuffer, UInt64) -> Void)?
     var localID: UUID?
     private var remoteID: UUID?
     private var localPublic: Data?
@@ -652,6 +653,10 @@ final class DesktopViewer {
         let width = CVPixelBufferGetWidth(image)
         let height = CVPixelBufferGetHeight(image)
         frames.store(image, width: width, height: height)
+        if let onDecoded {
+            let micros = UInt64(max(0, Date().timeIntervalSince1970) * 1_000_000)
+            onDecoded(image, micros)
+        }
         DispatchQueue.main.async { [weak self] in self?.onPicture?() }
     }
 

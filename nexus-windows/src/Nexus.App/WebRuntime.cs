@@ -16,7 +16,13 @@ public sealed class WebRuntime : IDisposable
     readonly FeatureHub hub;
     readonly DispatcherQueue dispatcher;
     readonly WebInput input = new();
+    readonly WebRemoteDesktop remoteDesktop;
     readonly object screenGate = new();
+    readonly object mediaRelayGate = new();
+    Guid? mediaRelayTarget;
+    bool mediaRelayCamera;
+    bool mediaRelayMicrophone;
+    bool mediaRelaySending;
     DesktopCapture? capture;
     Thread? screenThread;
     volatile bool screenRunning;
@@ -39,8 +45,18 @@ public sealed class WebRuntime : IDisposable
         this.model = model;
         this.hub = hub;
         this.dispatcher = dispatcher;
+        remoteDesktop = new WebRemoteDesktop(model);
         model.WebEvent = HandleEvent;
         model.Media += OnMedia;
+    }
+
+    /// True while a browser camera or microphone relayed to another PC uses this PC's media session.
+    public bool IsRelayingMediaTo(Guid? id)
+    {
+        lock (mediaRelayGate)
+        {
+            return id is Guid target && mediaRelayTarget == target && (mediaRelayCamera || mediaRelayMicrophone);
+        }
     }
 
     void HandleEvent(NexusEvent ev)
@@ -48,10 +64,30 @@ public sealed class WebRuntime : IDisposable
         switch (ev)
         {
             case NexusEvent.WebInput inputEvent:
-                _ = Task.Run(() => input.Handle(inputEvent.Json));
+                if (inputEvent.Json.Contains("\"device\"", StringComparison.Ordinal))
+                {
+                    dispatcher.TryEnqueue(() =>
+                    {
+                        if (!remoteDesktop.HandleInput(inputEvent.Json))
+                        {
+                            _ = Task.Run(() => input.Handle(inputEvent.Json));
+                        }
+                    });
+                }
+                else if (!remoteDesktop.HandleInput(inputEvent.Json))
+                {
+                    _ = Task.Run(() => input.Handle(inputEvent.Json));
+                }
+
                 break;
             case NexusEvent.WebScreen screen:
-                dispatcher.TryEnqueue(() => HandleScreen(screen.Json));
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (!remoteDesktop.HandleScreen(screen.Json))
+                    {
+                        HandleScreen(screen.Json);
+                    }
+                });
                 break;
             case NexusEvent.WebMedia media:
                 dispatcher.TryEnqueue(() => HandleMedia(media.Json));
@@ -243,6 +279,25 @@ public sealed class WebRuntime : IDisposable
         return false;
     }
 
+    void CloseLocalWebMedia()
+    {
+        if (webCamera is not null)
+        {
+            webCamera.Dispose();
+            webCamera = null;
+        }
+
+        if (webMicrophone is not null)
+        {
+            webMicrophone.Reset();
+            webMicrophone.Dispose();
+            webMicrophone = null;
+        }
+
+        webCameraOn = false;
+        webMicrophoneOn = false;
+    }
+
     void HandleMedia(string json)
     {
         try
@@ -251,6 +306,57 @@ public sealed class WebRuntime : IDisposable
             var root = document.RootElement;
             var camera = TryFlag(root, "camera", out var cameraValue) && cameraValue;
             var microphone = TryFlag(root, "microphone", out var microphoneValue) && microphoneValue;
+            var requested = root.TryGetProperty("device", out var deviceValue) && deviceValue.ValueKind == JsonValueKind.String
+                && Guid.TryParse(deviceValue.GetString(), out var parsed) ? parsed : (Guid?)null;
+            var target = requested == model.LocalId ? null : requested;
+            lock (mediaRelayGate)
+            {
+                if (target != mediaRelayTarget)
+                {
+                    if (mediaRelayTarget is Guid old)
+                    {
+                        model.SendFeature(old, "{\"feature\":\"camera\",\"kind\":\"web-stop\"}");
+                    }
+
+                    if (mediaRelaySending)
+                    {
+                        model.StopMedia();
+                        mediaRelaySending = false;
+                    }
+
+                    mediaRelayTarget = target;
+                }
+
+                if (target is Guid id)
+                {
+                    CloseLocalWebMedia();
+                    if (camera || microphone)
+                    {
+                        mediaRelayCamera = camera;
+                        mediaRelayMicrophone = microphone;
+                        var payload = JsonSerializer.Serialize(new { feature = "camera", kind = "web-open", camera, microphone });
+                        model.SendFeature(id, payload);
+                    }
+                    else
+                    {
+                        model.SendFeature(id, "{\"feature\":\"camera\",\"kind\":\"web-stop\"}");
+                        mediaRelayCamera = false;
+                        mediaRelayMicrophone = false;
+                        if (mediaRelaySending)
+                        {
+                            model.StopMedia();
+                            mediaRelaySending = false;
+                        }
+
+                        mediaRelayTarget = null;
+                    }
+
+                    return;
+                }
+
+                mediaRelayCamera = false;
+                mediaRelayMicrophone = false;
+            }
             if (camera && webCamera is null)
             {
                 webCamera = new CameraSurface();
@@ -284,12 +390,85 @@ public sealed class WebRuntime : IDisposable
     {
         switch (media)
         {
-            case NexusMedia.Video video when webCameraOn:
-                webCamera?.Submit(video.Bytes, video.Keyframe, cameraWidth, cameraHeight, video.TimestampUs);
+            case NexusMedia.Opened opened:
+            {
+                bool ready = false;
+                bool relayCamera;
+                bool relayMicrophone;
+                lock (mediaRelayGate)
+                {
+                    if (mediaRelayTarget is Guid target && opened.Device == target && (mediaRelayCamera || mediaRelayMicrophone))
+                    {
+                        mediaRelaySending = true;
+                        ready = true;
+                    }
+
+                    relayCamera = mediaRelayCamera;
+                    relayMicrophone = mediaRelayMicrophone;
+                }
+
+                if (ready)
+                {
+                    model.MediaReady(
+                        relayCamera ? 1920 : 0,
+                        relayCamera ? 1080 : 0,
+                        relayCamera ? 30 : 0,
+                        relayMicrophone ? 48_000u : 0,
+                        relayMicrophone ? 1 : 0
+                    );
+                }
+
                 break;
-            case NexusMedia.Audio audio when webMicrophoneOn:
-                webMicrophone?.Push(audio.Bytes);
+            }
+            case NexusMedia.Stopped:
+                lock (mediaRelayGate)
+                {
+                    mediaRelaySending = false;
+                }
+
                 break;
+            case NexusMedia.Video video:
+            {
+                bool relay;
+                lock (mediaRelayGate)
+                {
+                    relay = mediaRelaySending;
+                }
+
+                if (relay)
+                {
+                    model.MediaSend(true, video.Keyframe, video.TimestampUs, video.Bytes);
+                    break;
+                }
+
+                if (webCameraOn)
+                {
+                    webCamera?.Submit(video.Bytes, video.Keyframe, cameraWidth, cameraHeight, video.TimestampUs);
+                }
+
+                break;
+            }
+            case NexusMedia.Audio audio:
+            {
+                bool relay;
+                lock (mediaRelayGate)
+                {
+                    relay = mediaRelaySending;
+                }
+
+                if (relay)
+                {
+                    model.MediaSend(false, false, audio.TimestampUs, audio.Bytes);
+                    break;
+                }
+
+                if (webMicrophoneOn)
+                {
+                    webMicrophone?.Push(audio.Bytes);
+                }
+
+                break;
+            }
         }
     }
 
@@ -335,12 +514,28 @@ public sealed class WebRuntime : IDisposable
         disposed = true;
         model.Media -= OnMedia;
         model.WebEvent = null;
+        lock (mediaRelayGate)
+        {
+            if (mediaRelayTarget is Guid target)
+            {
+                model.SendFeature(target, "{\"feature\":\"camera\",\"kind\":\"web-stop\"}");
+                mediaRelayTarget = null;
+            }
+
+            if (mediaRelaySending)
+            {
+                mediaRelaySending = false;
+                model.StopMedia();
+            }
+
+            mediaRelayCamera = false;
+            mediaRelayMicrophone = false;
+        }
+
+        remoteDesktop.Dispose();
         StopScreen();
         input.Dispose();
-        webCamera?.Dispose();
-        webCamera = null;
-        webMicrophone?.Dispose();
-        webMicrophone = null;
+        CloseLocalWebMedia();
         if (soundOn)
         {
             soundOn = false;

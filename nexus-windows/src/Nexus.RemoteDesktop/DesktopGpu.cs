@@ -1833,6 +1833,12 @@ public sealed class DesktopPicture : IDisposable
     public bool NeedsGpuTexture { get; private set; }
     public bool Presented { get; private set; }
     public bool HasWindow => hwnd != IntPtr.Zero;
+    /// Decodes for a headless relay instead of a window; decoded NV12 pictures go to <see cref="OnDecoded"/>.
+    public bool Headless { get; set; }
+    public Action<byte[], int, int>? OnDecoded { get; set; }
+    IntPtr staging;
+    int stagingWidth;
+    int stagingHeight;
 
     public void Attach(IntPtr window)
     {
@@ -1849,7 +1855,10 @@ public sealed class DesktopPicture : IDisposable
             device = Mf.CreatePlaybackDevice();
             context = Com.ImmediateContext(device);
             Com.Protect(device);
-            swapChain = Com.CreateSwapChain(factory, device, window, 1280, 720);
+            if (window != IntPtr.Zero)
+            {
+                swapChain = Com.CreateSwapChain(factory, device, window, 1280, 720);
+            }
         }
         finally
         {
@@ -1982,12 +1991,78 @@ public sealed class DesktopPicture : IDisposable
                 Com.Release(texture);
             }
 
+            if (Headless)
+            {
+                Presented = kept && ReadBack();
+                return true;
+            }
+
             Presented = kept && Present();
             return true;
         }
         finally
         {
             Com.Release(output);
+        }
+    }
+
+    /// Copies the kept NV12 texture into a CPU-readable staging texture and hands the pixels to the relay.
+    bool ReadBack()
+    {
+        if (OnDecoded is null)
+        {
+            return true;
+        }
+
+        if (latest == IntPtr.Zero || context == IntPtr.Zero || device == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        if (!Com.TextureSize(latest, out var width, out var height, out var format) || format != 103 || width < 2 || height < 2)
+        {
+            return false;
+        }
+
+        if (staging == IntPtr.Zero || stagingWidth != width || stagingHeight != height)
+        {
+            Com.Release(ref staging);
+            staging = Com.CreateStagingTexture(device, width, height, 103);
+            stagingWidth = width;
+            stagingHeight = height;
+            if (staging == IntPtr.Zero)
+            {
+                return false;
+            }
+        }
+
+        Com.CopyResource(context, staging, latest);
+        Com.Flush(context);
+        if (!Com.MapRead(context, staging, out var data, out var pitch) || pitch <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var ySize = width * height;
+            var bytes = new byte[ySize + ySize / 2];
+            for (var row = 0; row < height; row++)
+            {
+                Marshal.Copy(IntPtr.Add(data, row * pitch), bytes, row * width, width);
+            }
+
+            for (var row = 0; row < height / 2; row++)
+            {
+                Marshal.Copy(IntPtr.Add(data, (height + row) * pitch), bytes, ySize + row * width, width);
+            }
+
+            OnDecoded(bytes, width, height);
+            return true;
+        }
+        finally
+        {
+            Com.Unmap(context, staging);
         }
     }
 
@@ -2057,6 +2132,9 @@ public sealed class DesktopPicture : IDisposable
         }
 
         Com.Release(ref latest);
+        Com.Release(ref staging);
+        stagingWidth = 0;
+        stagingHeight = 0;
         Com.Release(ref processor);
         Com.Release(ref processorEnum);
         Com.Release(ref decoder);

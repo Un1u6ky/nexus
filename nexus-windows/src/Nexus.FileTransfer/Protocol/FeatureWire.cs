@@ -28,6 +28,8 @@ public static class FeatureName
     /// The sound stream between a computer and a phone. Its own TLS connection, not a feature message.
     public const string MediaStreaming = "media-streaming";
     public const string QuietMode = "quiet-mode";
+    /// Desktop-to-desktop browser camera and microphone relay (the `camera` and `microphone` capabilities).
+    public const string Camera = "camera";
 
     /// Every name this PC speaks, after the core's file-transfer and the app's own.
     public static readonly string[] All =

@@ -9,7 +9,6 @@
   export let images: ClipboardImageEvent[] = [];
 
   let devices: NexusDevice[] = [];
-  let selected = '';
   let text = '';
   let busy = false;
   let error = '';
@@ -19,6 +18,7 @@
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
   $: t = (key: MessageKey, values: Record<string, string> = {}) => translate(language, key, values);
+  $: recipients = devices.filter((device) => !device.current);
   $: deviceName = (id: string) => {
     const device = devices.find((item) => item.deviceId === id);
     if (!device) return id.slice(0, 8);
@@ -35,7 +35,6 @@
   onMount(async () => {
     try {
       devices = await clipboardDevices();
-      selected = devices[0]?.deviceId ?? '';
     } catch (_error) {
       error = t('networkError');
     }
@@ -66,20 +65,26 @@
   }
 
   async function send() {
-    if (!selected || !text.trim() || busy) return;
+    if (recipients.length === 0 || !text.trim() || busy) return;
     busy = true;
     error = '';
     notice = '';
     pasteError = '';
     try {
-      await sendClipboard(selected, text);
-      notice = t('sent', { name: deviceName(selected) });
-      text = '';
-    } catch (sendError) {
-      if (sendError instanceof ApiError && sendError.status === 403) error = t('clipboardDenied');
-      else if (sendError instanceof ApiError && sendError.status === 400) error = t('clipboardTooLong');
-      else if (sendError instanceof ApiError && sendError.status === 409) error = t('deviceOffline');
-      else error = t('networkError');
+      const targets = recipients;
+      const results = await Promise.allSettled(targets.map((device) => sendClipboard(device.deviceId, text)));
+      const sent = targets.filter((_, index) => results[index].status === 'fulfilled');
+      const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')?.reason;
+      if (sent.length > 0) {
+        notice = t('sent', { name: sent.map((device) => deviceName(device.deviceId)).join(', ') });
+        text = '';
+      }
+      if (failure) {
+        if (failure instanceof ApiError && failure.status === 403) error = t('clipboardDenied');
+        else if (failure instanceof ApiError && failure.status === 400) error = t('clipboardTooLong');
+        else if (failure instanceof ApiError && failure.status === 409) error = t('deviceOffline');
+        else error = t('networkError');
+      }
     } finally {
       busy = false;
     }
@@ -116,21 +121,16 @@
         <Icon name="paste" size={17} />{t('paste')}
       </button>
     </div>
-    {#if devices.length === 0}
+    {#if recipients.length === 0}
       <p class="secondary section-note">{t('noDevices')}</p>
     {:else}
+      <p class="secondary section-note">{t('clipboardRecipients', { names: recipients.map(deviceLabel).join(', ') })}</p>
       <div class="clipboard-form">
-        <label class="setting-row">
-          <span>{t('sendTo')}</span>
-          <select bind:value={selected}>
-            {#each devices as device}<option value={device.deviceId}>{deviceLabel(device)}</option>{/each}
-          </select>
-        </label>
         <textarea bind:value={text} placeholder={t('clipboardPlaceholder')} maxlength="1000000" aria-label={t('clipboardPlaceholder')}></textarea>
         {#if pasteError}<p class="error">{pasteError}</p>{/if}
         <div class="clipboard-actions">
           {#if notice}<span class="notice">{notice}</span>{/if}
-          <button class="primary" on:click={send} disabled={busy || !text.trim() || !selected}>{busy ? t('sending') : t('send')}</button>
+          <button class="primary" on:click={send} disabled={busy || !text.trim() || recipients.length === 0}>{busy ? t('sending') : t('send')}</button>
         </div>
       </div>
     {/if}

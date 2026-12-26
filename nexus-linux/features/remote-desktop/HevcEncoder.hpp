@@ -26,6 +26,8 @@ public:
     ~HevcEncoder();
     // h264 selects the browser's H.264 stream (2 s keyframes, 8 Mbit/s at 1080p60) instead of HEVC.
     bool open(int width, int height, int fps, bool h264 = false);
+    // A decoded picture (software frame, any format sws_scale reads), scaled to the encoder's size.
+    std::vector<Bytes> encodeFrame(const AVFrame* source, bool keyframe);
     // NVENC fed straight from the graphics card: CUDA NV12 pictures of this pool (GpuFrames).
     bool openCuda(int width, int height, int fps, AVBufferRef* frames, bool h264 = false);
     bool h264() const { return h264_; }

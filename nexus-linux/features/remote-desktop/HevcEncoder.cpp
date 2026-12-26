@@ -297,6 +297,39 @@ std::vector<Bytes> HevcEncoder::encode(const std::uint8_t* pixels, int width, in
     return send(input);
 }
 
+std::vector<Bytes> HevcEncoder::encodeFrame(const AVFrame* source, bool keyframe) {
+    std::vector<Bytes> out;
+    if (codec_ == nullptr || frame_ == nullptr || source == nullptr || source->width <= 0 || source->height <= 0) {
+        return out;
+    }
+    av_frame_make_writable(frame_);
+    scale_ = sws_getCachedContext(scale_, source->width, source->height, static_cast<AVPixelFormat>(source->format), width_, height_, static_cast<AVPixelFormat>(softwareFormat_), SWS_BILINEAR, nullptr, nullptr, nullptr);
+    if (scale_ == nullptr) {
+        return out;
+    }
+    const int* coefficients = sws_getCoefficients(SWS_CS_ITU709);
+    int* inverse = nullptr;
+    int* table = nullptr;
+    int srcRange = 0, dstRange = 0, brightness = 0, contrast = 0, saturation = 0;
+    if (sws_getColorspaceDetails(scale_, &inverse, &srcRange, &table, &dstRange, &brightness, &contrast, &saturation) >= 0) {
+        sws_setColorspaceDetails(scale_, coefficients, 1, coefficients, 0, brightness, contrast, saturation);
+    }
+    sws_scale(scale_, source->data, source->linesize, 0, source->height, frame_->data, frame_->linesize);
+    frame_->pts = pts_++;
+    frame_->pict_type = keyframe ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+    AVFrame* input = frame_;
+    if (hardware_ != nullptr) {
+        av_frame_unref(hardware_);
+        if (av_hwframe_get_buffer(codec_->hw_frames_ctx, hardware_, 0) < 0 || av_hwframe_transfer_data(hardware_, frame_, 0) < 0) {
+            return out;
+        }
+        hardware_->pts = frame_->pts;
+        hardware_->pict_type = frame_->pict_type;
+        input = hardware_;
+    }
+    return send(input);
+}
+
 std::vector<Bytes> HevcEncoder::send(AVFrame* input) {
     std::vector<Bytes> out;
     if (avcodec_send_frame(codec_, input) < 0) {

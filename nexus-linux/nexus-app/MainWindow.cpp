@@ -54,6 +54,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QMessageBox>
@@ -262,6 +263,28 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     // Quiet mode sits at the top of Phone › Notifications, remote control in Settings; Nexus Web has its own section above them.
     notifications_->addGroup("Quiet mode", quiet->detail());
     connect(session_, &Session::changed, quiet, &QuietPage::render);
+    connect(session_, &Session::featureArrived, this, [this](const QString& peer, const QString& feature, const QString& json) {
+        if (feature == "device-control" || feature == "media-control") {
+            const QJsonObject message = QJsonDocument::fromJson(json.toUtf8()).object();
+            if (message.value("kind").toString() == "state" && peer != session_->localId()) {
+                session_->sendFeature(session_->localId(), json);
+                return;
+            }
+        }
+        if (feature != "camera" || media_ == nullptr) return;
+        if (!session_->allows(DevicePermissions::Kind::Remote, peer)) return;
+        const QJsonObject message = QJsonDocument::fromJson(json.toUtf8()).object();
+        const QString kind = message.value("kind").toString();
+        if (kind == "web-open") {
+            const bool camera = message.value("camera").toBool();
+            const bool microphone = message.value("microphone").toBool();
+            if (!camera && !microphone) return;
+            media_->receiveWeb(peer, camera, microphone);
+        } else if (kind == "web-stop") {
+            media_->stopWeb(peer);
+        }
+    });
+    media_->webRelay = [this](const QString& id) { return webRuntime_ != nullptr && webRuntime_->relaysMediaTo(id); };
     settings_ = buildSettings(remote);
     details_->addWidget(settings_);
     web_ = web;

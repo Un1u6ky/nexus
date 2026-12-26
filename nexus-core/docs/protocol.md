@@ -140,6 +140,7 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 | `remote-input` | `button`, `click`, `release` | `button` принимает `left`, `middle` или `right`. Для нажатия и отпускания передаётся `down` (bool), для клика — `count` (1 или 2). `release` отпускает все кнопки |
 | `remote-input` | `text`, `key` | Непустой текст UTF-8 до 1024 байт без управляющих символов либо клавиша `enter` или `backspace` |
 | `remote-input` | `state-request`, `state` | Запрос может открыть сессию. Ответ содержит `enabled` и список поддерживаемых действий `actions`. События ввода отправляются только по открытой сессии |
+| `camera` | `web-open`, `web-stop` | `web-open`: `camera` и `microphone` (хотя бы одно `true`) — открыть медиа-сессию к отправителю для камеры и микрофона браузера; `web-stop` закрывает её |
 | `quiet-mode` | `state`, `state-request` | `state`: `on` (включён ли режим «Не беспокоить»), `since` (unix, когда его меняли на этом устройстве). `state-request` просит прислать `state` |
 
 Windows объявляет в состоянии `move`, `button`, `click`, `scroll`, `text` и `key`. Если пульт доступен, Windows также объявляет `spaces: true` для старых клиентов и `windowSwitcher: true` для Alt+Tab. Поле `magnify: true` означает, что Windows смог открыть виртуальную точную сенсорную панель. Только доверенный iPhone или Android с разрешением пульта может управлять разблокированным сеансом Windows.
@@ -403,6 +404,7 @@ The queue of camera and sound samples waiting to be sent holds at most 4 MiB. Wh
 | `remote-input` | `button`, `click`, `release` | `button` is `left`, `middle` or `right`. Press and release carry a boolean `down`, clicks carry `count` (1 or 2). `release` releases all buttons |
 | `remote-input` | `text`, `key` | Nonempty UTF-8 text up to 1024 bytes without control characters, or the `enter` or `backspace` key |
 | `remote-input` | `state-request`, `state` | A request can open a session. The response carries `enabled` and the supported `actions`. Input events use the open session only |
+| `camera` | `web-open`, `web-stop` | `web-open`: `camera` and `microphone` (at least one `true`) — open a media session to the sender for the browser camera and microphone; `web-stop` closes it |
 | `quiet-mode` | `state`, `state-request` | `state`: `on` (whether Do Not Disturb is on), `since` (unix, when it was last changed on this device). `state-request` asks for a `state` |
 
 Windows advertises `move`, `button`, `click`, `scroll`, `text`, and `key` in its state. When remote control is available, Windows advertises `spaces: true` for older clients and `windowSwitcher: true` for Alt+Tab. The `magnify: true` flag indicates that Windows opened a synthetic precision touchpad. Only a trusted iPhone or Android phone with remote control permission can drive an unlocked Windows session.

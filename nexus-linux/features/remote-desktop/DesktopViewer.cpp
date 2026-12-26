@@ -35,9 +35,11 @@ extern "C" {
 #include <arpa/inet.h>
 #include <chrono>
 #include <algorithm>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <poll.h>
 #include <string>
 #include <sys/socket.h>
@@ -120,23 +122,27 @@ std::uint8_t macModifiers(Qt::KeyboardModifiers modifiers) {
 
 }
 
-DesktopViewer::DesktopViewer(Session* session, QString peerId, QString peerName, QString host, QWidget* parent, bool display, QSize screen)
-    : QWidget(parent, Qt::Window), session_(session), display_(display), screen_(screen), peerId_(std::move(peerId)), peerName_(std::move(peerName)) {
-    setAttribute(Qt::WA_DeleteOnClose);
-    setWindowTitle(peerName_);
+DesktopViewer::DesktopViewer(Session* session, QString peerId, QString peerName, QString host, QWidget* parent, bool display, QSize screen, bool relay)
+    : QWidget(parent, Qt::Window), session_(session), display_(display), relay_(relay), screen_(screen), peerId_(std::move(peerId)), peerName_(std::move(peerName)) {
+    if (!relay_) {
+        setAttribute(Qt::WA_DeleteOnClose);
+        setWindowTitle(peerName_);
+    }
     if (const TrustedRecord* record = session_->trustedRecord(peerId_)) {
         fingerprint_ = QString::fromStdString(record->fingerprint);
     }
-    resize(1280, 720);
-    setMouseTracking(true);
-    setFocusPolicy(Qt::StrongFocus);
-    setAttribute(Qt::WA_OpaquePaintEvent);
+    if (!relay_) {
+        resize(1280, 720);
+        setMouseTracking(true);
+        setFocusPolicy(Qt::StrongFocus);
+        setAttribute(Qt::WA_OpaquePaintEvent);
+    }
     // As a monitor of the other computer the window fills the screen and its picture already has that computer's
     // pointer in it: this computer's own pointer over it would be a second one. The remote desktop window keeps it.
-    if (display_) {
+    if (display_ && !relay_) {
         setCursor(Qt::BlankCursor);
     }
-    chrome_ = !display_ && ownsDecoration();
+    chrome_ = !relay_ && !display_ && ownsDecoration();
     host_.sin_family = AF_INET;
     host_.sin_port = htons(kHostPort);
     inet_pton(AF_INET, host.toLatin1().constData(), &host_.sin_addr);
@@ -167,15 +173,17 @@ DesktopViewer::DesktopViewer(Session* session, QString peerId, QString peerName,
     }
     // GNOME takes Super+Space for itself, so the window never sees it. When the layout
     // changes while this window is in front, the other computer switches too.
-    layoutWatch_ = new QProcess(this);
-    endWithNexus(layoutWatch_);
-    connect(layoutWatch_, &QProcess::readyReadStandardOutput, this, [this] {
-        layoutWatch_->readAllStandardOutput();
-        if (isActiveWindow() && nowMs() - lastSwitchMs_ > 300) {
-            sendLanguageSwitch();
-        }
-    });
-    layoutWatch_->start("gsettings", {"monitor", "org.gnome.desktop.input-sources", "mru-sources"});
+    if (!relay_) {
+        layoutWatch_ = new QProcess(this);
+        endWithNexus(layoutWatch_);
+        connect(layoutWatch_, &QProcess::readyReadStandardOutput, this, [this] {
+            layoutWatch_->readAllStandardOutput();
+            if (isActiveWindow() && nowMs() - lastSwitchMs_ > 300) {
+                sendLanguageSwitch();
+            }
+        });
+        layoutWatch_->start("gsettings", {"monitor", "org.gnome.desktop.input-sources", "mru-sources"});
+    }
     fpsStart_ = nowMs();
     // Input numbers start from the clock: a host remembers the last move of an earlier
     // viewer and ignores anything numbered lower.
@@ -614,6 +622,30 @@ void DesktopViewer::decodeLoop() {
                 failed = true;
                 break;
             }
+            if (relay_) {
+                std::function<void(const AVFrame*)> sink;
+                {
+                    std::lock_guard<std::mutex> guard(relaySinkLock_);
+                    sink = onDecoded_;
+                }
+                if (sink) {
+                    const AVFrame* source = frame;
+                    AVFrame* memory = nullptr;
+                    if (frame->hw_frames_ctx != nullptr) {
+                        memory = av_frame_alloc();
+                        if (memory == nullptr || av_hwframe_transfer_data(memory, frame, 0) < 0) {
+                            if (memory != nullptr) av_frame_free(&memory);
+                            continue;
+                        }
+                        source = memory;
+                    }
+                    relayWidth_.store(source->width);
+                    relayHeight_.store(source->height);
+                    sink(source);
+                    if (memory != nullptr) av_frame_free(&memory);
+                }
+                continue;
+            }
             {
                 std::lock_guard<std::mutex> guard(newest.lock);
                 if (newest.fresh) ++replaced;
@@ -827,6 +859,49 @@ void DesktopViewer::sendInput(DesktopKind kind, std::uint16_t x, std::uint16_t y
     packet.payload = std::move(payload);
     const Bytes bytes = protect(packet, key_).encode();
     ::sendto(socket_, bytes.data(), bytes.size(), 0, reinterpret_cast<const sockaddr*>(&host_), sizeof host_);
+}
+
+void DesktopViewer::askKeyframe() {
+    std::lock_guard<std::mutex> guard(lock_);
+    if (!accepted_ || !key_) {
+        return;
+    }
+    lastKeyframeAsk_ = 0;
+    requestKeyframe();
+}
+
+void DesktopViewer::relayMove(double x, double y) {
+    const int width = std::max(1, relayWidth_.load());
+    const int height = std::max(1, relayHeight_.load());
+    const auto px = static_cast<std::uint16_t>(std::clamp(x, 0.0, 1.0) * (width - 1));
+    const auto py = static_cast<std::uint16_t>(std::clamp(y, 0.0, 1.0) * (height - 1));
+    sendInput(DesktopKind::MouseMove, px, py, {});
+}
+
+void DesktopViewer::relayButton(int button, bool down, double x, double y) {
+    const int width = std::max(1, relayWidth_.load());
+    const int height = std::max(1, relayHeight_.load());
+    const auto px = static_cast<std::uint16_t>(std::clamp(x, 0.0, 1.0) * (width - 1));
+    const auto py = static_cast<std::uint16_t>(std::clamp(y, 0.0, 1.0) * (height - 1));
+    sendInput(DesktopKind::MouseButton, px, py, {static_cast<std::uint8_t>(std::clamp(button, 0, 255)), static_cast<std::uint8_t>(down ? 1 : 0)});
+}
+
+void DesktopViewer::relayScroll(double delta) {
+    if (std::abs(delta) < 0.01) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        if (naturalScroll_) delta = -delta;
+    }
+    const auto value = static_cast<std::uint16_t>(static_cast<std::int16_t>(std::clamp(delta, static_cast<double>(std::numeric_limits<std::int16_t>::min()), static_cast<double>(std::numeric_limits<std::int16_t>::max()))));
+    const auto px = static_cast<std::uint16_t>(std::max(1, relayWidth_.load()) / 2);
+    const auto py = static_cast<std::uint16_t>(std::max(1, relayHeight_.load()) / 2);
+    sendInput(DesktopKind::Scroll, px, py, {static_cast<std::uint8_t>(value >> 8), static_cast<std::uint8_t>(value)});
+}
+
+void DesktopViewer::relayKey(std::uint16_t mac, bool down, std::uint8_t modifiers) {
+    sendInput(DesktopKind::Key, 0, 0, {static_cast<std::uint8_t>(mac >> 8), static_cast<std::uint8_t>(mac), static_cast<std::uint8_t>(down ? 1 : 0), modifiers});
 }
 
 void DesktopViewer::mouseMoveEvent(QMouseEvent* event) {

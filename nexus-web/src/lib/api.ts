@@ -226,17 +226,34 @@ export async function fileDevices(): Promise<NexusDevice[]> {
   return result.devices;
 }
 
+export async function mediaDevices(): Promise<NexusDevice[]> {
+  const result = await request<{ devices: NexusDevice[] }>('/api/v1/media/devices');
+  return result.devices;
+}
+
+export async function screenDevices(): Promise<NexusDevice[]> {
+  const result = await request<{ devices: NexusDevice[] }>('/api/v1/screen/devices');
+  return result.devices;
+}
+
+export async function remoteDevices(): Promise<NexusDevice[]> {
+  const result = await request<{ devices: NexusDevice[] }>('/api/v1/remote/devices');
+  return result.devices;
+}
+
 export async function webBrowsers(): Promise<WebBrowserDevice[]> {
   const result = await request<{ browsers: WebBrowserDevice[] }>('/api/v1/browsers');
   return result.browsers;
 }
 
-/// Runs one of the app's allowed actions on the computer that serves the page.
-export async function deviceCommand(action: string, value?: number): Promise<void> {
+/// Runs one of the app's allowed actions on the computer that serves the page or on an online desktop target.
+export async function deviceCommand(action: string, value?: number, deviceId?: string): Promise<void> {
+  const body: Record<string, unknown> = value === undefined ? { action } : { action, value };
+  if (deviceId) body.deviceId = deviceId;
   await request<void>('/api/v1/device/command', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(value === undefined ? { action } : { action, value }),
+    body: JSON.stringify(body),
   });
 }
 
@@ -246,8 +263,9 @@ export async function deviceState(): Promise<DeviceState> {
 }
 
 /// Asks the native app for fresh volume and mute state; the answer arrives as a `device-state` event.
-export async function requestDeviceState(): Promise<void> {
-  await request<void>('/api/v1/device/state', { method: 'POST' });
+export async function requestDeviceState(deviceId?: string): Promise<void> {
+  const query = deviceId ? `?device=${encodeURIComponent(deviceId)}` : '';
+  await request<void>(`/api/v1/device/state${query}`, { method: 'POST' });
 }
 
 /// Continues a link or text on another device: a link opens there, text goes to its clipboard.

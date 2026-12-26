@@ -74,6 +74,10 @@ final class FeatureHub: ObservableObject {
     ]
 
     var deliver: ((String, UUID) -> Void)?
+    var localID: UUID?
+    var webMediaOpen: ((UUID, Bool, Bool) -> Void)?
+    var webMediaStop: ((UUID) -> Void)?
+    var onRemoteState: ((String) -> Void)?
     var devices: () -> [NearbyDevice] = { [] }
     var openStream: ((NearbyDevice) -> Bool)?
     var streamSamples: ((UInt64, Data) -> Void)?
@@ -283,7 +287,23 @@ final class FeatureHub: ObservableObject {
             } else {
                 trackpad.receive(input, from: id)
             }
+        case "camera":
+            guard permissions.allows(.remote, id),
+                  let data = json.data(using: .utf8),
+                  let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let kind = value["kind"] as? String else { break }
+            if kind == "web-open" {
+                let camera = (value["camera"] as? Bool) ?? false
+                let microphone = (value["microphone"] as? Bool) ?? false
+                if camera || microphone { webMediaOpen?(id, camera, microphone) }
+            } else if kind == "web-stop" {
+                webMediaStop?(id)
+            }
         case FeatureName.deviceControl, FeatureName.mediaControl:
+            if request?.kind == "state", id != localID {
+                onRemoteState?(json)
+                break
+            }
             control(json, kind: request?.kind, feature: feature, from: id, name: sender)
         case FeatureName.presence:
             presence.receive(json, from: id)

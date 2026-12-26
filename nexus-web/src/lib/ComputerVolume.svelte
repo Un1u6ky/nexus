@@ -6,6 +6,7 @@
 
   export let language: Language;
   export let deviceState: DeviceState | null;
+  export let device = '';
   export let disabled = false;
 
   let draft: number | null = null;
@@ -14,13 +15,21 @@
   let waiting = true;
   let mounted = false;
   let pending: ReturnType<typeof setTimeout> | undefined;
+  let refreshDevice = '';
   $: t = (key: MessageKey) => translate(language, key);
   $: level = draft ?? deviceState?.volume;
   $: if (deviceState?.volume == null || disabled) draft = null;
   $: if (deviceState) waiting = false;
+  $: if (mounted && device !== refreshDevice) {
+    refreshDevice = device;
+    waiting = true;
+    draft = null;
+    failed = false;
+    refresh();
+  }
 
   function refresh() {
-    if (!document.hidden) void requestDeviceState().catch(() => undefined);
+    if (!document.hidden) void requestDeviceState(device || undefined).catch(() => undefined);
   }
 
   onMount(() => {
@@ -44,7 +53,7 @@
     failed = false;
     sending = true;
     try {
-      await deviceCommand('set-volume', value);
+      await deviceCommand('set-volume', value, device || undefined);
       if (!mounted) return;
       // The host reads the output after the audio driver has applied the change.
       pending = setTimeout(() => {

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <netinet/in.h>
@@ -32,8 +33,20 @@ class DesktopViewer : public QWidget {
 
 public:
     // display: ask the host for a new monitor the size of `screen` (Virtual display) instead of its own screen.
-    DesktopViewer(Session* session, QString peerId, QString peerName, QString host, QWidget* parent = nullptr, bool display = false, QSize screen = {});
+    // relay: no window; decoded pictures go to the sink for Nexus Web instead of being painted here.
+    DesktopViewer(Session* session, QString peerId, QString peerName, QString host, QWidget* parent = nullptr, bool display = false, QSize screen = {}, bool relay = false);
     ~DesktopViewer() override;
+
+    void setRelaySink(std::function<void(const AVFrame*)> sink) {
+        std::lock_guard<std::mutex> guard(relaySinkLock_);
+        onDecoded_ = std::move(sink);
+    }
+    bool relay() const { return relay_; }
+    void relayMove(double x, double y);
+    void relayButton(int button, bool down, double x, double y);
+    void relayScroll(double delta);
+    void relayKey(std::uint16_t mac, bool down, std::uint8_t modifiers);
+    void askKeyframe();
 
 signals:
     void ended(QString message);
@@ -71,6 +84,11 @@ private:
 
     Session* session_;
     bool display_ = false;
+    bool relay_ = false;
+    std::mutex relaySinkLock_;
+    std::function<void(const AVFrame*)> onDecoded_;
+    std::atomic<int> relayWidth_{1920};
+    std::atomic<int> relayHeight_{1080};
     bool cursorOverridden_ = false;
     // On Wayland Nexus draws the window's title bar itself: the header above the picture moves the window, its
     // buttons minimize, maximize, and close it, and the edges resize it. Not as a monitor, and not full screen.

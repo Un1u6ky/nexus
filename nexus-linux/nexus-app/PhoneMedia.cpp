@@ -179,6 +179,50 @@ void PhoneMedia::stopAudio() {
     emit changed();
 }
 
+void PhoneMedia::receiveWeb(const QString& id, bool camera, bool microphone) {
+    if (!camera && !microphone) {
+        stopWeb(id);
+        return;
+    }
+    const Device* peer = session_->device(id);
+    if (peer == nullptr || peer->trust != 1 || !peer->online || peer->host.empty() || peer->port <= 0) {
+        return;
+    }
+    stopLocalCaptures();
+    resetReceiving();
+    if (camera && onCameraStarted) onCameraStarted();
+    cameraSelection_ = audioSelection_ = id;
+    cameraWanted_ = camera;
+    audioWanted_ = microphone;
+    host_ = peer->host.substr(0, peer->host.find(','));
+    port_ = peer->port;
+    notice.clear();
+    noticeFor.clear();
+    if (camera) {
+        cameraConnection = "Connecting";
+        cameraState = "Off";
+    }
+    if (microphone) {
+        audioConnection = "Connecting";
+        microphoneState = "Off";
+    }
+    reconcile();
+    emit changed();
+}
+
+void PhoneMedia::stopWeb(const QString& id) {
+    if (cameraSelection_ != id && audioSelection_ != id) return;
+    if (sendingCamera_ || sendingMicrophone_) return;
+    if (!cameraWanted_ && !audioWanted_ && cameraConnection == "Not connected" && audioConnection == "Not connected") return;
+    cameraWanted_ = false;
+    audioWanted_ = false;
+    host_.clear();
+    port_ = 0;
+    if (auto* core = session_->core()) nexus_media_stop(core->raw());
+    resetReceiving();
+    emit changed();
+}
+
 void PhoneMedia::reconcile() {
     Core* core = session_->core();
     if (core == nullptr) return;
@@ -266,6 +310,11 @@ QString PhoneMedia::sendingName() const {
 }
 
 void PhoneMedia::beginLocalCapture(const QString& id, unsigned flags, unsigned width, unsigned height, unsigned fps) {
+    if (webRelay && webRelay(id)) {
+        resetReceiving();
+        emit changed();
+        return;
+    }
     stopLocalCaptures();
     resetReceiving();
     const auto core = session_->sharedCore();

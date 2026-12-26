@@ -117,6 +117,12 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
             stale_ = false;
         }, Qt::QueuedConnection);
     };
+    media_->onCameraStarted = [this] {
+        stopped_.store(false);
+        stale_ = false;
+        lastFrameMs_ = monotonicMs();
+        ++generation_;
+    };
     media_->onCameraStopped = [this] {
         // Stopped from the phone or by a lost connection: the same as Stop here, until Start.
         stopped_.store(true);

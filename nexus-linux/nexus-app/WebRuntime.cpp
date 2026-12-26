@@ -2,8 +2,11 @@
 
 #include "Core.hpp"
 #include "DesktopPortal.hpp"
+#include "DesktopViewer.hpp"
+#include "MacKeys.hpp"
 #include "Session.hpp"
 #include "CameraDecoder.hpp"
+#include "Uuid.hpp"
 #include "nexus.h"
 
 #include <QDateTime>
@@ -21,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <string>
 #include <tuple>
 
@@ -119,6 +123,184 @@ int mouseButton(int button) {
     }
 }
 
+std::uint8_t relayModifiers(const QJsonArray& modifiers) {
+    std::uint8_t mask = 0;
+    for (const auto& entry : modifiers) {
+        const QString name = entry.toString().toLower();
+        if (name == "shift") mask |= mackeys::kShift;
+        else if (name == "control" || name == "ctrl") mask |= mackeys::kControl;
+        else if (name == "alt" || name == "option") mask |= mackeys::kOption;
+        else if (name == "cmd" || name == "command" || name == "meta") mask |= mackeys::kCommand;
+        else if (name == "caps" || name == "capslock") mask |= mackeys::kCaps;
+    }
+    return mask;
+}
+
+/// Browser text to a Mac key position (NXRD carries Mac key codes) and whether Shift is needed.
+std::optional<std::pair<std::uint16_t, bool>> relayTextKey(char32_t character) {
+    int evdev = 0;
+    bool shift = false;
+    if (character >= 'a' && character <= 'z') {
+        evdev = int(KEY_A + (character - 'a'));
+    } else if (character >= 'A' && character <= 'Z') {
+        evdev = int(KEY_A + (character - 'A'));
+        shift = true;
+    } else if (character >= '0' && character <= '9') {
+        static const int digits[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
+        evdev = digits[character - '0'];
+    } else {
+        auto cyrillic = [](char32_t c, bool& upper) -> int {
+            upper = false;
+            if (c >= 0x0410 && c <= 0x042F) {
+                upper = true;
+                c += 0x20;
+            }
+            switch (c) {
+            case 0x0439: return KEY_Q;
+            case 0x0446: return KEY_W;
+            case 0x0443: return KEY_E;
+            case 0x043A: return KEY_R;
+            case 0x0435: return KEY_T;
+            case 0x043D: return KEY_Y;
+            case 0x0433: return KEY_U;
+            case 0x0448: return KEY_I;
+            case 0x0449: return KEY_O;
+            case 0x0437: return KEY_P;
+            case 0x0445: return KEY_LEFTBRACE;
+            case 0x044A: return KEY_RIGHTBRACE;
+            case 0x0444: return KEY_A;
+            case 0x044B: return KEY_S;
+            case 0x0432: return KEY_D;
+            case 0x0430: return KEY_F;
+            case 0x043F: return KEY_G;
+            case 0x0440: return KEY_H;
+            case 0x043E: return KEY_J;
+            case 0x043B: return KEY_L;
+            case 0x0434: return KEY_K;
+            case 0x0436: return KEY_SEMICOLON;
+            case 0x044D: return KEY_APOSTROPHE;
+            case 0x044F: return KEY_Z;
+            case 0x0447: return KEY_X;
+            case 0x0441: return KEY_C;
+            case 0x043C: return KEY_V;
+            case 0x0438: return KEY_B;
+            case 0x0442: return KEY_N;
+            case 0x044C: return KEY_M;
+            case 0x0431: return KEY_COMMA;
+            case 0x044E: return KEY_DOT;
+            case 0x0451: return KEY_GRAVE;
+            default: return 0;
+            }
+        };
+        bool upper = false;
+        switch (character) {
+        case '!': evdev = KEY_1; shift = true; break;
+        case '@': evdev = KEY_2; shift = true; break;
+        case '#': evdev = KEY_3; shift = true; break;
+        case '$': evdev = KEY_4; shift = true; break;
+        case '%': evdev = KEY_5; shift = true; break;
+        case '^': evdev = KEY_6; shift = true; break;
+        case '&': evdev = KEY_7; shift = true; break;
+        case '*': evdev = KEY_8; shift = true; break;
+        case '(': evdev = KEY_9; shift = true; break;
+        case ')': evdev = KEY_0; shift = true; break;
+        case '-': evdev = KEY_MINUS; break;
+        case '_': evdev = KEY_MINUS; shift = true; break;
+        case '=': evdev = KEY_EQUAL; break;
+        case '+': evdev = KEY_EQUAL; shift = true; break;
+        case '[': evdev = KEY_LEFTBRACE; break;
+        case '{': evdev = KEY_LEFTBRACE; shift = true; break;
+        case ']': evdev = KEY_RIGHTBRACE; break;
+        case '}': evdev = KEY_RIGHTBRACE; shift = true; break;
+        case '\\': evdev = KEY_BACKSLASH; break;
+        case '|': evdev = KEY_BACKSLASH; shift = true; break;
+        case ';': evdev = KEY_SEMICOLON; break;
+        case ':': evdev = KEY_SEMICOLON; shift = true; break;
+        case '\'': evdev = KEY_APOSTROPHE; break;
+        case '"': evdev = KEY_APOSTROPHE; shift = true; break;
+        case ',': evdev = KEY_COMMA; break;
+        case '<': evdev = KEY_COMMA; shift = true; break;
+        case '.': evdev = KEY_DOT; break;
+        case '>': evdev = KEY_DOT; shift = true; break;
+        case '/': evdev = KEY_SLASH; break;
+        case '?': evdev = KEY_SLASH; shift = true; break;
+        case '`': evdev = KEY_GRAVE; break;
+        case '~': evdev = KEY_GRAVE; shift = true; break;
+        case ' ': evdev = KEY_SPACE; break;
+        case '\n':
+        case '\r': evdev = KEY_ENTER; break;
+        case '\t': evdev = KEY_TAB; break;
+        default:
+            evdev = cyrillic(character, upper);
+            shift = upper;
+            break;
+        }
+    }
+    if (evdev == 0) {
+        return std::nullopt;
+    }
+    const auto mac = mackeys::fromEvdev(static_cast<std::uint16_t>(evdev));
+    if (!mac) {
+        return std::nullopt;
+    }
+    return std::make_pair(*mac, shift);
+}
+
+}  // namespace
+
+struct RemoteScreen {
+    QString device;
+    DesktopViewer* viewer = nullptr;
+    std::shared_ptr<Core> core;
+    std::mutex encoderLock;
+    HevcEncoder encoder;
+    std::atomic<bool> stopping{false};
+    std::atomic<bool> keyframeWanted{true};
+    bool screen = false;
+    bool inputActive = false;
+    int width = 1920;
+    int height = 1080;
+    int fps = 60;
+    double pointerX = 0.5;
+    double pointerY = 0.5;
+    std::set<int> heldButtons;
+    std::set<std::uint16_t> heldKeys;
+    std::int64_t lastInputMs = 0;
+    bool reported = false;
+};
+
+void encodeRemoteFrame(const std::shared_ptr<RemoteScreen>& session, const AVFrame* source) {
+    if (session->stopping.load() || !session->screen || source == nullptr) {
+        return;
+    }
+    bool keyframe = session->keyframeWanted.exchange(false);
+    std::lock_guard<std::mutex> guard(session->encoderLock);
+    if (session->stopping.load() || !session->screen) {
+        return;
+    }
+    const int width = session->width;
+    const int height = session->height;
+    const int fps = session->fps;
+    if (!session->encoder.isOpen() || !session->encoder.h264() || session->encoder.width() != width || session->encoder.height() != height) {
+        if (!session->encoder.open(width, height, fps, true)) {
+            if (session->core) {
+                session->core->webReportError("core", "No H.264 encoder could start.");
+            }
+            return;
+        }
+        keyframe = true;
+    }
+    const auto units = session->encoder.encodeFrame(source, keyframe);
+    if (units.empty()) {
+        return;
+    }
+    const std::uint64_t micros = static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch()) * 1000;
+    for (const auto& unit : units) {
+        if (unit.empty()) continue;
+        if (session->core) {
+            session->core->webScreenFrame(unit.data(), unit.size(), micros, h264HasKeyframe(unit), static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height), static_cast<std::uint16_t>(fps));
+        }
+    }
 }
 
 WebRuntime::WebRuntime(Session* session, MicrophonePush pushMicrophone, MicrophoneReset resetMicrophone,
@@ -151,6 +333,26 @@ void WebRuntime::stopAll() {
         return;
     }
     closing_ = true;
+    {
+        std::lock_guard<std::mutex> guard(mediaRelayLock_);
+        if (!mediaRelayTarget_.isEmpty()) {
+            session_->sendFeature(mediaRelayTarget_, "{\"feature\":\"camera\",\"kind\":\"web-stop\"}");
+            if (mediaRelaySending_) {
+                if (auto* core = session_->core()) {
+                    nexus_media_stop(core->raw());
+                }
+                mediaRelaySending_ = false;
+            }
+            mediaRelayTarget_.clear();
+            mediaRelayCamera_ = mediaRelayMicrophone_ = false;
+        }
+    }
+    stopAllRemoteScreens();
+    {
+        std::vector<QString> all;
+        for (const auto& [id, remote] : remote_) all.push_back(id);
+        for (const auto& id : all) stopRemoteSession(id);
+    }
     stopScreen();
     stopInput();
     if (soundActive_) {
@@ -170,7 +372,15 @@ void WebRuntime::screenEvent(const QString& json) {
         return;
     }
     const auto value = QJsonDocument::fromJson(json.toUtf8()).object();
+    const QString device = value.value("device").toString();
+    if (!device.isEmpty() && device != session_->localId()) {
+        remoteScreenEvent(device, value);
+        return;
+    }
     const QString action = value.value("action").toString();
+    if (action == "stop") {
+        stopAllRemoteScreens();
+    }
     if (action == "start") {
         int width = value.value("width").toInt(1920);
         int height = value.value("height").toInt(1080);
@@ -372,6 +582,34 @@ void WebRuntime::inputEvent(const QString& json) {
     }
     const auto value = QJsonDocument::fromJson(json.toUtf8()).object();
     const QString kind = value.value("kind").toString();
+    const QString device = value.value("device").toString();
+    if (!device.isEmpty() && device != session_->localId()) {
+        remoteInputEvent(device, value);
+        return;
+    }
+    if (kind == "control") {
+        const QString action = value.value("action").toString();
+        if (action == "release" || action == "stop") {
+            const auto keys = [this] {
+                std::vector<QString> list;
+                for (const auto& [id, session] : remote_) {
+                    if (session->inputActive) list.push_back(id);
+                }
+                return list;
+            }();
+            for (const auto& id : keys) {
+                const auto found = remote_.find(id);
+                if (found == remote_.end()) continue;
+                releaseRemoteInput(found->second);
+                if (action == "stop") {
+                    found->second->inputActive = false;
+                    if (!found->second->screen) {
+                        stopRemoteSession(id);
+                    }
+                }
+            }
+        }
+    }
     if (kind == "control") {
         const QString action = value.value("action").toString();
         if (action == "start") {
@@ -510,6 +748,267 @@ void WebRuntime::portalClosed() {
     }
 }
 
+// ---------- Remote screen and input of another PC ----------
+
+std::shared_ptr<RemoteScreen> WebRuntime::ensureRemoteSession(const QString& device, bool display, int width, int height) {
+    const auto existing = remote_.find(device);
+    if (existing != remote_.end()) {
+        return existing->second;
+    }
+    const Device* peer = session_->device(device);
+    if (peer == nullptr || peer->trust != 1 || !peer->online || peer->host.empty() || peer->port <= 0) {
+        return nullptr;
+    }
+    QString host = QString::fromStdString(peer->host);
+    const int comma = host.indexOf(',');
+    if (comma >= 0) host = host.left(comma);
+    host = host.trimmed();
+    if (host.isEmpty()) {
+        return nullptr;
+    }
+    auto created = std::make_shared<RemoteScreen>();
+    created->device = device;
+    created->core = session_->sharedCore();
+    if (display) {
+        created->width = width;
+        created->height = height;
+    }
+    auto* viewer = new DesktopViewer(session_, device, QString::fromStdString(peer->name), host, nullptr, display, display ? QSize(width, height) : QSize(), true);
+    created->viewer = viewer;
+    std::weak_ptr<RemoteScreen> weak = created;
+    viewer->setRelaySink([weak](const AVFrame* frame) {
+        if (auto locked = weak.lock()) {
+            encodeRemoteFrame(locked, frame);
+        }
+    });
+    connect(viewer, &DesktopViewer::ended, this, [this, device](const QString& message) {
+        const auto found = remote_.find(device);
+        if (found == remote_.end()) {
+            return;
+        }
+        auto session = found->second;
+        remote_.erase(found);
+        session->stopping.store(true);
+        session->screen = false;
+        session->inputActive = false;
+        if (!closing_ && !session->reported) {
+            session->reported = true;
+            if (auto core = session->core) {
+                core->webReportError(message.contains("declined", Qt::CaseInsensitive) ? "permission" : "session", message.toStdString());
+            }
+        }
+        if (session->viewer != nullptr) {
+            session->viewer->close();
+            session->viewer->deleteLater();
+            session->viewer = nullptr;
+        }
+    }, Qt::QueuedConnection);
+    remote_[device] = created;
+    return created;
+}
+
+void WebRuntime::stopRemoteSession(const QString& device) {
+    const auto found = remote_.find(device);
+    if (found == remote_.end()) {
+        return;
+    }
+    auto session = found->second;
+    remote_.erase(found);
+    session->reported = true;
+    session->stopping.store(true);
+    session->screen = false;
+    session->inputActive = false;
+    if (session->viewer != nullptr) {
+        disconnect(session->viewer, nullptr, this, nullptr);
+        session->viewer->close();
+        session->viewer->deleteLater();
+        session->viewer = nullptr;
+    }
+}
+
+void WebRuntime::stopAllRemoteScreens() {
+    std::vector<QString> ids;
+    for (const auto& [id, session] : remote_) {
+        if (session->screen) ids.push_back(id);
+    }
+    for (const auto& id : ids) {
+        const auto found = remote_.find(id);
+        if (found == remote_.end()) continue;
+        auto session = found->second;
+        session->screen = false;
+        {
+            std::lock_guard<std::mutex> guard(session->encoderLock);
+            session->encoder.close();
+        }
+        if (!session->inputActive) {
+            stopRemoteSession(id);
+        }
+    }
+}
+
+void WebRuntime::remoteScreenEvent(const QString& device, const QJsonObject& value) {
+    const QString action = value.value("action").toString();
+    if (action == "start") {
+        const bool virtualDisplay = value.value("virtual").toBool(false);
+        const int width = std::max(640, std::min(3840, value.value("width").toInt(1920))) & ~1;
+        const int height = std::max(360, std::min(2160, value.value("height").toInt(1080))) & ~1;
+        const int fps = std::clamp(value.value("fps").toInt(60), 1, 120);
+        auto session = ensureRemoteSession(device, virtualDisplay, width, height);
+        if (!session) {
+            if (auto core = session_->core()) {
+                core->webReportError("device_offline", "That computer is not on this network.");
+            }
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> guard(session->encoderLock);
+            session->screen = true;
+            session->width = width;
+            session->height = height;
+            session->fps = fps;
+        }
+        session->keyframeWanted.store(true);
+        if (session->viewer != nullptr) {
+            session->viewer->askKeyframe();
+        }
+    } else if (action == "stop") {
+        const auto found = remote_.find(device);
+        if (found == remote_.end()) return;
+        auto session = found->second;
+        session->screen = false;
+        {
+            std::lock_guard<std::mutex> guard(session->encoderLock);
+            session->encoder.close();
+        }
+        if (!session->inputActive) {
+            stopRemoteSession(device);
+        }
+    } else if (action == "keyframe" || action == "refresh") {
+        const auto found = remote_.find(device);
+        if (found == remote_.end()) return;
+        found->second->keyframeWanted.store(true);
+        if (found->second->viewer != nullptr) {
+            found->second->viewer->askKeyframe();
+        }
+    } else if (action == "quality") {
+        const auto found = remote_.find(device);
+        if (found == remote_.end() || !found->second->screen) return;
+        auto session = found->second;
+        const int width = std::max(640, std::min(3840, value.value("width").toInt(session->width))) & ~1;
+        const int height = std::max(360, std::min(2160, value.value("height").toInt(session->height))) & ~1;
+        const int fps = std::clamp(value.value("fps").toInt(session->fps), 1, 120);
+        {
+            std::lock_guard<std::mutex> guard(session->encoderLock);
+            session->width = width;
+            session->height = height;
+            session->fps = fps;
+        }
+        session->keyframeWanted.store(true);
+        if (session->viewer != nullptr) {
+            session->viewer->askKeyframe();
+        }
+    }
+}
+
+void WebRuntime::remoteInputEvent(const QString& device, const QJsonObject& value) {
+    const QString kind = value.value("kind").toString();
+    if (kind == "control") {
+        const QString action = value.value("action").toString();
+        if (action == "start") {
+            auto session = ensureRemoteSession(device, false, 0, 0);
+            if (!session) {
+                if (auto core = session_->core()) {
+                    core->webReportError("device_offline", "That computer is not on this network.");
+                }
+                return;
+            }
+            session->inputActive = true;
+            session->lastInputMs = nowMs();
+            return;
+        }
+        const auto found = remote_.find(device);
+        if (found == remote_.end()) {
+            return;
+        }
+        auto session = found->second;
+        if (action == "release") {
+            releaseRemoteInput(session);
+            session->lastInputMs = nowMs();
+        } else if (action == "stop") {
+            releaseRemoteInput(session);
+            session->inputActive = false;
+            if (!session->screen) {
+                stopRemoteSession(device);
+            }
+        }
+        return;
+    }
+    const auto found = remote_.find(device);
+    if (found == remote_.end()) {
+        return;
+    }
+    auto session = found->second;
+    if (!session->inputActive || session->viewer == nullptr) {
+        return;
+    }
+    const auto viewer = session->viewer;
+    if (kind == "pointer") {
+        const QString action = value.value("action").toString();
+        const double x = std::clamp(value.contains("x") ? value.value("x").toDouble(session->pointerX) : session->pointerX, 0.0, 1.0);
+        const double y = std::clamp(value.contains("y") ? value.value("y").toDouble(session->pointerY) : session->pointerY, 0.0, 1.0);
+        if (action == "move") {
+            session->pointerX = x;
+            session->pointerY = y;
+            viewer->relayMove(x, y);
+        } else if (action == "button") {
+            const int button = std::clamp(value.value("button").toInt(0), 0, 4);
+            const bool pressed = value.value("pressed").toBool(false);
+            if (pressed) session->heldButtons.insert(button);
+            else session->heldButtons.erase(button);
+            session->pointerX = x;
+            session->pointerY = y;
+            viewer->relayButton(button, pressed, x, y);
+        } else if (action == "wheel") {
+            viewer->relayScroll(value.value("delta").toDouble() * 10.0);
+        }
+    } else if (kind == "key") {
+        const QString action = value.value("action").toString();
+        if (action == "text") {
+            const QString text = value.value("text").toString();
+            for (const auto codepoint : text.toUcs4()) {
+                const auto key = relayTextKey(codepoint);
+                if (!key) continue;
+                viewer->relayKey(key->first, true, key->second ? mackeys::kShift : std::uint8_t(0));
+                viewer->relayKey(key->first, false, 0);
+            }
+        } else if (action == "down" || action == "up") {
+            const int evdev = keyCode(value.value("code").toString());
+            if (evdev == 0) return;
+            const auto mac = mackeys::fromEvdev(static_cast<std::uint16_t>(evdev));
+            if (!mac) return;
+            const bool down = action == "down";
+            if (down) session->heldKeys.insert(*mac);
+            else session->heldKeys.erase(*mac);
+            viewer->relayKey(*mac, down, relayModifiers(value.value("modifiers").toArray()));
+        }
+    }
+    session->lastInputMs = nowMs();
+}
+
+void WebRuntime::releaseRemoteInput(const std::shared_ptr<RemoteScreen>& session) {
+    if (!session || session->viewer == nullptr) {
+        return;
+    }
+    for (const int button : session->heldButtons) {
+        session->viewer->relayButton(button, false, session->pointerX, session->pointerY);
+    }
+    session->heldButtons.clear();
+    for (const std::uint16_t key : session->heldKeys) {
+        session->viewer->relayKey(key, false, 0);
+    }
+    session->heldKeys.clear();
+}
+
 // ---------- Media ----------
 
 void WebRuntime::mediaEvent(const QString& json) {
@@ -519,6 +1018,54 @@ void WebRuntime::mediaEvent(const QString& json) {
     const auto value = QJsonDocument::fromJson(json.toUtf8()).object();
     const bool camera = value.value("camera").toBool(false);
     const bool microphone = value.value("microphone").toBool(false);
+    {
+        std::lock_guard<std::mutex> guard(mediaRelayLock_);
+        const QString requested = value.value("device").toString();
+        const QString target = requested == session_->localId() ? QString() : requested;
+        if (target != mediaRelayTarget_) {
+            if (!mediaRelayTarget_.isEmpty()) {
+                session_->sendFeature(mediaRelayTarget_, "{\"feature\":\"camera\",\"kind\":\"web-stop\"}");
+            }
+            if (mediaRelaySending_) {
+                if (auto* core = session_->core()) {
+                    nexus_media_stop(core->raw());
+                }
+                mediaRelaySending_ = false;
+            }
+            mediaRelayTarget_ = target;
+        }
+        if (!mediaRelayTarget_.isEmpty()) {
+            if (camera_) {
+                camera_->reset();
+                camera_.reset();
+            }
+            cameraActive_ = false;
+            if (microphoneActive_ && resetMicrophone_) {
+                resetMicrophone_();
+            }
+            microphoneActive_ = false;
+            if (camera || microphone) {
+                mediaRelayCamera_ = camera;
+                mediaRelayMicrophone_ = microphone;
+                const QJsonObject payload{{"feature", "camera"}, {"kind", "web-open"}, {"camera", camera}, {"microphone", microphone}};
+                session_->sendFeature(mediaRelayTarget_, QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+            } else {
+                session_->sendFeature(mediaRelayTarget_, "{\"feature\":\"camera\",\"kind\":\"web-stop\"}");
+                mediaRelayCamera_ = false;
+                mediaRelayMicrophone_ = false;
+                if (mediaRelaySending_) {
+                    if (auto* core = session_->core()) {
+                        nexus_media_stop(core->raw());
+                    }
+                    mediaRelaySending_ = false;
+                }
+                mediaRelayTarget_.clear();
+            }
+            return;
+        }
+        mediaRelayCamera_ = false;
+        mediaRelayMicrophone_ = false;
+    }
     if (camera && !camera_) {
         camera_ = std::make_unique<CameraDecoder>();
     } else if (!camera && camera_) {
@@ -533,10 +1080,54 @@ void WebRuntime::mediaEvent(const QString& json) {
 }
 
 void WebRuntime::webMediaNotice(const NexusMediaC& event) {
-    if (event.kind == NEXUS_MEDIA_VIDEO && cameraActive_ && camera_ && event.bytes != nullptr && event.len > 0) {
-        camera_->push(event.bytes, event.len, (event.flags & 1) != 0, event.timestamp_us);
-    } else if (event.kind == NEXUS_MEDIA_AUDIO && microphoneActive_ && event.bytes != nullptr && event.len >= 2) {
-        if (pushMicrophone_) {
+    auto core = session_->sharedCore();
+    if (event.kind == NEXUS_MEDIA_OPENED) {
+        std::lock_guard<std::mutex> guard(mediaRelayLock_);
+        if (!mediaRelayTarget_.isEmpty() && event.len == 16 && event.bytes != nullptr
+            && (mediaRelayCamera_ || mediaRelayMicrophone_)) {
+            const QString id = QString::fromStdString(formatUuid(event.bytes));
+            if (id == mediaRelayTarget_) {
+                mediaRelaySending_ = true;
+                if (core) {
+                    const NexusResult result = nexus_media_ready(core->raw(),
+                        mediaRelayCamera_ ? 1920 : 0, mediaRelayCamera_ ? 1080 : 0, mediaRelayCamera_ ? 30 : 0,
+                        mediaRelayMicrophone_ ? 48000u : 0, mediaRelayMicrophone_ ? 1 : 0);
+                    if (result.message) nexus_string_free(result.message);
+                }
+            }
+        }
+        return;
+    }
+    if (event.kind == NEXUS_MEDIA_STOPPED) {
+        std::lock_guard<std::mutex> guard(mediaRelayLock_);
+        mediaRelaySending_ = false;
+        return;
+    }
+    bool relay = false;
+    {
+        std::lock_guard<std::mutex> guard(mediaRelayLock_);
+        relay = mediaRelaySending_;
+    }
+    if (event.kind == NEXUS_MEDIA_VIDEO) {
+        if (relay) {
+            if (core && event.bytes != nullptr && event.len > 0) {
+                const NexusResult result = nexus_media_send(core->raw(), 1, static_cast<std::uint16_t>(event.flags & 1), event.timestamp_us, event.bytes, event.len);
+                if (result.message) nexus_string_free(result.message);
+            }
+            return;
+        }
+        if (cameraActive_ && camera_ && event.bytes != nullptr && event.len > 0) {
+            camera_->push(event.bytes, event.len, (event.flags & 1) != 0, event.timestamp_us);
+        }
+    } else if (event.kind == NEXUS_MEDIA_AUDIO) {
+        if (relay) {
+            if (core && event.bytes != nullptr && event.len > 0) {
+                const NexusResult result = nexus_media_send(core->raw(), 0, 0, event.timestamp_us, event.bytes, event.len);
+                if (result.message) nexus_string_free(result.message);
+            }
+            return;
+        }
+        if (microphoneActive_ && event.bytes != nullptr && event.len >= 2 && pushMicrophone_) {
             pushMicrophone_(reinterpret_cast<const std::int16_t*>(event.bytes), event.len / 2);
         }
     }

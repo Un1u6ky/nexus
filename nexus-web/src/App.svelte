@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ApiError, currentSession, disconnect, openSession, publicInfo, type ClipboardImageEvent, type ClipboardTextEvent, type CommandEvent, type DeviceState, type DeviceStateEvent, type HandoffEvent, type PublicInfo, type RemoteTab, type Section, type SessionState, type ShareTab, type SharedFileEvent, type TransferEvent } from './lib/api';
+  import { ApiError, currentSession, disconnect, openSession, publicInfo, type ClipboardImageEvent, type ClipboardTextEvent, type CommandEvent, type DeviceState, type DeviceStateEvent, type HandoffEvent, type PublicInfo, type Section, type SessionState, type ShareTab, type SharedFileEvent, type TransferEvent } from './lib/api';
   import { systemLanguage, translate, type Language, type MessageKey } from './lib/i18n';
   import { bootstrapUrlsKey, credentialKey, handoffHistoryKey, languageKey, read, remove, serverUrlsKey, themeKey, transfersKey, write } from './lib/storage';
   import type { Theme } from './lib/theme';
@@ -34,7 +34,6 @@
   let state: SessionState | null = null;
   let section: Section = 'devices';
   let shareTab: ShareTab = 'files';
-  let remoteTab: RemoteTab = 'touchpad';
   let clipboardEvents: ClipboardTextEvent[] = [];
   let clipboardImages: ClipboardImageEvent[] = [];
   let fileEvents: SharedFileEvent[] = [];
@@ -454,7 +453,7 @@
         {:else if section === 'screen'}
           <Screen {language} canControl={state.permissions.remoteInput} />
         {:else if section === 'remote'}
-          <RemoteArea {language} bind:tab={remoteTab} permissions={state.permissions} platform={state.host.platform} {deviceState} />
+          <RemoteArea {language} permissions={state.permissions} platform={state.host.platform} {deviceState} />
         {:else}
           <Settings {language} {languagePreference} {theme} {state} {info} installAvailable={!!installPrompt} {installing} {pwaReady} {standalone} {storagePersistent} onLanguage={changeLanguage} onTheme={changeTheme} onInstall={install} onDisconnect={disconnectHere} />
         {/if}

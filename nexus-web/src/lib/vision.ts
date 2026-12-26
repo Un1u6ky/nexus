@@ -51,6 +51,8 @@ export function errorKey(code: string | undefined): MessageKey {
       return 'screenNoAccessibility';
     case 'no_screen_recording':
       return 'screenNoScreenRecording';
+    case 'device_offline':
+      return 'deviceOffline';
     case 'video':
       return 'screenVideoUnsupported';
     default:

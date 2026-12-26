@@ -2,7 +2,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   // The server permits scripts from this origin only, including audio worklets.
   import workletUrl from '../audio-worklet.js?url&no-inline';
-  import type { DeviceState } from './api';
+  import { mediaDevices, type DeviceState, type NexusDevice } from './api';
   import ComputerVolume from './ComputerVolume.svelte';
   import Icon from './Icon.svelte';
   import { translate, type Language, type MessageKey } from './i18n';
@@ -14,6 +14,12 @@
   const mobile = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
   $: t = (key: MessageKey, values: Record<string, string> = {}) => translate(language, key, values);
+  let devices: NexusDevice[] = [];
+  let selectedDevice = '';
+  $: deviceLabel = (device: NexusDevice) => {
+    if (device.host) return `${device.name} · ${t('thisComputer')}`;
+    return device.name;
+  };
 
   // ---------- Browser → computer ----------
   let mediaSocket: WebSocket | null = null;
@@ -68,6 +74,10 @@
     window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onVisibility);
     void checkCameraSupport();
+    void mediaDevices().then((list) => {
+      devices = list;
+      if (!list.some((device) => device.deviceId === selectedDevice)) selectedDevice = list[0]?.deviceId ?? '';
+    }).catch(() => { /* the start request reports the same error */ });
   });
 
   // ---------- Media WebSocket ----------
@@ -145,11 +155,10 @@
         if (pendingStart) {
           const pending = pendingStart;
           pendingStart = null;
-          pending.reject(reason === 'media_busy' ? 'media_busy' : 'core');
+          pending.reject(reason === 'media_busy' || reason === 'device_offline' ? reason : 'core');
         }
         if (capturing || captureBusy || captureStream) {
-          if (reason === 'media_busy') captureError = 'media_busy';
-          else if (reason === 'permission') captureError = 'permission';
+          if (reason === 'media_busy' || reason === 'device_offline' || reason === 'permission') captureError = reason;
           void stopCapture(false);
         }
         if (listening && message.source !== 'camera') {
@@ -189,7 +198,7 @@
     const response = new Promise<void>((resolve, reject) => {
       pendingStart = { resolve, reject };
     });
-    ws.send(JSON.stringify({ type: 'media', action: 'start', camera, microphone, width, height }));
+    ws.send(JSON.stringify({ type: 'media', action: 'start', camera, microphone, width, height, ...(selectedDevice ? { device: selectedDevice } : {}) }));
     const timer = setTimeout(() => pendingStart?.reject('core'), 4000);
     try {
       await response;
@@ -846,6 +855,14 @@
     </div>
     {#if !window.isSecureContext}
       <p class="warning">{t('mediaSecureRequired')}</p>
+    {/if}
+    {#if devices.length > 0}
+      <label class="setting-row">
+        <span>{t('sendTo')}</span>
+        <select bind:value={selectedDevice} disabled={capturing || captureBusy || captureCamera || captureMicrophone}>
+          {#each devices as device}<option value={device.deviceId}>{deviceLabel(device)}</option>{/each}
+        </select>
+      </label>
     {/if}
     <div class="media-capture-grid" class:both={captureCamera && captureMicrophone}>
       <div class="media-preview-box" hidden={!captureCamera}>
