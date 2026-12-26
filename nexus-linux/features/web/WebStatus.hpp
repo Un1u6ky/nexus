@@ -14,7 +14,6 @@ struct WebPermissions {
     bool screen = false;
     bool remoteInput = false;
     bool media = false;
-    bool notifications = false;
     bool deviceControl = false;
 };
 

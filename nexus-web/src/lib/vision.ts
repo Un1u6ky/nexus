@@ -1,5 +1,13 @@
 import type { MessageKey } from './i18n';
 
+/// object-fit: contain centers the image inside the canvas. Exclude its black bars from input.
+export function screenPoint(box: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>, width: number, height: number, clientX: number, clientY: number) {
+  const scale = Math.min(box.width / width, box.height / height);
+  const x = (clientX - box.left - box.width / 2) / (width * scale) + 0.5;
+  const y = (clientY - box.top - box.height / 2) / (height * scale) + 0.5;
+  return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)), inside: x >= 0 && x <= 1 && y >= 0 && y <= 1 };
+}
+
 /// Maps a server or browser error code to the localized message and what to do.
 export function errorKey(code: string | undefined): MessageKey {
   switch (code) {
@@ -23,6 +31,14 @@ export function errorKey(code: string | undefined): MessageKey {
       return 'errorCameraPermission';
     case 'microphone_permission':
       return 'errorMicrophonePermission';
+    case 'microphone_ended':
+      return 'microphoneEnded';
+    case 'screen_disconnected':
+      return 'screenDisconnected';
+    case 'screen_permission':
+      return 'screenPermission';
+    case 'input_permission':
+      return 'screenNoControlPermission';
     case 'no_device':
       return 'errorNoDevice';
     case 'device_busy':

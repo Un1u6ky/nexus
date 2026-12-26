@@ -1077,7 +1077,7 @@ final class AppModel: ObservableObject {
         }, failed: { [weak self, weak client] message in
             Task { @MainActor in
                 self?.webSoundOn = false
-                try? client?.webReportError(code: "no_screen_recording", message: message)
+                try? client?.webReportError(code: "sound_recording", message: message)
                 self?.statusMessage = message
             }
         })
@@ -1099,11 +1099,7 @@ final class AppModel: ObservableObject {
             try? client?.webReportError(code: code, message: message)
         }
         client.webSetPolicy { [webAccess] kind, id in
-            switch kind {
-            case 1: return webAccess.allowsClipboard(id)
-            case 2: return webAccess.allowsNotifications(id)
-            default: return true
-            }
+            kind == 1 ? webAccess.allowsClipboard(id) : true
         }
         features.devices = { [weak self] in self?.devices ?? [] }
         features.deliver = { [weak self, weak client] json, id in

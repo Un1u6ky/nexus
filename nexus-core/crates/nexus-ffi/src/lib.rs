@@ -277,14 +277,7 @@ impl BridgeHub {
     /// The app's media queue drops stale frames when it is full, as it always did; start and stop
     /// notices wait instead, so the state is never lost.
     fn publish_media(&self, notice: MediaNotice) {
-        self.publish_media_app(notice.clone());
-        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        {
-            let web = self.web.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            if let Some(sink) = web {
-                sink.publish_media(&notice);
-            }
-        }
+        self.publish_media_app(notice);
     }
 }
 

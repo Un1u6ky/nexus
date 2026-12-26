@@ -14,8 +14,6 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use axum_server::tls_rustls::RustlsConfig;
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
 use futures_util::{stream, StreamExt};
 use include_dir::{include_dir, Dir};
 use qrcode::render::svg;
@@ -52,8 +50,6 @@ pub const MAX_WEB_CLIPBOARD: usize = 1_000_000;
 const MAX_WEB_UPLOAD: u64 = 8_000_000_000;
 /// How many received files stay offered for download in one server run.
 const MAX_RECEIVED_OFFERS: usize = 100;
-/// The longest notification JSON a browser is given; the app's envelope is far shorter.
-const MAX_WEB_NOTIFICATION: usize = 16 * 1024;
 /// The largest clipboard image a browser may send or fetch.
 const MAX_WEB_IMAGE: usize = 20_000_000;
 /// How many clipboard images stay kept for the browser in one server run.
@@ -95,12 +91,6 @@ enum ServerEvent {
     TransferCancelled {
         transfer_id: Uuid,
     },
-    /// A feature message from a device as it arrived; the browser reads the JSON itself.
-    Notification {
-        target: Option<Uuid>,
-        device_id: Uuid,
-        json: String,
-    },
     /// A file sent to a browser device from this computer or another browser.
     BrowserFile {
         target: Uuid,
@@ -135,30 +125,6 @@ enum ServerEvent {
         id: Uuid,
         bytes: u64,
     },
-    /// The phone's microphone format is known.
-    MediaReady {
-        sample_rate: u32,
-        channels: u32,
-    },
-    /// One block of the phone's microphone, Int16 PCM, base64.
-    MediaAudio {
-        timestamp_us: u64,
-        sample_rate: u32,
-        channels: u32,
-        data: String,
-    },
-    MediaStopped,
-    /// The decoder setup for the camera picture: the codec string and the avcC description, both base64 for the description.
-    MediaVideoConfig {
-        codec: String,
-        description: String,
-    },
-    /// One H.264 access unit as AVCC, base64.
-    MediaVideo {
-        timestamp_us: u64,
-        keyframe: bool,
-        data: String,
-    },
 }
 
 /// A handle the desktop core uses to pass its events into the open browser sessions.
@@ -186,11 +152,10 @@ impl WebEventSink {
             }
             _ => {}
         }
-        // The desktop app owns per-device clipboard and notification permissions; its policy gates the bridge.
+        // The desktop app owns per-device clipboard permission and its global switch; the policy gates the bridge.
         match event {
             NexusEvent::ClipboardReceived { device_id, .. } if !self.state.allows(WebPolicyKind::Clipboard, *device_id) => return,
             NexusEvent::ClipboardImageReceived { device_id, .. } if !self.state.allows(WebPolicyKind::Clipboard, *device_id) => return,
-            NexusEvent::FeatureReceived { device_id, feature, .. } if feature == "notifications" && !self.state.allows(WebPolicyKind::Notifications, *device_id) => return,
             _ => {}
         }
         // The app reads and removes the image file; a hard link keeps a copy for the browser.
@@ -246,52 +211,6 @@ impl WebEventSink {
         let _ = self.state.events.send(ServerEvent::ClipboardImage { target: None, device_id, id, bytes });
     }
 
-    /// Passes the phone microphone and camera to browsers. The sound stream stays out: it belongs
-    /// to the phone it was opened for.
-    pub fn publish_media(&self, notice: &nexus_core::MediaNotice) {
-        let message = match notice {
-            nexus_core::MediaNotice::Ready { sample_rate, channels, .. } => {
-                *self.state.media_format.lock().unwrap_or_else(PoisonError::into_inner) = (*sample_rate, *channels);
-                ServerEvent::MediaReady { sample_rate: *sample_rate, channels: *channels }
-            }
-            nexus_core::MediaNotice::Audio { timestamp_us, bytes } => {
-                let (sample_rate, channels) = *self.state.media_format.lock().unwrap_or_else(PoisonError::into_inner);
-                if sample_rate == 0 || channels == 0 {
-                    return;
-                }
-                ServerEvent::MediaAudio { timestamp_us: *timestamp_us, sample_rate, channels, data: BASE64.encode(bytes) }
-            }
-            nexus_core::MediaNotice::Video { timestamp_us, keyframe, bytes } => {
-                let units = annexb_units(bytes);
-                let sps = units.iter().find(|unit| nal_kind(unit) == 7);
-                let pps = units.iter().find(|unit| nal_kind(unit) == 8);
-                if let (Some(sps), Some(pps)) = (sps, pps) {
-                    if sps.len() >= 4 {
-                        let codec = codec_string(sps);
-                        let description = BASE64.encode(avcc_description(sps, pps));
-                        let mut config = self.state.video_config.lock().unwrap_or_else(PoisonError::into_inner);
-                        if config.as_ref() != Some(&(codec.clone(), description.clone())) {
-                            *config = Some((codec.clone(), description.clone()));
-                            drop(config);
-                            let _ = self.state.events.send(ServerEvent::MediaVideoConfig { codec, description });
-                        }
-                    }
-                }
-                let slices: Vec<&[u8]> = units.into_iter().filter(|unit| !matches!(nal_kind(unit), 7..=9)).collect();
-                if slices.is_empty() {
-                    return;
-                }
-                ServerEvent::MediaVideo { timestamp_us: *timestamp_us, keyframe: *keyframe, data: BASE64.encode(avcc(&slices)) }
-            }
-            nexus_core::MediaNotice::Stopped { .. } => {
-                *self.state.media_format.lock().unwrap_or_else(PoisonError::into_inner) = (0, 0);
-                *self.state.video_config.lock().unwrap_or_else(PoisonError::into_inner) = None;
-                ServerEvent::MediaStopped
-            }
-            _ => return,
-        };
-        let _ = self.state.events.send(message);
-    }
 }
 
 fn server_event(event: &NexusEvent) -> Option<ServerEvent> {
@@ -312,12 +231,6 @@ fn server_event(event: &NexusEvent) -> Option<ServerEvent> {
         NexusEvent::TransferCompleted { transfer_id, sha256, .. } => Some(ServerEvent::TransferCompleted { transfer_id: *transfer_id, sha256: sha256.clone(), downloadable: false }),
         NexusEvent::TransferFailed { transfer_id, message } => Some(ServerEvent::TransferFailed { transfer_id: *transfer_id, message: message.clone() }),
         NexusEvent::TransferCancelled { transfer_id } => Some(ServerEvent::TransferCancelled { transfer_id: *transfer_id }),
-        // Only the notification feature goes to the browser; other feature messages stay with the app.
-        NexusEvent::FeatureReceived { device_id, feature, json } if feature == "notifications" => Some(ServerEvent::Notification {
-            target: None,
-            device_id: *device_id,
-            json: json.chars().take(MAX_WEB_NOTIFICATION).collect(),
-        }),
         _ => None,
     }
 }
@@ -441,7 +354,7 @@ struct AppState {
     code: Mutex<PairCode>,
     failures: Mutex<PairFailures>,
     events: broadcast::Sender<ServerEvent>,
-    /// App-level clipboard and notification policy.
+    /// App-level clipboard policy.
     policy: Option<WebPolicy>,
     /// Names of uploads the browser started and has not finished, with active senders per name.
     started_uploads: Mutex<HashMap<String, usize>>,
@@ -453,10 +366,6 @@ struct AppState {
     received: Mutex<HashMap<Uuid, Vec<PathBuf>>>,
     /// Files sent to a browser device, offered for download by its id.
     browser_files: Mutex<HashMap<Uuid, BrowserFileOffer>>,
-    /// The phone microphone format, from the last Ready notice.
-    media_format: Mutex<(u32, u32)>,
-    /// The codec and avcC description sent to the browser, so it is sent again only when they change.
-    video_config: Mutex<Option<(String, String)>>,
     /// The QR code of the bootstrap address is fixed while the server runs.
     qr_svg: String,
     qr_matrix: Vec<String>,
@@ -602,6 +511,20 @@ impl AppState {
         }
     }
 
+    // Reconnecting tabs can overlap. Closing the previous socket must not stop the new one.
+    fn finish_viewer(&self) {
+        if self.screen_active.try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)) == Ok(1) {
+            self.send_screen_event(r#"{"kind":"control","action":"stop"}"#);
+        }
+    }
+
+    fn finish_input(&self) {
+        self.send_input_event(r#"{"kind":"control","action":"release"}"#);
+        if self.input_active.try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)) == Ok(1) {
+            self.send_input_event(r#"{"kind":"control","action":"stop"}"#);
+        }
+    }
+
     fn send_sound_event(&self, action: &str) {
         if let Some(host) = &self.host_sound {
             host(action);
@@ -736,8 +659,6 @@ impl WebServer {
             upload_locks: Mutex::new(HashMap::new()),
             received: Mutex::new(HashMap::new()),
             browser_files: Mutex::new(HashMap::new()),
-            media_format: Mutex::new((0, 0)),
-            video_config: Mutex::new(None),
             qr_svg,
             qr_matrix,
         });
@@ -790,9 +711,6 @@ impl WebServer {
         self.state.store.lock().unwrap_or_else(PoisonError::into_inner).set_permission(device_id, name, allowed)?;
         let _ = self.state.events.send(ServerEvent::Permissions(device_id));
         if !allowed && name == "media" {
-            if let Some(node) = &self.state.node {
-                node.stop_media_with("browser");
-            }
             self.state.stop_web_source(None);
             self.state.stop_sound_capture();
         }
@@ -856,16 +774,32 @@ impl WebServer {
         self.state.media.broadcast_text(&json!({"type": "media", "state": "stopped", "reason": "stop"}).to_string());
     }
 
-    /// Tells connected browsers why the app could not start the screen or input.
+    /// Keep native errors on the channel that requested the operation.
     pub fn report_error(&self, code: &str, message: &str) {
-        let code = match code {
-            "permission" | "session" | "core" | "too_many" | "no_accessibility" | "no_screen_recording" | "media_busy" | "no_encoder" | "no_capture" => code,
-            _ => "core",
+        let (source, code) = match code {
+            "sound_recording" => ("sound", "no_screen_recording"),
+            "sound_failed" => ("sound", "core"),
+            "media_busy" | "no_encoder" | "no_capture" => ("capture", code),
+            "no_accessibility" | "too_many" => ("input", code),
+            "permission" | "session" | "no_screen_recording" => ("screen", code),
+            _ => ("screen", "core"),
         };
         let safe: String = message.chars().filter(|character| !character.is_control()).take(256).collect();
-        let text = json!({ "type": "error", "code": code, "message": safe }).to_string();
-        self.state.screen.push_error(text.clone());
-        self.state.media.broadcast_text(&text);
+        let text = json!({ "type": "error", "source": source, "code": code, "message": safe }).to_string();
+        match source {
+            "sound" => {
+                for session in self.state.media.sessions() {
+                    if session.sound.load(Ordering::Acquire) { session.push_text(text.clone()); }
+                }
+            }
+            "capture" => {
+                let owner = self.state.web_source.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|source| source.owner);
+                if let Some(session) = owner.and_then(|id| self.state.media.session(id)) {
+                    session.push_text(text);
+                }
+            }
+            _ => self.state.screen.push_error(text, source == "input"),
+        }
     }
 
     pub fn disconnect(&self, device_id: Uuid) -> Result<(), WebError> {
@@ -986,29 +920,9 @@ impl WebServer {
 
     pub fn deliver_feature(&self, target: Uuid, from: Uuid, feature: &str, json: &str) -> Result<(), WebError> {
         match feature {
-            // Notifications travel only from a phone to the computer and the browser; never from the computer.
             "handoff" => self.deliver_handoff(target, from, json),
             _ => Err(WebError::InvalidArgument("That feature is not available in a browser.".into())),
         }
-    }
-
-    /// Forwards a phone notification the desktop app received outside the core (an iPhone's ANCS
-    /// notification on Windows and Linux) to browsers that allow notifications. The app has already
-    /// checked the device's permission; the policy check keeps a turned-off device from reaching them.
-    pub fn publish_phone_notification(&self, device_id: Uuid, json: &str) -> Result<(), WebError> {
-        if json.is_empty() || json.len() > MAX_WEB_NOTIFICATION {
-            return Err(WebError::InvalidArgument("The phone notification is empty or too large.".into()));
-        }
-        serde_json::from_str::<Value>(json).map_err(|_| WebError::InvalidArgument("The phone notification is not JSON.".into()))?;
-        if device_id != Uuid::nil() && !self.state.allows(WebPolicyKind::Notifications, device_id) {
-            return Ok(());
-        }
-        let _ = self.state.events.send(ServerEvent::Notification {
-            target: None,
-            device_id,
-            json: json.to_string(),
-        });
-        Ok(())
     }
 
     /// Stores and broadcasts the controlled computer's latest volume and mute state. The app reports it
@@ -1103,14 +1017,9 @@ fn app_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/files/{id}/cancel", post(cancel_transfer))
         .route("/api/v1/files/received/{id}", get(download_received))
         .route("/api/v1/files/inbox/{id}", get(download_browser_file))
-        .route("/api/v1/devices", get(trusted_devices))
         .route("/api/v1/browsers", get(web_browsers))
         .route("/api/v1/device/command", post(device_command))
         .route("/api/v1/device/state", get(device_state).post(request_device_state))
-        .route("/api/v1/notifications/reply", post(reply_notification))
-        .route("/api/v1/media/devices", get(media_devices))
-        .route("/api/v1/media/open", post(media_open))
-        .route("/api/v1/media/close", post(media_close))
         .route("/api/v1/media/source", post(media_source))
         .route("/api/v1/media", get(media_socket))
         .route("/api/v1/screen", get(screen_socket))
@@ -1422,19 +1331,6 @@ async fn file_devices(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
     };
     if !permission_allowed(&state, browser.device_id, |permissions| permissions.files) {
         return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow file transfer for this browser.").into_response();
-    }
-    match devices_payload(&state, Some(browser.device_id)).await {
-        Ok(value) => Json(value).into_response(),
-        Err(response) => response,
-    }
-}
-
-async fn trusted_devices(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let Some(browser) = authenticate_headers(&state, &headers) else {
-        return api_error(StatusCode::UNAUTHORIZED, "session", "The session has expired.").into_response();
-    };
-    if !permission_allowed(&state, browser.device_id, |permissions| permissions.device_info) {
-        return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not share device information with this browser.").into_response();
     }
     match devices_payload(&state, Some(browser.device_id)).await {
         Ok(value) => Json(value).into_response(),
@@ -1873,108 +1769,6 @@ async fn cancel_transfer(State(state): State<Arc<AppState>>, headers: HeaderMap,
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct NotificationReply {
-    device_id: Uuid,
-    id: String,
-    text: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MediaRequest {
-    device_id: Uuid,
-    video: bool,
-    audio: bool,
-}
-
-/// The phones on this network that can send a camera or microphone picture, for the browser's Media page.
-async fn media_devices(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let Some(browser) = authenticate_headers(&state, &headers) else {
-        return api_error(StatusCode::UNAUTHORIZED, "session", "The session has expired.").into_response();
-    };
-    if !permission_allowed(&state, browser.device_id, |permissions| permissions.media) {
-        return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow media for this browser.").into_response();
-    }
-    let Some(node) = state.node.clone() else {
-        return api_error(StatusCode::SERVICE_UNAVAILABLE, "core", "Nexus is not ready.").into_response();
-    };
-    let devices = match tokio::task::spawn_blocking(move || {
-        let trusted: HashSet<Uuid> = node.trusted().into_iter()
-            .filter(|record| record.state == TrustState::Trusted)
-            .map(|record| record.device_id)
-            .collect();
-        node.discover().unwrap_or_default().into_iter()
-            .filter(|info| trusted.contains(&info.device_id))
-            .filter(|info| info.capabilities.iter().any(|capability| capability == "camera" || capability == "microphone"))
-            .map(|info| json!({
-                "deviceId": info.device_id,
-                "name": info.name,
-                "platform": info.platform,
-                "camera": info.capabilities.iter().any(|capability| capability == "camera"),
-                "microphone": info.capabilities.iter().any(|capability| capability == "microphone"),
-            }))
-            .collect::<Vec<_>>()
-    }).await {
-        Ok(devices) => devices,
-        Err(_) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "core", "Nexus is not ready.").into_response(),
-    };
-    Json(json!({ "devices": devices })).into_response()
-}
-
-/// Opens the phone's camera or microphone session from the browser.
-async fn media_open(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(request): Json<MediaRequest>) -> Response {
-    let Some(browser) = authenticate_headers(&state, &headers) else {
-        return api_error(StatusCode::UNAUTHORIZED, "session", "The session has expired.").into_response();
-    };
-    if !permission_allowed(&state, browser.device_id, |permissions| permissions.media) {
-        return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow media for this browser.").into_response();
-    }
-    if !request.video && !request.audio {
-        return api_error(StatusCode::BAD_REQUEST, "media", "Choose the camera, the microphone, or both.").into_response();
-    }
-    let Some(node) = state.node.clone() else {
-        return api_error(StatusCode::SERVICE_UNAVAILABLE, "core", "Nexus is not ready.").into_response();
-    };
-    let device = request.device_id;
-    let video = request.video;
-    let audio = request.audio;
-    match tokio::task::spawn_blocking(move || {
-        let trusted = node.trusted().into_iter().any(|record| record.device_id == device && record.state == TrustState::Trusted);
-        if !trusted {
-            return Err("That device is not trusted.".to_string());
-        }
-        let info = node.discover().map_err(|error| error.to_string())?
-            .into_iter().find(|info| info.device_id == device)
-            .ok_or_else(|| "That device is not on this network.".to_string())?;
-        if info.host.is_empty() || info.port == 0 {
-            return Err("That device is not on this network.".to_string());
-        }
-        node.open_media(&info.host, info.port, video, audio,
-            if video { 1920 } else { 0 }, if video { 1080 } else { 0 }, if video { 60 } else { 0 })
-            .map_err(|error| error.to_string())
-    }).await {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Err(message)) => api_error(StatusCode::CONFLICT, "media", &message).into_response(),
-        Err(_) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "core", "Nexus is not ready.").into_response(),
-    }
-}
-
-async fn media_close(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let Some(browser) = authenticate_headers(&state, &headers) else {
-        return api_error(StatusCode::UNAUTHORIZED, "session", "The session has expired.").into_response();
-    };
-    if !permission_allowed(&state, browser.device_id, |permissions| permissions.media) {
-        return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow media for this browser.").into_response();
-    }
-    let Some(node) = state.node.clone() else {
-        return api_error(StatusCode::SERVICE_UNAVAILABLE, "core", "Nexus is not ready.").into_response();
-    };
-    node.stop_media_with("browser");
-    StatusCode::NO_CONTENT.into_response()
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct HandoffRequest {
     device_id: Uuid,
     url: Option<String>,
@@ -2061,36 +1855,6 @@ async fn handoff(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(re
     }
 }
 
-async fn reply_notification(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(request): Json<NotificationReply>) -> Response {
-    let Some(browser) = authenticate_headers(&state, &headers) else {
-        return api_error(StatusCode::UNAUTHORIZED, "session", "The session has expired.").into_response();
-    };
-    if !permission_allowed(&state, browser.device_id, |permissions| permissions.notifications) {
-        return api_error(StatusCode::FORBIDDEN, "permission", "The computer's owner did not allow notifications for this browser.").into_response();
-    }
-    if request.id.is_empty() || request.id.len() > 128 || request.text.trim().is_empty() || request.text.len() > 4096 {
-        return api_error(StatusCode::BAD_REQUEST, "notification", "The reply is empty or too long.").into_response();
-    }
-    if !state.allows(WebPolicyKind::Notifications, request.device_id) {
-        return api_error(StatusCode::FORBIDDEN, "permission", "Notifications are turned off for this device.").into_response();
-    }
-    let Some(node) = state.node.clone() else {
-        return api_error(StatusCode::SERVICE_UNAVAILABLE, "core", "Nexus is not ready.").into_response();
-    };
-    let payload = json!({
-        "feature": "notifications",
-        "kind": "reply",
-        "id": request.id,
-        "text": request.text,
-    }).to_string();
-    let device = request.device_id;
-    match tokio::task::spawn_blocking(move || node.send_feature(device, &payload)).await {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Err(error)) => api_error(StatusCode::CONFLICT, "notification", &error.to_string()).into_response(),
-        Err(_) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "core", "Nexus is not ready.").into_response(),
-    }
-}
-
 fn file_body(file: tokio::fs::File) -> Body {
     Body::from_stream(stream::unfold(file, |mut file| async move {
         let mut buffer = vec![0u8; 64 * 1024];
@@ -2103,6 +1867,24 @@ fn file_body(file: tokio::fs::File) -> Body {
             Err(error) => Some((Err(error), file)),
         }
     }))
+}
+
+/// RFC 6266: keep an ASCII fallback for older clients and the UTF-8 name for modern browsers.
+fn attachment(name: &str) -> String {
+    use std::fmt::Write;
+    let name = name.replace(['/', '\\'], "_");
+    let fallback: String = name.chars().map(|c| {
+        if c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-') { c } else { '_' }
+    }).collect();
+    let mut header = format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''");
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-') {
+            header.push(byte as char);
+        } else {
+            write!(header, "%{byte:02X}").unwrap();
+        }
+    }
+    header
 }
 
 async fn download_received(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Response {
@@ -2135,14 +1917,11 @@ async fn download_received(State(state): State<Arc<AppState>>, headers: HeaderMa
         return api_error(StatusCode::NOT_FOUND, "file", "That received file is gone.").into_response();
     };
     let name = real.file_name().and_then(|name| name.to_str()).unwrap_or("file");
-    let safe: String = name.chars()
-        .map(|character| if character.is_ascii_graphic() && character != '"' && character != '\\' { character } else { '_' })
-        .collect();
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime_guess::from_path(&real).first_or_octet_stream().as_ref())
         .header(header::CONTENT_LENGTH, metadata.len())
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe}\""))
+        .header(header::CONTENT_DISPOSITION, attachment(name))
         .header(header::CACHE_CONTROL, "no-store")
         .body(file_body(file))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
@@ -2164,14 +1943,11 @@ async fn download_browser_file(State(state): State<Arc<AppState>>, headers: Head
     let Ok(file) = tokio::fs::File::open(&offer.path).await else {
         return api_error(StatusCode::NOT_FOUND, "file", "That file is gone.").into_response();
     };
-    let safe: String = offer.name.chars()
-        .map(|character| if character.is_ascii_graphic() && character != '"' && character != '\\' { character } else { '_' })
-        .collect();
     Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime_guess::from_path(&offer.path).first_or_octet_stream().as_ref())
+        .header(header::CONTENT_TYPE, mime_guess::from_path(&offer.name).first_or_octet_stream().as_ref())
         .header(header::CONTENT_LENGTH, offer.bytes)
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe}\""))
+        .header(header::CONTENT_DISPOSITION, attachment(&offer.name))
         .header(header::CACHE_CONTROL, "no-store")
         .body(file_body(file))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
@@ -2448,7 +2224,7 @@ async fn media_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: W
                                     Ok(()) => {
                                         source_started = true;
                                         size = (width, height);
-                                        let _ = socket.send(Message::Text(json!({"type": "media", "state": "ready", "sampleRate": 48000, "channels": 1}).to_string().into())).await;
+                                        let _ = socket.send(Message::Text(json!({"type": "media", "state": "ready", "source": "capture", "sampleRate": 48000, "channels": 1}).to_string().into())).await;
                                     }
                                     Err(message) => {
                                         let stopped = json!({"type": "media", "state": "stopped", "reason": "media_busy", "source": "camera", "message": message}).to_string();
@@ -2659,8 +2435,9 @@ async fn screen_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: 
                         let fresh = current_permissions(&state, id);
                         let screen_allowed = fresh.as_ref().is_some_and(|permissions| permissions.screen);
                         let input_allowed = fresh.as_ref().is_some_and(|permissions| permissions.remote_input);
-                        if value.get("kind").and_then(Value::as_str) == Some("control") {
-                            let action = value.get("action").and_then(Value::as_str).unwrap_or("");
+                        let kind = value.get("kind").and_then(Value::as_str);
+                        if matches!(kind, Some("control" | "stats")) {
+                            let action = if kind == Some("stats") { "stats" } else { value.get("action").and_then(Value::as_str).unwrap_or("") };
                             match action {
                                 "start" => {
                                     if !screen_allowed && !input_allowed {
@@ -2673,38 +2450,44 @@ async fn screen_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: 
                                         continue;
                                     }
                                     let want_screen = wants_screen && screen_allowed;
-                                    let want_input = value.get("input").and_then(Value::as_bool).unwrap_or(true) && input_allowed;
+                                    let virtual_display = value.get("virtual").and_then(Value::as_bool).unwrap_or(false);
+                                    let want_input = !virtual_display && value.get("input").and_then(Value::as_bool).unwrap_or(true) && input_allowed;
+                                    if input_started && !want_input {
+                                        input_started = false;
+                                        session.input.store(false, Ordering::Release);
+                                        state.finish_input();
+                                        release_pending = false;
+                                    }
                                     if want_screen {
                                         let (width, height, fps) = normalized_quality(&value);
                                         session.set_quality(width, height, fps);
                                         if !screen_started {
                                             screen_started = true;
+                                            session.mark_config_dirty();
                                             session.active.store(true, Ordering::Release);
                                             state.screen_active.fetch_add(1, Ordering::AcqRel);
                                         }
-                                        let virtual_display = value.get("virtual").and_then(Value::as_bool).unwrap_or(false);
                                         let event = json!({"kind": "control", "action": "start", "width": width, "height": height, "fps": fps, "virtual": virtual_display}).to_string();
                                         state.send_screen_event(&event);
                                         let _ = socket.send(Message::Text(json!({"type": "screen", "state": "started", "width": width, "height": height, "fps": fps}).to_string().into())).await;
                                     }
                                     if want_input && !input_started {
                                         input_started = true;
+                                        session.input.store(true, Ordering::Release);
                                         state.input_active.fetch_add(1, Ordering::AcqRel);
                                         state.send_input_event(r#"{"kind":"control","action":"start"}"#);
                                     }
                                 }
                                 "stop" => {
                                     if input_started {
-                                        state.send_input_event(r#"{"kind":"control","action":"release"}"#);
-                                        state.send_input_event(r#"{"kind":"control","action":"stop"}"#);
                                         input_started = false;
-                                        state.input_active.fetch_sub(1, Ordering::AcqRel);
+                                        session.input.store(false, Ordering::Release);
+                                        state.finish_input();
                                     }
                                     if screen_started {
                                         screen_started = false;
                                         session.active.store(false, Ordering::Release);
-                                        state.screen_active.fetch_sub(1, Ordering::AcqRel);
-                                        state.send_screen_event(r#"{"kind":"control","action":"stop"}"#);
+                                        state.finish_viewer();
                                     }
                                     release_pending = false;
                                 }
@@ -2740,7 +2523,7 @@ async fn screen_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: 
                             state.input_dropped.fetch_add(1, Ordering::Relaxed);
                             if last_too_many.elapsed() >= Duration::from_secs(1) {
                                 last_too_many = std::time::Instant::now();
-                                let _ = socket.send(Message::Text(json!({"type": "error", "code": "permission", "message": "Start remote control first."}).to_string().into())).await;
+                                let _ = socket.send(Message::Text(json!({"type": "error", "source": "input", "code": "permission", "message": "Start remote control first."}).to_string().into())).await;
                             }
                             continue;
                         }
@@ -2769,7 +2552,7 @@ async fn screen_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: 
             }
             _ = session.notify.notified() => {
                 let mut failed = false;
-                for error in state.screen.drain_errors() {
+                for error in session.drain_errors() {
                     if socket.send(Message::Text(error.into())).await.is_err() { failed = true; break; }
                 }
                 if failed { break; }
@@ -2800,18 +2583,16 @@ async fn screen_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: 
                     Ok(ServerEvent::Permissions(changed)) if changed == id => {
                         let permissions = current_permissions(&state, id).unwrap_or_default();
                         if !permissions.remote_input && input_started {
-                            state.send_input_event(r#"{"kind":"control","action":"release"}"#);
-                            state.send_input_event(r#"{"kind":"control","action":"stop"}"#);
                             input_started = false;
-                            state.input_active.fetch_sub(1, Ordering::AcqRel);
+                            session.input.store(false, Ordering::Release);
+                            state.finish_input();
                             release_pending = false;
-                            let _ = socket.send(Message::Text(json!({"type": "error", "code": "permission", "message": "Remote control is not allowed."}).to_string().into())).await;
+                            let _ = socket.send(Message::Text(json!({"type": "error", "source": "input", "code": "permission", "message": "Remote control is not allowed."}).to_string().into())).await;
                         }
                         if !permissions.screen && screen_started {
                             screen_started = false;
                             session.active.store(false, Ordering::Release);
-                            state.screen_active.fetch_sub(1, Ordering::AcqRel);
-                            state.send_screen_event(r#"{"kind":"control","action":"stop"}"#);
+                            state.finish_viewer();
                             while session.pop_frame().is_some() {}
                             let _ = socket.send(Message::Text(json!({"type": "error", "code": "permission", "message": "Screen sharing is not allowed."}).to_string().into())).await;
                         }
@@ -2843,14 +2624,12 @@ async fn screen_loop(state: Arc<AppState>, id: Uuid, token: String, mut socket: 
         }
     }
     if input_started {
-        state.send_input_event(r#"{"kind":"control","action":"release"}"#);
-        state.send_input_event(r#"{"kind":"control","action":"stop"}"#);
-        state.input_active.fetch_sub(1, Ordering::AcqRel);
+        session.input.store(false, Ordering::Release);
+        state.finish_input();
     }
     if screen_started {
         session.active.store(false, Ordering::Release);
-        state.screen_active.fetch_sub(1, Ordering::AcqRel);
-        state.send_screen_event(r#"{"kind":"control","action":"stop"}"#);
+        state.finish_viewer();
     }
     state.screen.unregister(session_id);
 }
@@ -2869,43 +2648,12 @@ async fn events_socket(State(state): State<Arc<AppState>>, headers: HeaderMap, u
         .on_upgrade(move |socket| event_loop(state, browser, token, socket))
 }
 
-async fn send_media_snapshot(state: &Arc<AppState>, socket: &mut WebSocket, browser: &AuthenticatedBrowser) -> bool {
-    if !browser.permissions.media {
-        return true;
-    }
-    let (sample_rate, channels) = *state.media_format.lock().unwrap_or_else(PoisonError::into_inner);
-    if sample_rate != 0 && channels != 0 {
-        let message = json!({
-            "type": "event", "kind": "media", "state": "ready",
-            "sampleRate": sample_rate, "channels": channels, "at": unix_now(),
-        });
-        if socket.send(Message::Text(message.to_string().into())).await.is_err() {
-            return false;
-        }
-    }
-    let config = state.video_config.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    if let Some((codec, description)) = config {
-        let message = json!({
-            "type": "event", "kind": "media", "state": "video-config",
-            "codec": codec, "description": description, "at": unix_now(),
-        });
-        if socket.send(Message::Text(message.to_string().into())).await.is_err() {
-            return false;
-        }
-    }
-    true
-}
-
 async fn event_loop(state: Arc<AppState>, browser: AuthenticatedBrowser, token: String, mut socket: WebSocket) {
     let id = browser.device_id;
     state.store.lock().unwrap_or_else(PoisonError::into_inner).connection_opened(id);
     let mut events = state.events.subscribe();
     let initial = Message::Text(session_payload(&state, &browser).to_string().into());
     if socket.send(initial).await.is_err() {
-        state.store.lock().unwrap_or_else(PoisonError::into_inner).connection_closed(id);
-        return;
-    }
-    if !send_media_snapshot(&state, &mut socket, &browser).await {
         state.store.lock().unwrap_or_else(PoisonError::into_inner).connection_closed(id);
         return;
     }
@@ -2934,7 +2682,6 @@ async fn event_loop(state: Arc<AppState>, browser: AuthenticatedBrowser, token: 
                     Ok(ServerEvent::Permissions(changed)) if changed == id => {
                         let Some(current) = state.store.lock().unwrap_or_else(PoisonError::into_inner).authenticate(&token) else { break; };
                         if socket.send(Message::Text(session_payload(&state, &current).to_string().into())).await.is_err() { break; }
-                        if !send_media_snapshot(&state, &mut socket, &current).await { break; }
                     }
                     Ok(ServerEvent::Disconnect(disconnected)) if disconnected == id => {
                         let _ = socket.send(Message::Close(None)).await;
@@ -2963,19 +2710,6 @@ async fn event_loop(state: Arc<AppState>, browser: AuthenticatedBrowser, token: 
                             }
                         }
                     }
-                    Ok(ServerEvent::Notification { target, device_id, json: payload }) => {
-                        if target.is_some_and(|target| target != id) { continue; }
-                        if permission_allowed(&state, id, |permissions| permissions.notifications) {
-                            let message = json!({
-                                "type": "event",
-                                "kind": "notification",
-                                "deviceId": device_id,
-                                "json": payload,
-                                "at": unix_now(),
-                            });
-                            if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
-                        }
-                    }
                     Ok(ServerEvent::ClipboardImage { target, device_id, id: image, bytes }) => {
                         if target.is_some_and(|target| target != id) { continue; }
                         if permission_allowed(&state, id, |permissions| permissions.clipboard) {
@@ -2986,48 +2720,6 @@ async fn event_loop(state: Arc<AppState>, browser: AuthenticatedBrowser, token: 
                                 "id": image,
                                 "bytes": bytes,
                                 "at": unix_now(),
-                            });
-                            if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
-                        }
-                    }
-                    Ok(ServerEvent::MediaReady { sample_rate, channels }) => {
-                        if permission_allowed(&state, id, |permissions| permissions.media) {
-                            let message = json!({
-                                "type": "event", "kind": "media", "state": "ready",
-                                "sampleRate": sample_rate, "channels": channels, "at": unix_now(),
-                            });
-                            if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
-                        }
-                    }
-                    Ok(ServerEvent::MediaAudio { timestamp_us, sample_rate, channels, data }) => {
-                        if permission_allowed(&state, id, |permissions| permissions.media) {
-                            let message = json!({
-                                "type": "event", "kind": "media", "state": "audio", "timestamp": timestamp_us,
-                                "sampleRate": sample_rate, "channels": channels, "data": data, "at": unix_now(),
-                            });
-                            if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
-                        }
-                    }
-                    Ok(ServerEvent::MediaStopped) => {
-                        if permission_allowed(&state, id, |permissions| permissions.media) {
-                            let message = json!({ "type": "event", "kind": "media", "state": "stopped", "at": unix_now() });
-                            if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
-                        }
-                    }
-                    Ok(ServerEvent::MediaVideoConfig { codec, description }) => {
-                        if permission_allowed(&state, id, |permissions| permissions.media) {
-                            let message = json!({
-                                "type": "event", "kind": "media", "state": "video-config",
-                                "codec": codec, "description": description, "at": unix_now(),
-                            });
-                            if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
-                        }
-                    }
-                    Ok(ServerEvent::MediaVideo { timestamp_us, keyframe, data }) => {
-                        if permission_allowed(&state, id, |permissions| permissions.media) {
-                            let message = json!({
-                                "type": "event", "kind": "media", "state": "video", "timestamp": timestamp_us,
-                                "keyframe": keyframe, "data": data, "at": unix_now(),
                             });
                             if socket.send(Message::Text(message.to_string().into())).await.is_err() { break; }
                         }
@@ -3105,20 +2797,11 @@ fn session_payload(state: &Arc<AppState>, browser: &AuthenticatedBrowser) -> Val
     })
 }
 
-/// The sections a browser may open: each exists only while its permission does.
+/// The top-level sections a browser may open: each exists only while at least one of its features is allowed.
 fn sections_for(permissions: &Permissions) -> Vec<&'static str> {
-    let mut sections = vec!["overview", "devices"];
-    if permissions.files {
-        sections.push("files");
-    }
-    if permissions.clipboard {
-        sections.push("clipboard");
-    }
-    if permissions.handoff {
-        sections.push("handoff");
-    }
-    if permissions.notifications {
-        sections.push("notifications");
+    let mut sections = vec!["devices"];
+    if permissions.files || permissions.clipboard || permissions.handoff {
+        sections.push("share");
     }
     if permissions.media {
         sections.push("media");
@@ -3126,11 +2809,8 @@ fn sections_for(permissions: &Permissions) -> Vec<&'static str> {
     if permissions.screen {
         sections.push("screen");
     }
-    if permissions.remote_input {
+    if permissions.remote_input || permissions.device_control {
         sections.push("remote");
-    }
-    if permissions.device_control {
-        sections.push("control");
     }
     sections.push("settings");
     sections
@@ -3408,6 +3088,13 @@ mod tests {
 
     type TestSocket = tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<tokio::net::TcpStream>>;
 
+    #[test]
+    fn download_preserves_unicode_without_inserting_header_fields() {
+        let value = attachment("Я 100%\".txt");
+        assert_eq!(value, "attachment; filename=\"_ 100__.txt\"; filename*=UTF-8''%D0%AF%20100%25%22.txt");
+        assert!(HeaderValue::from_str(&attachment("test\r\nX: injected")).is_ok());
+    }
+
     async fn connect_wss(port: u16, path: &str, cookie: &str, origin: &str, certificate: &[u8]) -> Result<TestSocket, String> {
         let url = format!("wss://127.0.0.1:{port}{path}");
         let mut request = url.into_client_request().map_err(|error| error.to_string())?;
@@ -3455,36 +3142,32 @@ mod tests {
     }
 
     #[test]
-    fn only_notification_feature_messages_reach_the_browser() {
+    fn feature_messages_never_go_to_the_browser() {
         let id = Uuid::nil();
-        match server_event(&NexusEvent::FeatureReceived {
+        assert!(server_event(&NexusEvent::FeatureReceived {
             device_id: id,
             feature: "notifications".into(),
             json: r#"{"kind":"post","id":"n1","title":"Hi","body":"There"}"#.into(),
-        }).unwrap() {
-            ServerEvent::Notification { device_id, json, .. } => {
-                assert_eq!(device_id, id);
-                assert!(json.contains("\"title\":\"Hi\""));
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-        assert!(server_event(&NexusEvent::FeatureReceived { device_id: id, feature: "contacts".into(), json: "{}".into() }).is_none());
-        match server_event(&NexusEvent::FeatureReceived { device_id: id, feature: "notifications".into(), json: "x".repeat(MAX_WEB_NOTIFICATION + 10) }).unwrap() {
-            ServerEvent::Notification { json, .. } => assert_eq!(json.len(), MAX_WEB_NOTIFICATION),
-            other => panic!("unexpected {other:?}"),
-        }
+        }).is_none());
+        assert!(server_event(&NexusEvent::FeatureReceived { device_id: id, feature: "handoff".into(), json: "{}".into() }).is_none());
     }
 
     #[test]
-    fn clipboard_section_follows_its_permission() {
+    fn sections_group_related_features_and_keep_settings_last() {
         let mut permissions = Permissions::default();
-        assert_eq!(sections_for(&permissions), vec!["overview", "devices", "settings"]);
+        assert_eq!(sections_for(&permissions), vec!["devices", "settings"]);
         permissions.clipboard = true;
-        assert_eq!(sections_for(&permissions), vec!["overview", "devices", "clipboard", "settings"]);
+        assert_eq!(sections_for(&permissions), vec!["devices", "share", "settings"]);
         permissions.handoff = true;
-        assert_eq!(sections_for(&permissions), vec!["overview", "devices", "clipboard", "handoff", "settings"]);
+        assert_eq!(sections_for(&permissions), vec!["devices", "share", "settings"]);
+        permissions.media = true;
+        permissions.screen = true;
         permissions.device_control = true;
-        assert_eq!(sections_for(&permissions), vec!["overview", "devices", "clipboard", "handoff", "control", "settings"]);
+        assert_eq!(sections_for(&permissions), vec!["devices", "share", "media", "screen", "remote", "settings"]);
+        permissions.remote_input = true;
+        assert_eq!(sections_for(&permissions), vec!["devices", "share", "media", "screen", "remote", "settings"]);
+        permissions.files = true;
+        assert_eq!(sections_for(&permissions), vec!["devices", "share", "media", "screen", "remote", "settings"]);
     }
 
     #[test]
@@ -3637,11 +3320,35 @@ mod tests {
             let paired = paired.json::<Value>().await.unwrap();
             let id: Uuid = paired["browser"]["deviceId"].as_str().unwrap().parse().unwrap();
             let origin = base.clone();
+            // CSP blocks data: modules. The microphone worklet must be a same-origin JS asset.
+            let assets = client.get(format!("{base}/precache.json")).send().await.unwrap().json::<Vec<String>>().await.unwrap();
+            let worklet = assets.iter().find(|path| path.starts_with("assets/audio-worklet-")).unwrap();
+            let module = client.get(format!("{base}/{worklet}")).send().await.unwrap();
+            assert!(module.headers()[header::CONTENT_TYPE].to_str().unwrap().contains("javascript"));
+            assert!(module.text().await.unwrap().contains("registerProcessor"));
             // A foreign Origin cannot open the screen socket.
             assert!(connect_wss(port, "/api/v1/screen", &cookie, "https://attacker.invalid", &certificate).await.is_err());
             // Without permission the socket is refused.
             assert!(connect_wss(port, "/api/v1/screen", &cookie, &origin, &certificate).await.is_err());
             server.set_permission(id, "screen", true).unwrap();
+            // A virtual monitor can report decoder load with screen permission alone.
+            let mut viewer = connect_wss(port, "/api/v1/screen", &cookie, &origin, &certificate).await.unwrap();
+            for payload in [
+                r#"{"kind":"control","action":"start","virtual":true,"input":false}"#,
+                r#"{"kind":"stats","dropped":3}"#,
+                r#"{"kind":"control","action":"stats","dropped":3}"#,
+                r#"{"kind":"control","action":"stop"}"#,
+            ] {
+                viewer.send(WsMessage::Text(payload.into())).await.unwrap();
+                let (kind, text) = tokio::time::timeout(Duration::from_secs(2), events_rx.recv()).await.unwrap().unwrap();
+                assert_eq!(kind, "screen");
+                let event: Value = serde_json::from_str(&text).unwrap();
+                if payload.contains("stats") {
+                    assert_eq!(event["action"], "stats");
+                    assert_eq!(event["dropped"], 3);
+                }
+            }
+            viewer.close(None).await.unwrap();
             server.set_permission(id, "remote-input", true).unwrap();
             server.set_permission(id, "media", true).unwrap();
             let mut screen = connect_wss(port, "/api/v1/screen", &cookie, &origin, &certificate).await.unwrap();
@@ -3655,6 +3362,7 @@ mod tests {
                 if started_screen && started_input { break; }
             }
             assert!(started_screen && started_input, "start reaches screen and input handlers");
+            server.report_error("sound_failed", "Unrelated audio failure");
             screen.send(WsMessage::Text(r#"{"kind":"pointer","action":"move","x":-1.5,"y":2.5,"modifiers":["shift"]}"#.into())).await.unwrap();
             let (kind, text) = tokio::time::timeout(Duration::from_secs(2), events_rx.recv()).await.unwrap().unwrap();
             assert_eq!(kind, "input");
@@ -3669,6 +3377,9 @@ mod tests {
             let mut got_frame = false;
             for _ in 0..4 {
                 let Ok(Some(Ok(message))) = tokio::time::timeout(Duration::from_secs(2), screen.next()).await else { break; };
+                if let WsMessage::Text(ref text) = message {
+                    assert!(!text.contains("\"error\""), "unexpected screen failure: {text}");
+                }
                 if let WsMessage::Binary(bytes) = message {
                     let (kind, timestamp, flags, width, height, payload) = parse_screen_binary(&bytes).unwrap();
                     if kind == 1 {
@@ -3693,8 +3404,18 @@ mod tests {
                 }
             }
             assert!(released, "idle input is released");
-            // Taking the permission away stops screen and input at once.
+            // Revoking input stops control but keeps viewing and keyframe requests working.
             server.set_permission(id, "remote-input", false).unwrap();
+            let denied = tokio::time::timeout(Duration::from_secs(2), screen.next()).await.unwrap().unwrap().unwrap();
+            let denied: Value = serde_json::from_str(denied.to_text().unwrap()).unwrap();
+            assert_eq!(denied["source"], "input");
+            assert_eq!(denied["code"], "permission");
+            screen.send(WsMessage::Text(r#"{"kind":"control","action":"keyframe"}"#.into())).await.unwrap();
+            for expected in ["release", "stop", "keyframe"] {
+                let (kind, text) = tokio::time::timeout(Duration::from_secs(2), events_rx.recv()).await.unwrap().unwrap();
+                assert_eq!(kind, if expected == "keyframe" { "screen" } else { "input" });
+                assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["action"], expected);
+            }
             server.set_permission(id, "screen", false).unwrap();
             screen.send(WsMessage::Text(r#"{"kind":"pointer","action":"move","x":0.5,"y":0.5}"#.into())).await.ok();
             let _ = screen.close(None).await;
@@ -3709,7 +3430,13 @@ mod tests {
             assert_eq!(ready["state"], "ready");
             assert_eq!(ready["sampleRate"], 48000);
             assert_eq!(ready["channels"], 1);
+            assert!(ready.get("source").is_none());
+            server.report_error("no_screen_recording", "Unrelated screen failure");
             media.send(WsMessage::Text(r#"{"type":"media","action":"start","camera":true,"microphone":true,"width":1920,"height":1080}"#.into())).await.unwrap();
+            let ack = tokio::time::timeout(Duration::from_secs(2), media.next()).await.unwrap().unwrap().unwrap();
+            let ack: Value = serde_json::from_str(ack.to_text().unwrap()).unwrap();
+            assert_eq!(ack["source"], "capture");
+            assert_eq!(ack["state"], "ready");
             let (kind, text) = tokio::time::timeout(Duration::from_secs(2), events_rx.recv()).await.unwrap().unwrap();
             assert_eq!(kind, "media");
             assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["camera"], true);
@@ -3856,19 +3583,8 @@ mod tests {
                 .header(header::ORIGIN, base.as_str()).send().await.unwrap();
             assert_eq!(download.status(), StatusCode::OK);
             assert_eq!(download.bytes().await.unwrap().as_ref(), b"file for browser");
-            server.set_permission(id, "notifications", true).unwrap();
             assert!(server.deliver_feature(id, device_id, "notifications", r#"{"kind":"post","id":"from-computer"}"#).is_err());
-            server.publish_phone_notification(device_id, r#"{"feature":"notifications","kind":"post","id":"ancs-1","app":"Messages","title":"Hello","body":"From iPhone","time":1,"reply":false}"#).unwrap();
-            let mut notification = Value::Null;
-            for _ in 0..8 {
-                let message = tokio::time::timeout(Duration::from_secs(2), events.next()).await.expect("notification timeout").expect("socket closed").expect("socket error");
-                if let WsMessage::Text(text) = message {
-                    let value: Value = serde_json::from_str(&text).unwrap();
-                    if value["kind"] == "notification" { notification = value; break; }
-                }
-            }
-            assert_eq!(notification["deviceId"], device_id.to_string());
-            assert!(notification["json"].as_str().unwrap().contains("ancs-1"));
+            assert!(server.set_permission(id, "notifications", true).is_err());
             server.deliver_handoff(id, device_id, r#"{"feature":"handoff","kind":"open","url":"https://example.com"}"#).unwrap();
             let mut received = Value::Null;
             for _ in 0..8 {

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import Icon from './Icon.svelte';
   import { translate, type Language, type MessageKey } from './i18n';
-  import { avcCodec, errorKey, readHeader } from './vision';
+  import { avcCodec, errorKey, readHeader, screenPoint } from './vision';
 
   export let language: Language;
   export let canControl = false;
@@ -33,7 +33,8 @@
   let canvas: HTMLCanvasElement | null = null;
   let stage: HTMLDivElement | null = null;
   let socket: WebSocket | null = null;
-  let streamGeneration = 0;
+  let inputStarted = false;
+  let decoderFailures = 0;
 
   let actualWidth = 0;
   let actualHeight = 0;
@@ -42,7 +43,6 @@
   let dropped = 0;
   let rendered = 0;
   let received = 0;
-  let lastCountAt = 0;
   let lastDroppedReported = 0;
   let statsTimer: ReturnType<typeof setInterval> | null = null;
   let ticksThisSecond = 0;
@@ -65,7 +65,7 @@
   let touchPointer = { x: 0.5, y: 0.5 };
 
   $: selectedQuality = qualities[quality];
-  $: controlActive = viewing && canControl && mode === 'desktop';
+  $: controlActive = viewing && inputStarted && canControl;
   $: fullscreenActive = immersive || nativeFullscreen;
 
   const onScreenPageHide = () => stop();
@@ -99,13 +99,14 @@
     error = '';
     notice = '';
     dropped = 0;
+    lastDroppedReported = 0;
     received = 0;
     rendered = 0;
     receiveFps = 0;
     latencyMs = 0;
     actualWidth = 0;
     actualHeight = 0;
-    streamGeneration += 1;
+    decoderFailures = 0;
     resetDecoder(true);
     if (typeof VideoDecoder === 'undefined') {
       error = 'video';
@@ -119,11 +120,12 @@
       if (socket !== ws) return;
       connecting = false;
       viewing = true;
+      inputStarted = mode === 'desktop' && canControl;
       ws.send(JSON.stringify({
         kind: 'control',
         action: 'start',
         screen: true,
-        input: mode === 'desktop' && canControl,
+        input: inputStarted,
         virtual: mode === 'virtual',
         ...selectedQuality,
         fps: rate,
@@ -135,10 +137,15 @@
       if (socket !== ws) return;
       if (typeof event.data === 'string') {
         try {
-          const message = JSON.parse(event.data) as { type?: string; state?: string; code?: string; message?: string };
+          const message = JSON.parse(event.data) as { type?: string; source?: string; code?: string };
           if (message.type === 'error') {
-            error = message.code || 'core';
-            // A native screen failure ends the stream; leave the blank stage instead of waiting forever.
+            if (message.source === 'input' || message.code === 'no_accessibility') {
+              if (!inputStarted) return;
+              if (message.code === 'permission') inputStarted = false;
+              error = message.code === 'permission' ? 'input_permission' : message.code || 'core';
+              return;
+            }
+            error = message.code === 'permission' ? 'screen_permission' : message.code || 'core';
             if (error !== 'too_many') stop(false);
           }
         } catch (_error) { /* not JSON */ }
@@ -146,24 +153,10 @@
       }
       if (event.data instanceof ArrayBuffer) receive(event.data);
     };
-    ws.onerror = () => {
+    ws.onerror = ws.onclose = () => {
       if (socket !== ws) return;
-      connecting = false;
-      if (viewing) error = error || 'core';
-    };
-    ws.onclose = () => {
-      if (socket !== ws) return;
-      const was = viewing;
-      socket = null;
-      viewing = false;
-      connecting = false;
-      immersive = false;
-      nativeFullscreen = false;
-      keyboardFocused = false;
-      clearKeyboardSink();
-      streamGeneration += 1;
-      resetDecoder(true);
-      if (was && !error) error = 'session';
+      error = 'screen_disconnected';
+      stop(false);
     };
   }
 
@@ -180,14 +173,18 @@
     nativeFullscreen = false;
     keyboardFocused = false;
     clearKeyboardSink();
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    if (stage && document.fullscreenElement === stage) void document.exitFullscreen().catch(() => undefined);
     heldButtons.clear();
     activePointers.clear();
-    streamGeneration += 1;
+    inputStarted = false;
+    touchMode = 'none';
+    cancelAnimationFrame(pointerFrame);
+    pointerFrame = 0;
+    pendingMove = null;
     resetDecoder(true);
   }
 
-  async function receive(data: ArrayBuffer) {
+  function receive(data: ArrayBuffer) {
     const header = readHeader(data, 18);
     if (!header) return;
     if (header.kind === 1) {
@@ -197,30 +194,16 @@
         description,
         optimizeForLatency: true,
       };
-      const generation = streamGeneration;
-      try {
-        const support = await VideoDecoder.isConfigSupported(candidate);
-        if (!viewing || generation !== streamGeneration || socket?.readyState !== WebSocket.OPEN) return;
-        if (!support.supported) {
-          unsupported();
-          return;
-        }
-      } catch (_error) {
-        if (!viewing || generation !== streamGeneration) return;
-        unsupported();
-        return;
-      }
+      // configure() validates the codec. Awaiting a separate probe here loses the first
+      // keyframe on a static desktop, or lets an old configuration win after a resize.
       resetDecoder(true);
       config = candidate;
-      waitingKey = true;
-      requestKeyframe();
       return;
     }
     if (header.kind !== 2 || !viewing) return;
     received += 1;
     const keyframe = (header.flags & 1) !== 0;
-    if (keyframe) waitingKey = false;
-    if (waitingKey || !config) return;
+    if (!config || (waitingKey && !keyframe)) return;
     if (!decoder && !configure()) {
       if (keyframe) {
         waitingKey = true;
@@ -231,6 +214,8 @@
     if (!decoder || decoder.state !== 'configured') return;
     if (decoder.decodeQueueSize > 4 && !keyframe) {
       dropped += 1;
+      resetDecoder(false);
+      requestKeyframe();
       return;
     }
     try {
@@ -239,18 +224,26 @@
         timestamp: header.timestamp,
         data: header.payload,
       }));
+      waitingKey = false;
     } catch (_error) {
-      dropped += 1;
-      resetDecoder(false);
-      requestKeyframe();
+      recoverDecoder();
     }
+  }
+
+  function recoverDecoder() {
+    dropped += 1;
+    if (++decoderFailures >= 3) return unsupported();
+    resetDecoder(false);
+    requestKeyframe();
   }
 
   function configure(): boolean {
     if (!config || !canvas) return false;
     try {
-      decoder = new VideoDecoder({
+      const current = new VideoDecoder({
         output: (frame) => {
+          if (decoder !== current) { frame.close(); return; }
+          decoderFailures = 0;
           const target = canvas;
           if (target) {
             const context = target.getContext('2d');
@@ -280,11 +273,10 @@
           frame.close();
         },
         error: () => {
-          dropped += 1;
-          resetDecoder(false);
-          requestKeyframe();
+          if (decoder === current) recoverDecoder();
         },
       });
+      decoder = current;
       decoder.configure(config);
       return true;
     } catch (_error) {
@@ -299,7 +291,9 @@
     }
   }
 
-  function changeQuality() {
+  async function changeQuality() {
+    // Let Svelte apply both select bindings before sending the new settings.
+    await tick();
     resetDecoder(false);
     if (socket && socket.readyState === WebSocket.OPEN && viewing) {
       socket.send(JSON.stringify({ kind: 'control', action: 'quality', ...selectedQuality, fps: rate }));
@@ -309,9 +303,10 @@
 
   function reportStats() {
     if (!viewing || !socket || socket.readyState !== WebSocket.OPEN) return;
+    if (waitingKey) requestKeyframe();
     const freshDropped = dropped - lastDroppedReported;
     if (freshDropped > 0 || decoder?.decodeQueueSize) {
-      socket.send(JSON.stringify({ kind: 'stats', dropped: freshDropped, latencyMs, queue: decoder?.decodeQueueSize ?? 0 }));
+      socket.send(JSON.stringify({ kind: 'control', action: 'stats', dropped: freshDropped, latencyMs, queue: decoder?.decodeQueueSize ?? 0 }));
     }
     lastDroppedReported = dropped;
   }
@@ -326,8 +321,7 @@
       immersive = false;
       return;
     }
-    // Safari on iPad has no Fullscreen API for a page element. A fixed overlay fills the installed
-    // PWA window instead of reporting that full screen is unsupported.
+    // Some mobile browsers restrict the Fullscreen API to video elements.
     if (typeof stage.requestFullscreen === 'function') {
       try {
         await stage.requestFullscreen();
@@ -337,10 +331,6 @@
       }
     }
     immersive = true;
-  }
-
-  function exitImmersive() {
-    immersive = false;
   }
 
   function onFullscreenChange() {
@@ -369,13 +359,10 @@
     return list;
   }
 
-  function normalize(event: { clientX: number; clientY: number }): { x: number; y: number } {
+  function normalize(event: { clientX: number; clientY: number }) {
     const rect = canvas?.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return { x: 0.5, y: 0.5 };
-    return {
-      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
-    };
+    if (!rect || !actualWidth || !actualHeight || !rect.width || !rect.height) return { x: 0.5, y: 0.5, inside: false };
+    return screenPoint(rect, actualWidth, actualHeight, event.clientX, event.clientY);
   }
 
   function queueMove(x: number, y: number, modifiers: string[] = []) {
@@ -416,17 +403,18 @@
 
   function onStagePointerDown(event: PointerEvent) {
     if (!controlActive) return;
+    const point = normalize(event);
+    if (!point.inside) return;
     event.preventDefault();
     stage?.focus();
-    const point = normalize(event);
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
     activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (event.pointerType === 'touch') {
-      (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
       if (activePointers.size === 1) {
         touchMode = 'pointer';
         touchMoved = false;
         touchStartAt = performance.now();
-        touchStart = point;
+        touchStart = { x: event.clientX, y: event.clientY };
         touchPointer = point;
         queueMove(point.x, point.y, eventModifiers(event));
       } else if (activePointers.size === 2) {
@@ -446,6 +434,7 @@
   function onStagePointerMove(event: PointerEvent) {
     if (!controlActive) return;
     const point = normalize(event);
+    if (!activePointers.has(event.pointerId) && (!point.inside || event.pointerType === 'touch')) return;
     if (event.pointerType === 'touch' && activePointers.has(event.pointerId)) {
       activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (activePointers.size >= 2) {
@@ -467,17 +456,8 @@
         return;
       }
       if (touchMode === 'pointer') {
-        const rect = canvas?.getBoundingClientRect();
-        if (!rect) return;
-        const stepX = (event.clientX - touchStart.x) / Math.max(rect.width, 160);
-        const stepY = (event.clientY - touchStart.y) / Math.max(rect.height, 120);
-        if (Math.abs(stepX) + Math.abs(stepY) > 0.004) touchMoved = true;
-        touchPointer = {
-          x: Math.min(1, Math.max(0, touchPointer.x + stepX * 1.6)),
-          y: Math.min(1, Math.max(0, touchPointer.y + stepY * 1.6)),
-        };
-        // Touch drag on the picture follows the finger directly; a tap clicks where it landed.
-        touchStart = { x: event.clientX, y: event.clientY };
+        if (Math.hypot(event.clientX - touchStart.x, event.clientY - touchStart.y) > 5) touchMoved = true;
+        touchPointer = point;
         queueMove(point.x, point.y, eventModifiers(event));
       }
       return;
@@ -487,7 +467,8 @@
 
   function onStagePointerUp(event: PointerEvent) {
     if (!controlActive) return;
-    activePointers.delete(event.pointerId);
+    if (!activePointers.delete(event.pointerId)) return;
+    if (event.type === 'pointercancel') return releaseInput();
     if (event.pointerType === 'touch') {
       if (touchMode === 'gesture') {
         if (activePointers.size < 2) touchMode = activePointers.size === 1 ? 'pointer' : 'none';
@@ -522,13 +503,14 @@
     if (!controlActive) return;
     event.preventDefault();
     const point = normalize(event);
+    if (!point.inside) return;
     sendWheel(-event.deltaY / 40, event.deltaX / 40, eventModifiers(event), point);
   }
 
   function onStageKeyDown(event: KeyboardEvent) {
     if (!controlActive) return;
     const target = event.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON' || target.isContentEditable)) return;
     event.preventDefault();
     sendKey(event.code, event.key, true, eventModifiers(event));
   }
@@ -536,7 +518,7 @@
   function onStageKeyUp(event: KeyboardEvent) {
     if (!controlActive) return;
     const target = event.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON' || target.isContentEditable)) return;
     event.preventDefault();
     sendKey(event.code, event.key, false, eventModifiers(event));
   }
@@ -627,7 +609,6 @@
 
 <div class="page-stack">
   <section class="card">
-    <div class="section-heading"><h3>{t('screen')}</h3></div>
     <div class="screen-controls">
       <div class="screen-options">
         <label class="setting-row">
@@ -648,14 +629,14 @@
           <span class="secondary small">{t('screenMode')}</span>
           <div class="screen-mode-grid" role="radiogroup" aria-label={t('screenMode')}>
             <label class:selected={mode === 'desktop'} class="screen-mode-card">
-              <input type="radio" name="screen-mode" value="desktop" bind:group={mode} disabled={viewing} />
+              <input type="radio" name="screen-mode" value="desktop" bind:group={mode} disabled={viewing || connecting} />
               <span class="screen-mode-copy">
-                <strong><span class="row-with-icon"><Icon name="remote" size={18} />{t('screenModeDesktop')}</span></strong>
+                <strong><span class="row-with-icon"><Icon name="computer" size={18} />{t('screenModeDesktop')}</span></strong>
                 <span class="secondary small">{t('screenModeDesktopHint')}</span>
               </span>
             </label>
             <label class:selected={mode === 'virtual'} class="screen-mode-card">
-              <input type="radio" name="screen-mode" value="virtual" bind:group={mode} disabled={viewing} />
+              <input type="radio" name="screen-mode" value="virtual" bind:group={mode} disabled={viewing || connecting} />
               <span class="screen-mode-copy">
                 <strong><span class="row-with-icon"><Icon name="display" size={18} />{t('screenModeVirtual')}</span></strong>
                 <span class="secondary small">{t('screenVirtualHint')}</span>
@@ -679,7 +660,7 @@
           <button class="secondary-button" on:click={fullscreen}>{fullscreenActive ? t('screenExitFullscreen') : t('screenFullscreen')}</button>
           <button class="primary" on:click={() => stop()}>{t('screenStop')}</button>
         {:else}
-          <button class="primary" on:click={start} disabled={connecting}>{connecting ? t('loading') : t('screenWatch')}</button>
+          <button class="primary" on:click={start} disabled={connecting}><Icon name="play" size={18} />{connecting ? t('loading') : t('screenWatch')}</button>
         {/if}
       </div>
     </div>
@@ -711,8 +692,8 @@
       >
         <canvas bind:this={canvas} class="screen-canvas"></canvas>
         {#if waitingKey}<span class="screen-waiting">{t('screenWaiting')}</span>{/if}
-        {#if immersive}
-          <button class="screen-exit-fullscreen" on:pointerdown|stopPropagation on:click|stopPropagation={exitImmersive}>{t('screenExitFullscreen')}</button>
+        {#if fullscreenActive}
+          <button class="screen-exit-fullscreen" aria-label={t('screenExitFullscreen')} title={t('screenExitFullscreen')} on:pointerdown|stopPropagation on:click|stopPropagation={fullscreen}>×</button>
         {/if}
       </div>
       {#if controlActive}

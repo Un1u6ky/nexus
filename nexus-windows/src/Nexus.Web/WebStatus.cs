@@ -12,7 +12,6 @@ public sealed record WebPermissions
     public bool Screen { get; init; }
     public bool RemoteInput { get; init; }
     public bool Media { get; init; }
-    public bool Notifications { get; init; }
     public bool DeviceControl { get; init; }
 }
 
@@ -25,7 +24,6 @@ public enum WebPermission
     Screen,
     RemoteInput,
     Media,
-    Notifications,
     DeviceControl,
 }
 
@@ -40,7 +38,6 @@ public static class WebPermissionsExtensions
         WebPermission.Screen,
         WebPermission.RemoteInput,
         WebPermission.Media,
-        WebPermission.Notifications,
         WebPermission.DeviceControl,
     ];
 
@@ -54,7 +51,6 @@ public static class WebPermissionsExtensions
         WebPermission.Screen => "screen",
         WebPermission.RemoteInput => "remote-input",
         WebPermission.Media => "media",
-        WebPermission.Notifications => "notifications",
         WebPermission.DeviceControl => "device-control",
         _ => "device-info",
     };
@@ -69,7 +65,6 @@ public static class WebPermissionsExtensions
         WebPermission.Screen => "Screen",
         WebPermission.RemoteInput => "Mouse and keyboard",
         WebPermission.Media => "Camera and microphone",
-        WebPermission.Notifications => "Notifications",
         WebPermission.DeviceControl => "Device control",
         _ => "Device name and capabilities",
     };
@@ -83,7 +78,6 @@ public static class WebPermissionsExtensions
         WebPermission.Screen => permissions.Screen,
         WebPermission.RemoteInput => permissions.RemoteInput,
         WebPermission.Media => permissions.Media,
-        WebPermission.Notifications => permissions.Notifications,
         WebPermission.DeviceControl => permissions.DeviceControl,
         _ => false,
     };
@@ -97,7 +91,6 @@ public static class WebPermissionsExtensions
         WebPermission.Screen => permissions with { Screen = allowed },
         WebPermission.RemoteInput => permissions with { RemoteInput = allowed },
         WebPermission.Media => permissions with { Media = allowed },
-        WebPermission.Notifications => permissions with { Notifications = allowed },
         WebPermission.DeviceControl => permissions with { DeviceControl = allowed },
         _ => permissions,
     };

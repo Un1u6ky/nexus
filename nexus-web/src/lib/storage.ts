@@ -31,7 +31,6 @@ export function remove(keyName: string): void {
 export const credentialKey = 'credential';
 export const languageKey = 'language';
 export const themeKey = 'theme';
-export const notificationsKey = 'notifications';
 export const transfersKey = 'transfers';
 export const serverUrlsKey = 'server-urls';
 export const bootstrapUrlsKey = 'bootstrap-urls';

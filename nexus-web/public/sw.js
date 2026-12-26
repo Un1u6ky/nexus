@@ -1,4 +1,4 @@
-const CACHE = 'nexus-web-shell-v8';
+const CACHE = 'nexus-web-shell-v12';
 const STATIC = new Set(['/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/precache.json']);
 
 self.addEventListener('install', (event) => {
@@ -17,16 +17,6 @@ self.addEventListener('activate', (event) => {
     const names = await caches.keys();
     await Promise.all(names.filter((name) => name.startsWith('nexus-web-shell-') && name !== CACHE).map((name) => caches.delete(name)));
     await self.clients.claim();
-  })());
-});
-
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  event.waitUntil((async () => {
-    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const open = windows.find((client) => client.url.startsWith(self.registration.scope));
-    if (open) return open.focus();
-    return self.clients.openWindow('/');
   })());
 });
 

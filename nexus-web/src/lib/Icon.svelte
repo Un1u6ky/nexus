@@ -4,18 +4,16 @@
 </script>
 
 <svg class="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  {#if name === 'overview'}
-    <path d="M4 11.5 12 4l8 7.5" /><path d="M6 10v9h12v-9" />
-  {:else if name === 'devices'}
+  {#if name === 'devices'}
     <rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8m-4-4v4" />
+  {:else if name === 'share'}
+    <path d="M12 15V4m0 0L8 8m4-4 4 4" /><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
   {:else if name === 'files'}
     <path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
   {:else if name === 'clipboard'}
     <rect x="6" y="4" width="12" height="17" rx="2" /><path d="M9 4h6v3H9zM9 11h6M9 15h4" />
   {:else if name === 'handoff'}
     <path d="M4 12h14m0 0-5-5m5 5-5 5" />
-  {:else if name === 'notifications'}
-    <path d="M6 17V11a6 6 0 1 1 12 0v6l2 2H4z" /><path d="M10 21h4" />
   {:else if name === 'media'}
     <rect x="4" y="5" width="16" height="14" rx="3" /><path d="m10 9 5 3-5 3z" />
   {:else if name === 'screen'}
@@ -23,7 +21,9 @@
   {:else if name === 'remote'}
     <rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 7h6M9 11h6M9 15h3" />
   {:else if name === 'control'}
-    <path d="M12 3v10m0 0 4-4m-4 4-4-4" /><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" />
+    <path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+  {:else if name === 'phone' || name === 'tablet'}
+    <rect x={name === 'phone' ? 6 : 3} y="2" width={name === 'phone' ? 12 : 18} height="20" rx="3"/><path d="M10 19h4"/>
   {:else if name === 'settings'}
     <circle cx="12" cy="12" r="3" /><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.2-.8.2-1.2Z" />
   {:else if name === 'lock'}

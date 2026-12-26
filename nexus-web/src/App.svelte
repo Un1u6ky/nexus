@@ -1,20 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ApiError, currentSession, disconnect, openSession, publicInfo, type ClipboardImageEvent, type ClipboardTextEvent, type CommandEvent, type DeviceState, type DeviceStateEvent, type HandoffEvent, type MediaEvent, type NotificationEvent, type NotificationPost, type PublicInfo, type Section, type SessionState, type ShownNotification, type SharedFileEvent, type TransferEvent } from './lib/api';
+  import { ApiError, currentSession, disconnect, openSession, publicInfo, type ClipboardImageEvent, type ClipboardTextEvent, type CommandEvent, type DeviceState, type DeviceStateEvent, type HandoffEvent, type PublicInfo, type RemoteTab, type Section, type SessionState, type ShareTab, type SharedFileEvent, type TransferEvent } from './lib/api';
   import { systemLanguage, translate, type Language, type MessageKey } from './lib/i18n';
-  import { bootstrapUrlsKey, credentialKey, handoffHistoryKey, languageKey, notificationsKey, read, remove, serverUrlsKey, themeKey, transfersKey, write } from './lib/storage';
+  import { bootstrapUrlsKey, credentialKey, handoffHistoryKey, languageKey, read, remove, serverUrlsKey, themeKey, transfersKey, write } from './lib/storage';
   import type { Theme } from './lib/theme';
   import Pairing from './lib/Pairing.svelte';
-  import Overview from './lib/Overview.svelte';
   import Devices from './lib/Devices.svelte';
-  import Files from './lib/Files.svelte';
-  import Clipboard from './lib/Clipboard.svelte';
-  import Notifications from './lib/Notifications.svelte';
+  import Share from './lib/Share.svelte';
   import Media from './lib/Media.svelte';
   import Screen from './lib/Screen.svelte';
-  import Remote from './lib/Remote.svelte';
-  import Handoff from './lib/Handoff.svelte';
-  import Control from './lib/Control.svelte';
+  import RemoteArea from './lib/RemoteArea.svelte';
   import Icon from './lib/Icon.svelte';
   import Settings from './lib/Settings.svelte';
 
@@ -24,20 +19,29 @@
     userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
   }
 
+  const sectionTitles: Record<Section, MessageKey> = {
+    devices: 'devices',
+    share: 'share',
+    media: 'mediaTab',
+    screen: 'screen',
+    remote: 'remoteSection',
+    settings: 'settings',
+  };
+  const navTitles: Record<Section, MessageKey> = { ...sectionTitles, screen: 'screenTab' };
+
   let phase: Phase = 'loading';
   let info: PublicInfo | null = null;
   let state: SessionState | null = null;
-  let section: Section = 'overview';
+  let section: Section = 'devices';
+  let shareTab: ShareTab = 'files';
+  let remoteTab: RemoteTab = 'touchpad';
   let clipboardEvents: ClipboardTextEvent[] = [];
   let clipboardImages: ClipboardImageEvent[] = [];
   let fileEvents: SharedFileEvent[] = [];
   let handoffEvents: HandoffEvent[] = [];
   let transferEvents: TransferEvent[] = loadTransfers();
-  let lastMedia: MediaEvent | null = null;
   let deviceState: DeviceState | null = null;
-  let shownNotifications: ShownNotification[] = [];
-  let notificationsEnabled = read(notificationsKey) === 'on';
-  let notificationPermission: NotificationPermission = typeof Notification === 'undefined' ? 'denied' : Notification.permission;
+  let stateExpiry: ReturnType<typeof setTimeout> | undefined;
   let languagePreference: 'system' | Language = read(languageKey) === 'en' || read(languageKey) === 'ru' ? read(languageKey) as Language : 'system';
   let language: Language;
   let theme: Theme = read(themeKey) === 'light' || read(themeKey) === 'dark' ? read(themeKey) as Theme : 'system';
@@ -72,15 +76,13 @@
       return false;
     }
   }) ?? bootstrapUrls[0] ?? `http://${location.hostname}:47625/`;
-  // A permission taken away removes its section; the page falls back to Overview.
-  $: if (state && !sections.includes(section)) section = 'overview';
+  // A permission taken away removes its section; the page falls back to Devices.
+  $: if (state && !sections.includes(section)) section = 'devices';
   // Data received under a permission is not kept once the owner takes the permission away.
   $: if (state && !state.permissions.clipboard) {
     clipboardEvents = [];
     clipboardImages = [];
   }
-  $: if (state && !state.permissions.notifications) shownNotifications = [];
-  $: if (state && !state.permissions.media) lastMedia = null;
   $: if (state && !state.permissions.files) {
     transferEvents = [];
     fileEvents = [];
@@ -90,12 +92,12 @@
     handoffEvents = [];
     remove(handoffHistoryKey);
   }
-  $: if (state && !state.permissions.deviceControl) deviceState = null;
+  $: if (!socketConnected || !state?.permissions.deviceControl) deviceState = null;
   $: t = (key: MessageKey, values: Record<string, string> = {}) => translate(language, key, values);
   $: if (typeof document !== 'undefined') {
     document.documentElement.lang = language;
     document.documentElement.dataset.theme = theme;
-    document.title = `${t(section)} — Nexus`;
+    document.title = `${t(sectionTitles[section])} — Nexus`;
   }
 
   onMount(() => {
@@ -141,6 +143,7 @@
       socket?.close();
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (offlineTimer) clearTimeout(offlineTimer);
+      clearTimeout(stateExpiry);
       window.removeEventListener('beforeinstallprompt', install);
       window.removeEventListener('online', online);
       window.removeEventListener('focus', wakeOffline);
@@ -228,7 +231,7 @@
     state = next;
     phase = 'ready';
     manualDisconnect = false;
-    section = 'overview';
+    section = 'devices';
     connectEvents();
   }
 
@@ -250,16 +253,18 @@
     socket.onmessage = (event) => {
       if (generation !== connectionGeneration || typeof event.data !== 'string') return;
       try {
-        const message = JSON.parse(event.data) as SessionState | ClipboardTextEvent | ClipboardImageEvent | TransferEvent | NotificationEvent | MediaEvent | SharedFileEvent | HandoffEvent | CommandEvent | DeviceStateEvent;
+        const message = JSON.parse(event.data) as SessionState | ClipboardTextEvent | ClipboardImageEvent | TransferEvent | SharedFileEvent | HandoffEvent | CommandEvent | DeviceStateEvent;
         if (message.type === 'state') state = message;
         else if (message.type === 'event' && message.kind === 'clipboard') clipboardEvents = [message, ...clipboardEvents].slice(0, 50);
         else if (message.type === 'event' && message.kind === 'clipboard-image') clipboardImages = [message, ...clipboardImages].slice(0, 20);
         else if (message.type === 'event' && message.kind === 'transfer') { transferEvents = mergeTransfer(transferEvents, message); persistTransfers(); }
-        else if (message.type === 'event' && message.kind === 'notification') receiveNotification(message);
-        else if (message.type === 'event' && message.kind === 'media') lastMedia = message;
         else if (message.type === 'event' && message.kind === 'file') fileEvents = [message, ...fileEvents.filter((item) => item.id !== message.id)].slice(0, 100);
         else if (message.type === 'event' && message.kind === 'handoff') handoffEvents = [message, ...handoffEvents].slice(0, 50);
-        else if (message.type === 'event' && message.kind === 'device-state') deviceState = { volume: message.volume, muted: message.muted, actions: message.actions };
+        else if (message.type === 'event' && message.kind === 'device-state' && state?.permissions.deviceControl) {
+          deviceState = { volume: message.volume, muted: message.muted, actions: message.actions };
+          clearTimeout(stateExpiry);
+          stateExpiry = setTimeout(() => { deviceState = null; }, 6000);
+        }
       } catch (_error) {
         // A non-JSON message carries no state and is ignored.
       }
@@ -329,66 +334,8 @@
     clipboardImages = [];
     fileEvents = [];
     handoffEvents = [];
-    shownNotifications = [];
-    lastMedia = null;
     deviceState = null;
     phase = 'pairing';
-  }
-
-  /// Keeps the notification list the way the Mac app does: a repeated post updates its entry,
-  /// a dismiss marks the phone's entries, and the list stops at 100.
-  function receiveNotification(event: NotificationEvent) {
-    let post: NotificationPost;
-    try {
-      post = JSON.parse(event.json) as NotificationPost;
-    } catch (_error) {
-      return;
-    }
-    if (post.kind === 'dismiss' && post.id) {
-      shownNotifications = shownNotifications.map((item) => item.id === post.id && item.deviceId === event.deviceId ? { ...item, dismissed: true } : item);
-      return;
-    }
-    if (post.kind !== 'post' || !post.id) return;
-    const entry: ShownNotification = {
-      key: crypto.randomUUID(),
-      id: post.id,
-      deviceId: event.deviceId,
-      app: post.app ?? '',
-      title: post.title ?? '',
-      body: post.body ?? '',
-      time: post.time ?? event.at,
-      dismissed: false,
-      reply: post.reply === true,
-    };
-    const repeated = shownNotifications.find((item) => item.id === entry.id && item.deviceId === entry.deviceId && item.title === entry.title && item.body === entry.body);
-    shownNotifications = [entry, ...shownNotifications.filter((item) => item !== repeated)].slice(0, 100);
-    if (!repeated) void showBrowserNotification(entry);
-  }
-
-  async function showBrowserNotification(entry: ShownNotification) {
-    if (!notificationsEnabled || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    const title = entry.title || entry.app || 'Nexus';
-    const options: NotificationOptions = { body: entry.body, tag: entry.key, icon: '/icons/icon-192.png', data: { url: '/' } };
-    try {
-      const registration = await navigator.serviceWorker?.getRegistration();
-      if (registration) await registration.showNotification(title, options);
-      else new Notification(title, options);
-    } catch (_error) {
-      // The list still shows it when the browser refuses.
-    }
-  }
-
-  async function toggleNotifications() {
-    if (typeof Notification === 'undefined') return;
-    if (notificationsEnabled) {
-      notificationsEnabled = false;
-      write(notificationsKey, 'off');
-      return;
-    }
-    const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-    notificationPermission = permission;
-    notificationsEnabled = permission === 'granted';
-    write(notificationsKey, notificationsEnabled ? 'on' : 'off');
   }
 
   /// Progress events repeat for one transfer; the row keeps its place and takes the newest values.
@@ -439,6 +386,11 @@
     }
   }
 
+  function navigate(item: Section) {
+    section = item;
+    window.scrollTo(0, 0);
+  }
+
   function browserName(): string {
     const ua = navigator.userAgent;
     if (/iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'iPad';
@@ -475,35 +427,44 @@
 {:else if phase === 'ready' && state && info}
   <div class="app-shell">
     <aside class="sidebar">
-      <div class="brand"><img src="/favicon.svg" alt="" /><strong>Nexus</strong></div>
+      <div class="brand"><img src="/favicon.svg" alt="" /><strong>Nexus Web</strong></div>
       <nav aria-label="Nexus">
-        {#each sections as item}
-          <button class:active={section === item} class="nav-item" on:click={() => section = item} aria-current={section === item ? 'page' : undefined}>
-            <span class="nav-symbol"><Icon name={item} size={19} /></span><span>{t(item as MessageKey)}</span>
+        {#each sections as item (item)}
+          <button class:active={section === item} class="nav-item" on:click={() => navigate(item)} aria-current={section === item ? 'page' : undefined}>
+            <span class="nav-symbol" data-section={item}><Icon name={item} size={17} /></span><span>{t(sectionTitles[item])}</span>
           </button>
         {/each}
       </nav>
-      <div class="sidebar-foot"><span class:online={socketConnected} class="status-dot"></span><span>{socketConnected ? t('connected') : t('reconnecting')}</span></div>
     </aside>
     <div class="workspace">
-      <header class="topbar"><div><p class="eyebrow">Nexus Web</p><h1>{t(section)}</h1></div><span class:online={socketConnected} class="status-pill">{socketConnected ? t('connected') : t('reconnecting')}</span></header>
+      <header class="topbar">
+        <h1>{t(sectionTitles[section])}</h1>
+        <span class="host-status" title={socketConnected ? t('connected') : t('reconnecting')}>
+          <span class:online={socketConnected} class="status-dot"></span>
+          <span>{socketConnected ? state.host.name || t('connected') : t('reconnecting')}</span>
+        </span>
+      </header>
       <main class="content">
-        {#if section === 'overview'}<Overview {language} {state} {socketConnected} />
-        {:else if section === 'devices'}<Devices {language} {state} {socketConnected} />
-        {:else if section === 'files'}<Files {language} events={transferEvents} fileEvents={fileEvents} />
-        {:else if section === 'clipboard'}<Clipboard {language} events={clipboardEvents} images={clipboardImages} />
-        {:else if section === 'handoff'}<Handoff {language} {standalone} events={handoffEvents} />
-        {:else if section === 'notifications'}<Notifications {language} items={shownNotifications} enabled={notificationsEnabled} permission={notificationPermission} onToggle={toggleNotifications} />
-        {:else if section === 'media'}<Media {language} event={lastMedia} />
-        {:else if section === 'screen'}<Screen {language} canControl={state.permissions.remoteInput} />
-        {:else if section === 'remote'}<Remote {language} platform={state.host.platform} />
-        {:else if section === 'control'}<Control {language} {deviceState} />
-        {:else}<Settings {language} {languagePreference} {theme} {state} {info} installAvailable={!!installPrompt} {installing} {pwaReady} {standalone} {storagePersistent} onLanguage={changeLanguage} onTheme={changeTheme} onInstall={install} onDisconnect={disconnectHere} />{/if}
+        {#if section === 'devices'}
+          <Devices {language} {state} {socketConnected} />
+        {:else if section === 'share'}
+          <Share {language} bind:tab={shareTab} permissions={state.permissions} {standalone} events={transferEvents} {fileEvents} clipboardEvents={clipboardEvents} clipboardImages={clipboardImages} {handoffEvents} />
+        {:else if section === 'media'}
+          <Media {language} {deviceState} canControl={state.permissions.deviceControl} />
+        {:else if section === 'screen'}
+          <Screen {language} canControl={state.permissions.remoteInput} />
+        {:else if section === 'remote'}
+          <RemoteArea {language} bind:tab={remoteTab} permissions={state.permissions} platform={state.host.platform} {deviceState} />
+        {:else}
+          <Settings {language} {languagePreference} {theme} {state} {info} installAvailable={!!installPrompt} {installing} {pwaReady} {standalone} {storagePersistent} onLanguage={changeLanguage} onTheme={changeTheme} onInstall={install} onDisconnect={disconnectHere} />
+        {/if}
       </main>
     </div>
     <nav class="bottom-nav" aria-label="Nexus">
-      {#each sections as item}
-        <button class:active={section === item} on:click={() => section = item} aria-current={section === item ? 'page' : undefined}><span class="nav-symbol"><Icon name={item} size={20} /></span><span>{t(item as MessageKey)}</span></button>
+      {#each sections as item (item)}
+        <button class:active={section === item} on:click={() => navigate(item)} aria-current={section === item ? 'page' : undefined}>
+          <Icon name={item} size={22} />{t(navTitles[item])}
+        </button>
       {/each}
     </nav>
   </div>

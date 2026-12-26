@@ -635,13 +635,6 @@ public sealed class NexusClient : IDisposable
     /// Stops the browser camera/microphone source and browser sound from the native Nexus Web panel.
     public void WebStopBrowserMedia() => Check(NexusNative.WebStopBrowserMedia(Handle));
 
-    /// Forwards a phone notification the app received over ANCS to Nexus Web browsers that allow notifications.
-    public void WebPublishPhoneNotification(Guid device, string json)
-    {
-        var id = NexusNative.WriteUuid(device);
-        Check(NexusNative.WebPublishPhoneNotification(Handle, ref id, json));
-    }
-
     /// Sends one compressed H.264 Annex-B screen frame to Nexus Web browser viewers.
     public void WebScreenFrame(byte[] bytes, ulong timestampUs, bool keyframe, ushort width, ushort height, ushort fps) =>
         Check(NexusNative.WebScreenFrame(Handle, bytes, (nuint)bytes.Length, timestampUs, keyframe ? 1 : 0, width, height, fps));
@@ -662,7 +655,7 @@ public sealed class NexusClient : IDisposable
     public void WebReportError(string code, string message) =>
         Check(NexusNative.WebReportError(Handle, code, message));
 
-    /// Installs the app's clipboard/notification policy for Nexus Web. The callback may run on a core thread.
+    /// Installs the app's clipboard policy for Nexus Web. The callback may run on a core thread.
     public void WebSetPolicy(Func<int, Guid, bool>? policy)
     {
         if (disposed || handle.IsInvalid)
@@ -1220,9 +1213,6 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_stop_browser_media")]
     public static extern Result WebStopBrowserMedia(IntPtr core);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_publish_phone_notification")]
-    public static extern Result WebPublishPhoneNotification(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_web_screen_frame")]
     public static extern Result WebScreenFrame(IntPtr core, byte[] data, nuint len, ulong timestampUs, int keyframe, ushort width, ushort height, ushort fps);

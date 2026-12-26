@@ -37,7 +37,6 @@ public sealed partial class MainWindow
         model.WebPolicy = (kind, id) => kind switch
         {
             1 => model.WebClipboardEnabled && hub.Permissions.Allows(DevicePermissions.Kind.Clipboard, id),
-            2 => hub.Permissions.Allows(DevicePermissions.Kind.Notifications, id),
             _ => true,
         };
         hub.Changed += RenderFeaturesSoon;

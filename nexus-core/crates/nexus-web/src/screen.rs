@@ -35,6 +35,8 @@ pub struct ScreenFrame {
 pub struct ScreenSession {
     config_dirty: AtomicBool,
     frames: Mutex<VecDeque<Arc<ScreenFrame>>>,
+    errors: Mutex<VecDeque<String>>,
+    pub input: AtomicBool,
     pub notify: tokio::sync::Notify,
     pub dropped: AtomicU64,
     pub sent: AtomicU64,
@@ -47,6 +49,8 @@ impl ScreenSession {
         Self {
             config_dirty: AtomicBool::new(true),
             frames: Mutex::new(VecDeque::with_capacity(SCREEN_QUEUE_FRAMES)),
+            errors: Mutex::new(VecDeque::new()),
+            input: AtomicBool::new(false),
             notify: tokio::sync::Notify::new(),
             dropped: AtomicU64::new(0),
             sent: AtomicU64::new(0),
@@ -64,7 +68,12 @@ impl ScreenSession {
     }
 
     pub fn mark_config_dirty(&self) {
+        self.frames.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.config_dirty.store(true, Ordering::Release);
+    }
+
+    pub fn drain_errors(&self) -> Vec<String> {
+        self.errors.lock().unwrap_or_else(PoisonError::into_inner).drain(..).collect()
     }
 
     pub fn push_frame(&self, frame: Arc<ScreenFrame>) {
@@ -96,7 +105,6 @@ pub struct ScreenHub {
     frames: AtomicU64,
     dropped: AtomicU64,
     last_fps: Mutex<(u32, Instant)>,
-    errors: Mutex<VecDeque<String>>,
 }
 
 impl Default for ScreenHub {
@@ -108,7 +116,6 @@ impl Default for ScreenHub {
             frames: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             last_fps: Mutex::new((0, Instant::now())),
-            errors: Mutex::new(VecDeque::new()),
         }
     }
 }
@@ -133,21 +140,19 @@ impl ScreenHub {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
     }
 
-    /// Shows an error from the app to every open screen or remote-input browser.
-    pub fn push_error(&self, text: String) {
-        let mut errors = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
-        if errors.len() >= 16 {
-            errors.pop_front();
-        }
-        errors.push_back(text);
-        drop(errors);
+    /// An error belongs to current viewers or input clients. Never replay it on a later connection.
+    pub fn push_error(&self, text: String, input: bool) {
         for session in self.sessions() {
+            let active = if input { &session.input } else { &session.active };
+            if !active.load(Ordering::Acquire) { continue; }
+            let mut errors = session.errors.lock().unwrap_or_else(PoisonError::into_inner);
+            if errors.len() >= 16 {
+                errors.pop_front();
+            }
+            errors.push_back(text.clone());
+            drop(errors);
             session.notify.notify_one();
         }
-    }
-
-    pub fn drain_errors(&self) -> Vec<String> {
-        self.errors.lock().unwrap_or_else(PoisonError::into_inner).drain(..).collect()
     }
 
     pub fn active_viewers(&self) -> usize {
@@ -258,7 +263,11 @@ pub fn quality_step(width: u16, height: u16, fps: u16) -> (u16, u16, u16) {
 /// The control JSON a browser sends when it changes the screen.
 pub fn screen_control(value: &Value) -> Option<Value> {
     let kind = value.get("kind")?.as_str()?;
-    let action = value.get("action")?.as_str()?;
+    let action = match kind {
+        "stats" => "stats", // Older installed shells sent statistics without a control envelope.
+        "control" => value.get("action")?.as_str()?,
+        _ => return None,
+    };
     match action {
         "start" => {
             let width = value.get("width").and_then(Value::as_u64).unwrap_or(1920) as u16;
@@ -282,9 +291,9 @@ pub fn screen_control(value: &Value) -> Option<Value> {
             let dropped = value.get("dropped").and_then(Value::as_u64).unwrap_or(0);
             let latency = value.get("latencyMs").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 600_000.0);
             let queue = value.get("queue").and_then(Value::as_u64).unwrap_or(0);
-            Some(json!({"kind": "stats", "dropped": dropped, "latencyMs": latency, "queue": queue}))
+            Some(json!({"kind": "control", "action": "stats", "dropped": dropped, "latencyMs": latency, "queue": queue}))
         }
-        _ => { let _ = kind; None }
+        _ => None,
     }
 }
 
@@ -316,6 +325,25 @@ impl RateLimit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failures_only_reach_matching_active_sessions() {
+        let hub = ScreenHub::default();
+        hub.push_error("old".into(), false);
+        let (_, viewer) = hub.register();
+        let (_, both) = hub.register();
+        let (_, trackpad) = hub.register();
+        viewer.active.store(true, Ordering::Release);
+        both.active.store(true, Ordering::Release);
+        both.input.store(true, Ordering::Release);
+        trackpad.input.store(true, Ordering::Release);
+        hub.push_error("input".into(), true);
+        hub.push_error("screen".into(), false);
+        assert_eq!(viewer.drain_errors(), ["screen"]);
+        assert_eq!(both.drain_errors(), ["input", "screen"]);
+        assert_eq!(trackpad.drain_errors(), ["input"]);
+        assert!(hub.register().1.drain_errors().is_empty());
+    }
 
     #[test]
     fn binary_header_round_trips() {

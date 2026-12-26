@@ -6,7 +6,6 @@ export interface Permissions {
   screen: boolean;
   remoteInput: boolean;
   media: boolean;
-  notifications: boolean;
   deviceControl: boolean;
 }
 
@@ -29,7 +28,9 @@ export interface HostInfo {
   webAccess: boolean;
 }
 
-export type Section = 'overview' | 'devices' | 'files' | 'clipboard' | 'handoff' | 'notifications' | 'media' | 'screen' | 'remote' | 'control' | 'settings';
+export type Section = 'devices' | 'share' | 'media' | 'screen' | 'remote' | 'settings';
+export type ShareTab = 'files' | 'clipboard' | 'handoff';
+export type RemoteTab = 'touchpad' | 'control';
 
 export interface SessionState {
   type: 'state';
@@ -151,59 +152,6 @@ export interface UploadResult {
   saved?: boolean;
 }
 
-/// The phone's microphone as it reaches the browser.
-export interface MediaEvent {
-  type: 'event';
-  kind: 'media';
-  state: 'ready' | 'audio' | 'video-config' | 'video' | 'stopped';
-  timestamp?: number;
-  sampleRate?: number;
-  channels?: number;
-  /// Int16 PCM, base64, channels interleaved.
-  data?: string;
-  codec?: string;
-  /// avcC, base64.
-  description?: string;
-  keyframe?: boolean;
-  at: number;
-}
-
-/// One notification feature message from a phone, as the app sent it.
-export interface NotificationEvent {
-  type: 'event';
-  kind: 'notification';
-  deviceId: string;
-  /// The app's JSON envelope: post, dismiss, or error.
-  json: string;
-  at: number;
-}
-
-export interface NotificationPost {
-  kind?: string;
-  id?: string;
-  app?: string;
-  title?: string;
-  body?: string;
-  time?: number;
-  reply?: boolean;
-  reason?: string;
-}
-
-/// A notification kept in the browser's list.
-export interface ShownNotification {
-  key: string;
-  /// The phone's notification id, used by a later dismiss.
-  id: string;
-  deviceId: string;
-  app: string;
-  title: string;
-  body: string;
-  time: number;
-  dismissed: boolean;
-  /// The phone's app takes a typed answer.
-  reply: boolean;
-}
-
 export interface PublicInfo {
   service: string;
   apiVersion: string;
@@ -278,22 +226,9 @@ export async function fileDevices(): Promise<NexusDevice[]> {
   return result.devices;
 }
 
-export async function trustedDevices(): Promise<NexusDevice[]> {
-  const result = await request<{ devices: NexusDevice[] }>('/api/v1/devices');
-  return result.devices;
-}
-
 export async function webBrowsers(): Promise<WebBrowserDevice[]> {
   const result = await request<{ browsers: WebBrowserDevice[] }>('/api/v1/browsers');
   return result.browsers;
-}
-
-export async function replyNotification(deviceId: string, id: string, text: string): Promise<void> {
-  await request<void>('/api/v1/notifications/reply', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ deviceId, id, text }),
-  });
 }
 
 /// Runs one of the app's allowed actions on the computer that serves the page.
@@ -313,31 +248,6 @@ export async function deviceState(): Promise<DeviceState> {
 /// Asks the native app for fresh volume and mute state; the answer arrives as a `device-state` event.
 export async function requestDeviceState(): Promise<void> {
   await request<void>('/api/v1/device/state', { method: 'POST' });
-}
-
-export interface MediaDevice {
-  deviceId: string;
-  name: string;
-  platform: string;
-  camera: boolean;
-  microphone: boolean;
-}
-
-export async function mediaDevices(): Promise<MediaDevice[]> {
-  const result = await request<{ devices: MediaDevice[] }>('/api/v1/media/devices');
-  return result.devices;
-}
-
-export async function openMedia(deviceId: string, video: boolean, audio: boolean): Promise<void> {
-  await request<void>('/api/v1/media/open', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ deviceId, video, audio }),
-  });
-}
-
-export async function closeMedia(): Promise<void> {
-  await request<void>('/api/v1/media/close', { method: 'POST' });
 }
 
 /// Continues a link or text on another device: a link opens there, text goes to its clipboard.

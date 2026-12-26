@@ -317,7 +317,7 @@ public sealed class WebRuntime : IDisposable
                 var copy = new byte[length];
                 Buffer.BlockCopy(data, 0, copy, 0, length);
                 model.WebSoundAudio(time, copy);
-            }, failed => model.WebReportError("core", failed));
+            }, failed => model.WebReportError("sound_failed", failed));
         }
         else
         {

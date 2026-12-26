@@ -565,7 +565,7 @@ void WebRuntime::soundEvent(const QString& action) {
                 }
             }, [core](QString message) {
                 if (core) {
-                    core->webReportError("core", message.toStdString());
+                    core->webReportError("sound_failed", message.toStdString());
                 }
             });
         }

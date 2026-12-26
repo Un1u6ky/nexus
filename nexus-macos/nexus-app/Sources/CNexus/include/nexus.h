@@ -268,7 +268,7 @@ NexusResult nexus_forget_identity(const char *data_dir);
    bootstrapUrl, httpsPort, bootstrapPort, pairingCode, pairingCodeExpiresUnix, qrSvg, qrMatrix,
    certificateFingerprint, hostname, browsers; qrMatrix is the QR modules as rows of 0 and 1 without the quiet
    zone, for windows that draw it themselves. Free the text with nexus_string_free. */
-/* kind 1: clipboard (global switch and per-device Shared clipboard); kind 2: notifications (per-device).
+/* kind 1: clipboard (global switch and per-device Shared clipboard).
    device is the other device's 16 UUID bytes; return nonzero when allowed. NULL allows all. */
 typedef int (*NexusWebPolicyCall)(void *context, int kind, const NexusUuid *device);
 void nexus_web_set_policy(NexusCore *core, NexusWebPolicyCall callback, void *context);
@@ -277,7 +277,7 @@ NexusResult nexus_web_autostart(NexusCore *core);
 NexusResult nexus_web_stop(NexusCore *core);
 char *nexus_web_status(NexusCore *core);
 char *nexus_web_rotate_code(NexusCore *core);
-/* name: device-info, files, clipboard, handoff, screen, remote-input, media, notifications, device-control. */
+/* name: device-info, files, clipboard, handoff, screen, remote-input, media, device-control. */
 NexusResult nexus_web_set_permission(NexusCore *core, const NexusUuid *device, const char *name, int allowed);
 NexusResult nexus_web_disconnect(NexusCore *core, const NexusUuid *device);
 NexusResult nexus_web_revoke(NexusCore *core, const NexusUuid *device);
@@ -294,15 +294,11 @@ NexusResult nexus_web_camera_frame(NexusCore *core, uint64_t timestamp_us, int k
 /* One block of this computer's sound for browsers: Int16 stereo 48 kHz. */
 NexusResult nexus_web_sound_audio(NexusCore *core, uint64_t timestamp_us, const uint8_t *data, size_t len);
 /* Tells connected browsers why the app could not start the screen or input. code: permission, session, core,
-   too_many, no_accessibility, no_screen_recording, media_busy, no_encoder, no_capture. */
+   too_many, no_accessibility, no_screen_recording, media_busy, no_encoder, no_capture,
+   sound_recording (system audio permission), sound_failed (system audio capture). */
 NexusResult nexus_web_report_error(NexusCore *core, const char *code, const char *message);
 /* Stops the browser camera/microphone source and browser sound capture (native panel Stop button). */
 NexusResult nexus_web_stop_browser_media(NexusCore *core);
-/* A notification from a phone (iPhone ANCS on Windows and Linux; Android arrives through the core) for
-   Nexus Web browsers. json is the notifications feature envelope (post, dismiss, error); device is the
-   trusted phone's UUID or zero when unknown. A no-op when Nexus Web is off or the phone's notifications
-   are turned off for the browser. */
-NexusResult nexus_web_publish_phone_notification(NexusCore *core, const NexusUuid *device, const char *json);
 /* One feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature. Returns at once. */
 NexusResult nexus_send_feature(NexusCore *core, const NexusUuid *peer, const char *json);
 /* Waits for the open session to write a remote-input event. Call off the UI thread. */

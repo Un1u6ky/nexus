@@ -9,10 +9,9 @@ public struct NexusWebPermissions: Codable, Equatable, Sendable {
     public var screen: Bool
     public var remoteInput: Bool
     public var media: Bool
-    public var notifications: Bool
     public var deviceControl: Bool
 
-    public init(deviceInfo: Bool = true, files: Bool = false, clipboard: Bool = false, handoff: Bool = false, screen: Bool = false, remoteInput: Bool = false, media: Bool = false, notifications: Bool = false, deviceControl: Bool = false) {
+    public init(deviceInfo: Bool = true, files: Bool = false, clipboard: Bool = false, handoff: Bool = false, screen: Bool = false, remoteInput: Bool = false, media: Bool = false, deviceControl: Bool = false) {
         self.deviceInfo = deviceInfo
         self.files = files
         self.clipboard = clipboard
@@ -20,7 +19,6 @@ public struct NexusWebPermissions: Codable, Equatable, Sendable {
         self.screen = screen
         self.remoteInput = remoteInput
         self.media = media
-        self.notifications = notifications
         self.deviceControl = deviceControl
     }
 
@@ -32,7 +30,6 @@ public struct NexusWebPermissions: Codable, Equatable, Sendable {
         case screen = "screen"
         case remoteInput = "remote-input"
         case media = "media"
-        case notifications = "notifications"
         case deviceControl = "device-control"
 
         /// English label; the window translates it.
@@ -45,7 +42,6 @@ public struct NexusWebPermissions: Codable, Equatable, Sendable {
             case .screen: "Screen"
             case .remoteInput: "Mouse and keyboard"
             case .media: "Camera and microphone"
-            case .notifications: "Notifications"
             case .deviceControl: "Device control"
             }
         }
@@ -59,7 +55,6 @@ public struct NexusWebPermissions: Codable, Equatable, Sendable {
             case .screen: permissions.screen
             case .remoteInput: permissions.remoteInput
             case .media: permissions.media
-            case .notifications: permissions.notifications
             case .deviceControl: permissions.deviceControl
             }
         }
@@ -73,7 +68,6 @@ public struct NexusWebPermissions: Codable, Equatable, Sendable {
             case .screen: permissions.screen = allowed
             case .remoteInput: permissions.remoteInput = allowed
             case .media: permissions.media = allowed
-            case .notifications: permissions.notifications = allowed
             case .deviceControl: permissions.deviceControl = allowed
             }
         }

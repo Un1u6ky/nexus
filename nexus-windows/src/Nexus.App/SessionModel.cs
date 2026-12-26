@@ -34,7 +34,7 @@ public sealed class SessionModel : IDisposable, IWebBackend
     }
 
     public ObservableCollection<NearbyDevice> Devices { get; } = new();
-    /// The app's clipboard/notification policy for Nexus Web, read on a core thread.
+    /// The app's clipboard policy for Nexus Web, read on a core thread.
     public Func<int, Guid, bool>? WebPolicy { get; set; }
     /// Nexus Web screen, input, media, and sound events from the core. Comes on the core's thread.
     public Action<NexusEvent>? WebEvent { get; set; }
@@ -885,18 +885,6 @@ public sealed class SessionModel : IDisposable, IWebBackend
         try
         {
             client?.WebReportError(code, message);
-        }
-        catch (NexusException)
-        {
-        }
-    }
-
-    /// Forwards an iPhone notification received over ANCS to Nexus Web browsers that allow notifications.
-    public void WebPublishPhoneNotification(Guid device, string json)
-    {
-        try
-        {
-            client?.WebPublishPhoneNotification(device, json);
         }
         catch (NexusException)
         {

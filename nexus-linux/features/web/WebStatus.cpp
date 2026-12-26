@@ -306,7 +306,7 @@ private:
 bool samePermissions(const WebPermissions& left, const WebPermissions& right) {
     return left.deviceInfo == right.deviceInfo && left.files == right.files && left.clipboard == right.clipboard && left.handoff == right.handoff
         && left.screen == right.screen && left.remoteInput == right.remoteInput && left.media == right.media
-        && left.notifications == right.notifications && left.deviceControl == right.deviceControl;
+        && left.deviceControl == right.deviceControl;
 }
 
 bool sameActivity(const WebActivity& left, const WebActivity& right) {
@@ -398,7 +398,6 @@ WebStatus WebStatus::parse(const std::string& json) {
                 browser.permissions.screen = permissions->flag("screen");
                 browser.permissions.remoteInput = permissions->flag("remoteInput");
                 browser.permissions.media = permissions->flag("media");
-                browser.permissions.notifications = permissions->flag("notifications");
                 browser.permissions.deviceControl = permissions->flag("deviceControl");
             }
             status.browsers.push_back(std::move(browser));

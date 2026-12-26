@@ -124,7 +124,7 @@ impl NexusCore {
             config.bootstrap_port = saved.bootstrap_port;
         }
         config.advertise = advertise;
-        // The app owns per-device clipboard/notification permissions and the global clipboard switch.
+        // The app owns per-device clipboard permission and the global clipboard switch.
         let policy_bridge = Arc::downgrade(&self.bridge);
         config.policy = Some(Arc::new(move |kind, device| {
             policy_bridge.upgrade().is_some_and(|bridge| bridge.web_allows(kind, device))
@@ -333,9 +333,9 @@ fn permission_name(name: &str) -> Result<&str, NexusError> {
     }
 }
 
-/// Installs the app's clipboard and notification policy. `kind` 1 is clipboard (global switch and the
-/// per-device Shared clipboard permission), 2 is notifications (per-device permission); `device` is the
-/// other device's 16 UUID bytes, and the callback returns nonzero when allowed. A null callback allows all.
+/// Installs the app's clipboard policy. `kind` 1 is clipboard (global switch and the per-device Shared
+/// clipboard permission); `device` is the other device's 16 UUID bytes, and the callback returns nonzero
+/// when allowed. A null callback allows all.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_web_set_policy(core: *mut NexusCore, callback: Option<unsafe extern "C" fn(*mut std::ffi::c_void, i32, *const NexusUuid) -> i32>, user_data: *mut std::ffi::c_void) {
     guard(|| {
@@ -617,7 +617,7 @@ pub unsafe extern "C" fn nexus_web_rotate_code(core: *mut NexusCore) -> *mut c_c
 }
 
 /// Grants or removes one permission for a paired browser. `name` is one of
-/// device-info, files, clipboard, handoff, screen, remote-input, media, notifications, device-control.
+/// device-info, files, clipboard, handoff, screen, remote-input, media, device-control.
 ///
 /// # Safety
 ///
@@ -674,37 +674,6 @@ pub unsafe extern "C" fn nexus_web_revoke(core: *mut NexusCore, device: *const N
         match (*core).web_with_server(|server| server.revoke(id).map_err(web_error)) {
             Ok(()) => ok(),
             Err(error) => fail(error),
-        }
-    })
-}
-
-/// Forwards one phone notification the desktop app received outside the core (iPhone ANCS on Windows
-/// and Linux) to Nexus Web browsers that allow notifications. `json` is the notifications feature
-/// envelope (post, dismiss, or error) for the phone `device`; a zero UUID when the iPhone is unknown.
-/// Returns OK when Nexus Web is off or the phone's notifications are turned off for the browser.
-///
-/// # Safety
-///
-/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
-#[no_mangle]
-pub unsafe extern "C" fn nexus_web_publish_phone_notification(core: *mut NexusCore, device: *const NexusUuid, json: *const c_char) -> NexusResult {
-    guard(|| {
-        if core.is_null() || device.is_null() {
-            return fail(NexusError::InvalidArgument("null argument".into()));
-        }
-        let json = match c_str(json) {
-            Ok(json) if !json.is_empty() => json,
-            Ok(_) => return fail(NexusError::InvalidArgument("empty phone notification".into())),
-            Err(error) => return fail(error),
-        };
-        let core = &*core;
-        let guard = core.web.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(server) = guard.as_ref() else {
-            return ok();
-        };
-        match server.publish_phone_notification(uuid_from(&*device), json) {
-            Ok(()) => ok(),
-            Err(error) => fail(web_error(error)),
         }
     })
 }

@@ -69,10 +69,4 @@ public final class WebAccessPolicy: @unchecked Sendable {
         defer { lock.unlock() }
         return clipboardEnabled && permissions.allows(.clipboard, id)
     }
-
-    public func allowsNotifications(_ id: UUID) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return permissions.allows(.notifications, id)
-    }
 }

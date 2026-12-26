@@ -87,8 +87,9 @@ public final class ScreenCaptureSource: NSObject, WebFrameSource, SCStreamOutput
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         self.emit = emit
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try await stream.startCapture()
         self.stream = stream
+        try await stream.startCapture()
+        if self.stream !== stream { try? await stream.stopCapture() }
     }
 
     public func stop() {

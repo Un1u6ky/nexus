@@ -118,9 +118,6 @@ int onWebPolicy(void* user, int kind, const NexusUuid* device) {
     if (kind == 1) {
         return session->clipboardSync() && session->allows(DevicePermissions::Kind::Clipboard, id) ? 1 : 0;
     }
-    if (kind == 2) {
-        return session->allows(DevicePermissions::Kind::Notifications, id) ? 1 : 0;
-    }
     return 1;
 }
 

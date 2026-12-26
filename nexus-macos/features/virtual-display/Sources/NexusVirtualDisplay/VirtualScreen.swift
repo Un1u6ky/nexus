@@ -61,7 +61,10 @@ public final class VirtualScreen {
         size = (width, height, rate)
         let id = made.displayID
         selectStartMode(id, width: width, height: height)
-        guard await waitUntilListed(id) else {
+        let listed = await waitUntilListed(id)
+        // A newer request can replace the monitor while ScreenCaptureKit enumerates displays.
+        guard display === made else { throw CancellationError() }
+        guard listed else {
             remove()
             throw VirtualDisplayError.notListed
         }

@@ -6,7 +6,6 @@
 #include "Ancs.hpp"
 
 #include <QHash>
-#include <QSet>
 #include <QString>
 
 class QComboBox;
@@ -118,7 +117,6 @@ private:
     QString iphoneName_;
     QString iphoneNote_;
     QHash<quint32, IphoneNotification> iphoneItems_;
-    QSet<quint32> iphonePublished_;
     int unread_ = 0;
 };
 

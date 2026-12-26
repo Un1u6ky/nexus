@@ -132,7 +132,7 @@ public sealed class WebModelTests
                     activeSessions = 1,
                     createdUnix = 1UL,
                     lastSeenUnix = 2UL,
-                    permissions = new { deviceInfo = true, files = true, clipboard = false, screen = false, remoteInput = false, media = false, notifications = false, deviceControl = false },
+                    permissions = new { deviceInfo = true, files = true, clipboard = false, screen = false, remoteInput = false, media = false, deviceControl = false },
                 },
             },
         });
@@ -251,7 +251,7 @@ public sealed class WebModelTests
     public void PermissionKeysMatchTheCoreNames()
     {
         Assert.Equal(
-            new[] { "device-info", "files", "clipboard", "handoff", "screen", "remote-input", "media", "notifications", "device-control" },
+            new[] { "device-info", "files", "clipboard", "handoff", "screen", "remote-input", "media", "device-control" },
             WebPermissionsExtensions.All.Select(permission => permission.Key()));
         Assert.All(WebPermissionsExtensions.All, permission => Assert.False(string.IsNullOrWhiteSpace(permission.Title())));
     }

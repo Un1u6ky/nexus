@@ -16,7 +16,7 @@ const CLIENTS_FILE: &str = "clients.json";
 const SESSION_IDLE_SECS: u64 = 30 * 60;
 const SESSION_ABSOLUTE_SECS: u64 = 12 * 60 * 60;
 pub const SESSION_COOKIE: &str = "nexus_web_session";
-pub const PERMISSION_NAMES: &[&str] = &["device-info", "files", "clipboard", "handoff", "screen", "remote-input", "media", "notifications", "device-control"];
+pub const PERMISSION_NAMES: &[&str] = &["device-info", "files", "clipboard", "handoff", "screen", "remote-input", "media", "device-control"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -28,7 +28,6 @@ pub struct Permissions {
     pub screen: bool,
     pub remote_input: bool,
     pub media: bool,
-    pub notifications: bool,
     pub device_control: bool,
 }
 
@@ -42,7 +41,6 @@ impl Default for Permissions {
             screen: false,
             remote_input: false,
             media: false,
-            notifications: false,
             device_control: false,
         }
     }
@@ -58,7 +56,6 @@ impl Permissions {
             "screen" => Some(self.screen),
             "remote-input" => Some(self.remote_input),
             "media" => Some(self.media),
-            "notifications" => Some(self.notifications),
             "device-control" => Some(self.device_control),
             _ => None,
         }
@@ -73,7 +70,6 @@ impl Permissions {
             "screen" => self.screen = allowed,
             "remote-input" => self.remote_input = allowed,
             "media" => self.media = allowed,
-            "notifications" => self.notifications = allowed,
             "device-control" => self.device_control = allowed,
             _ => return false,
         }

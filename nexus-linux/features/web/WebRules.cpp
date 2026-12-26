@@ -13,7 +13,6 @@ const std::vector<WebPermission>& allWebPermissions() {
         WebPermission::Screen,
         WebPermission::RemoteInput,
         WebPermission::Media,
-        WebPermission::Notifications,
         WebPermission::DeviceControl,
     };
     return all;
@@ -28,7 +27,6 @@ const char* webPermissionKey(WebPermission permission) {
     case WebPermission::Screen: return "screen";
     case WebPermission::RemoteInput: return "remote-input";
     case WebPermission::Media: return "media";
-    case WebPermission::Notifications: return "notifications";
     case WebPermission::DeviceControl: return "device-control";
     }
     return "device-info";
@@ -43,7 +41,6 @@ const char* webPermissionTitle(WebPermission permission) {
     case WebPermission::Screen: return "Screen";
     case WebPermission::RemoteInput: return "Mouse and keyboard";
     case WebPermission::Media: return "Camera and microphone";
-    case WebPermission::Notifications: return "Notifications";
     case WebPermission::DeviceControl: return "Device control";
     }
     return "Device name and capabilities";
@@ -58,7 +55,6 @@ bool webPermissionAllows(const WebPermissions& permissions, WebPermission permis
     case WebPermission::Screen: return permissions.screen;
     case WebPermission::RemoteInput: return permissions.remoteInput;
     case WebPermission::Media: return permissions.media;
-    case WebPermission::Notifications: return permissions.notifications;
     case WebPermission::DeviceControl: return permissions.deviceControl;
     }
     return false;
@@ -73,7 +69,6 @@ WebPermissions webPermissionWith(WebPermissions permissions, WebPermission permi
     case WebPermission::Screen: permissions.screen = allowed; break;
     case WebPermission::RemoteInput: permissions.remoteInput = allowed; break;
     case WebPermission::Media: permissions.media = allowed; break;
-    case WebPermission::Notifications: permissions.notifications = allowed; break;
     case WebPermission::DeviceControl: permissions.deviceControl = allowed; break;
     }
     return permissions;

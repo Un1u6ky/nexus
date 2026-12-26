@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { webBrowsers, type SessionState, type WebBrowserDevice } from './api';
   import Icon from './Icon.svelte';
-  import { translate, type Language, type MessageKey } from './i18n';
+  import { capabilityLabel, translate, type Language, type MessageKey } from './i18n';
 
   export let language: Language;
   export let state: SessionState;
@@ -19,6 +19,18 @@
     : state.browser
       ? [{ deviceId: state.browser.deviceId, name: state.browser.name, platform: 'web' as const, connected: socketConnected, current: true }]
       : [];
+  $: permissionKeys = Object.keys(state.permissions) as Array<keyof SessionState['permissions']>;
+
+  const permissionIcons: Record<keyof SessionState['permissions'], string> = {
+    deviceInfo: 'devices',
+    files: 'files',
+    clipboard: 'clipboard',
+    handoff: 'handoff',
+    screen: 'screen',
+    remoteInput: 'remote',
+    media: 'media',
+    deviceControl: 'control',
+  };
 
   $: if (!state.permissions.deviceInfo) {
     wasAllowed = false;
@@ -52,53 +64,70 @@
   }
 </script>
 
-<div class="page-stack">
-  <section class="card">
-    <div class="section-heading">
+<div class="page-stack devices-page">
+  <section class="hero-card device-hero">
+    <div class="hero-heading">
+      <div class="platform-icon computer"><Icon name="computer" /></div>
       <div>
-        <h3>{t('devices')}</h3>
-        <p class="secondary section-note">{t('permissionsHelp')}</p>
+        <p class="eyebrow">{t('thisComputer')}</p>
+        <h2>{state.host.name || t('thisComputer')}</h2>
+        <p class="secondary">{state.host.platform ? `${state.host.platform} · ${t('localOnly')}` : t('localOnly')}</p>
       </div>
-      <span class="count-badge">{1 + shownBrowsers.length}</span>
+      <span class:online={socketConnected} class="status-pill">{socketConnected ? t('connected') : t('reconnecting')}</span>
     </div>
+    {#if state.permissions.deviceInfo}
+      <div class="device-capabilities">
+        <span class="eyebrow">{t('capabilities')}</span>
+        {#if state.host.capabilities.length}
+          <div class="capability-list">
+            {#each state.host.capabilities as capability}
+              <span class="capability">{capabilityLabel(language, capability)}</span>
+            {/each}
+          </div>
+        {:else}
+          <p class="secondary small">{t('noCapabilities')}</p>
+        {/if}
+      </div>
+    {/if}
+    <div class="secure-note">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3m-11 0h12a2 2 0 0 1 2 2v8H4v-8a2 2 0 0 1 2-2Z" /></svg>
+      <div><strong>{t('secureConnection')}</strong><p class="secondary">{t('noCloud')}</p></div>
+    </div>
+  </section>
+
+  <section class="devices-section">
+    <div class="section-heading"><h3>{t('browsers')}</h3><span class="count-badge">{shownBrowsers.length}</span></div>
     <div class="device-list">
-      <article class="device-row device-row-card">
-        <div class="platform-icon computer" aria-hidden="true"><Icon name="computer" size={22} /></div>
-        <div class="device-copy">
-          <strong>{state.host.name || t('thisComputer')}</strong>
-          <span class="secondary">{state.host.platform ? `${t('thisComputer')} · ${state.host.platform}` : t('thisComputer')}</span>
-        </div>
-        <span class:online={socketConnected} class="status-dot" title={socketConnected ? t('connected') : t('reconnecting')}></span>
-      </article>
       {#each shownBrowsers as browser}
-        <article class="device-row device-row-card">
-          <div class="platform-icon browser" aria-hidden="true"><Icon name="browser" size={22} /></div>
+        {@const icon = /ipad|tablet/i.test(browser.name) ? 'tablet' : /iphone|android|phone/i.test(browser.name) ? 'phone' : 'browser'}
+        <article class="device-row card">
+          <div class={`platform-icon ${icon}`} aria-hidden="true"><Icon name={icon} size={22} /></div>
           <div class="device-copy">
             <strong>{browser.name}</strong>
             <span class="secondary">
-              {browser.current || browser.deviceId === state.browser?.deviceId ? `${t('thisBrowser')} · ${t('webBrowser')}` : t('webBrowser')}
+              {browser.current ? t('thisBrowser') : t('webBrowser')} · {browser.connected ? t('connected') : t('disconnected')}
             </span>
           </div>
-          <span
-            class:online={browser.current || browser.deviceId === state.browser?.deviceId ? socketConnected : browser.connected}
-            class="status-dot"
-            title={browser.current || browser.deviceId === state.browser?.deviceId
-              ? (socketConnected ? t('connected') : t('reconnecting'))
-              : (browser.connected ? t('connected') : t('disconnected'))}
-          ></span>
+          <span class:online={browser.connected} class="status-dot"></span>
         </article>
       {/each}
     </div>
+    {#if shownBrowsers.length <= 1}
+      <p class="secondary page-note">{t('noExtraDevices')}</p>
+    {/if}
   </section>
-  {#if shownBrowsers.length <= 1}
-    <p class="secondary page-note">{t('noExtraDevices')}</p>
-  {/if}
-  {#if state.permissions.deviceInfo}
-    <section class="card">
-      <div class="section-heading"><h3>{t('capabilities')}</h3></div>
-      {#if state.host.capabilities.length}
-        <div class="capability-list">{#each state.host.capabilities as capability}<span class="capability">{capability}</span>{/each}</div>
-      {:else}<p class="secondary">{t('noCapabilities')}</p>{/if}
-    </section>
-  {/if}
+
+  <section class="card">
+    <div class="section-heading"><h3>{t('permissions')}</h3></div>
+    <p class="secondary section-note">{t('permissionsHelp')}</p>
+    <div class="permission-grid">
+      {#each permissionKeys as key}
+        <div class:granted={state.permissions[key]} class="permission-tile">
+          <span class="permission-icon"><Icon name={permissionIcons[key]} size={18} /></span>
+          <span class="permission-name">{t(key)}</span>
+          <span class="permission-state">{state.permissions[key] ? t('allowed') : t('denied')}</span>
+        </div>
+      {/each}
+    </div>
+  </section>
 </div>

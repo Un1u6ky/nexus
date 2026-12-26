@@ -338,7 +338,7 @@ public final class NexusClient: @unchecked Sendable {
         webPolicy = nil
     }
 
-    /// Installs the app's clipboard and notification policy for Nexus Web. The closure may run on a core thread.
+    /// Installs the app's clipboard policy for Nexus Web. The closure may run on a core thread.
     public func webSetPolicy(_ allows: (@Sendable (Int32, UUID) -> Bool)?) {
         guard let core else { return }
         nexus_web_set_policy(core, nil, nil)
@@ -990,15 +990,6 @@ public final class NexusClient: @unchecked Sendable {
             nexus_web_sound_audio(core, timestampUs, raw.bindMemory(to: UInt8.self).baseAddress, data.count)
         }
         try check(result)
-    }
-
-    /// Forwards a phone notification the app received over ANCS to Nexus Web browsers that allow notifications.
-    public func webPublishPhoneNotification(device: UUID, json: String) throws {
-        guard let core else { return }
-        var id = NexusUuid(bytes: device.uuid)
-        try json.withCString { jsonPointer in
-            try check(nexus_web_publish_phone_notification(core, &id, jsonPointer))
-        }
     }
 
     /// Tells connected browsers why the screen or remote control could not start.

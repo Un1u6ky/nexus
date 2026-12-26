@@ -24,7 +24,7 @@ int main() {
         R"("pairingCode":"1234 5678","pairingCodeExpiresUnix":1234567890,"qrSvg":"<svg/>","qrMatrix":["101","010"],)"
         R"("certificateFingerprint":"AA:BB","hostname":"nexus-test.local","browsers":[{"deviceId":"6f1c2a90-1111-4222-8333-944455556666",)"
         R"("name":"Test \"iPad\"","platform":"web","connected":true,"activeSessions":1,"createdUnix":1,"lastSeenUnix":2,)"
-        R"("permissions":{"deviceInfo":true,"files":true,"clipboard":false,"handoff":false,"screen":false,"remoteInput":true,"media":false,"notifications":false,"deviceControl":false}}],)"
+        R"("permissions":{"deviceInfo":true,"files":true,"clipboard":false,"handoff":false,"screen":false,"remoteInput":true,"media":false,"deviceControl":false}}],)"
         R"("activity":{"screen":true,"screenViewers":1,"screenFps":60,"screenFrames":10,"screenDropped":2,"input":true,"inputDropped":3,"camera":true,"microphone":false,"sound":true,"mediaAudioBlocks":4,"mediaVideoFrames":5,"mediaVideoDropped":6}})";
 
     const WebStatus status = WebStatus::parse(json);
@@ -59,14 +59,13 @@ int main() {
     const WebStatus unicode = WebStatus::parse(R"({"enabled":true,"hostname":"nexus-\u0442\u0435\u0441\u0442.local"})");
     expect(unicode.hostname == "nexus-\xd1\x82\xd0\xb5\xd1\x81\xd1\x82.local", "unicode escapes are decoded");
 
-    expect(allWebPermissions().size() == 9, "there are nine permissions");
+    expect(allWebPermissions().size() == 8, "there are eight permissions");
     expect(std::string(webPermissionKey(WebPermission::DeviceInfo)) == "device-info", "device-info key");
     expect(std::string(webPermissionKey(WebPermission::Files)) == "files", "files key");
     expect(std::string(webPermissionKey(WebPermission::Clipboard)) == "clipboard", "clipboard key");
     expect(std::string(webPermissionKey(WebPermission::Screen)) == "screen", "screen key");
     expect(std::string(webPermissionKey(WebPermission::RemoteInput)) == "remote-input", "remote-input key");
     expect(std::string(webPermissionKey(WebPermission::Media)) == "media", "media key");
-    expect(std::string(webPermissionKey(WebPermission::Notifications)) == "notifications", "notifications key");
     expect(std::string(webPermissionKey(WebPermission::DeviceControl)) == "device-control", "device-control key");
     for (const WebPermission permission : allWebPermissions()) {
         expect(std::string(webPermissionTitle(permission)).size() > 0, "every permission has a title");

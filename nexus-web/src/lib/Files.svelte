@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { ApiError, cancelTransfer, fileDevices, uploadFile, type NexusDevice, type SharedFileEvent, type TransferEvent } from './api';
-  import { downloadFolderName, saveIntoDownloadFolder } from './downloads';
-  import Icon from './Icon.svelte';
+  import DownloadFolder from './DownloadFolder.svelte';
+  import Download from './Download.svelte';
   import { translate, type Language, type MessageKey } from './i18n';
 
   export let language: Language;
@@ -32,7 +32,7 @@
   let busy = false;
   let input: HTMLInputElement | null = null;
   let abort: (() => void) | null = null;
-  let downloadNotice = '';
+  let folder: string | null | undefined;
 
   $: t = (key: MessageKey, values: Record<string, string> = {}) => translate(language, key, values);
   $: deviceName = (id: string) => {
@@ -105,9 +105,9 @@
   }
 
   function size(bytes: number): string {
-    if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
-    if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
-    return `${(bytes / 1_000).toFixed(1)} KB`;
+    const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte'];
+    const index = bytes >= 1e9 ? 3 : bytes >= 1e6 ? 2 : bytes >= 1e3 ? 1 : 0;
+    return new Intl.NumberFormat(language, { style: 'unit', unit: units[index], maximumFractionDigits: 1 }).format(bytes / 1000 ** index);
   }
 
   function stateOf(row: UploadRow, progress: TransferEvent | undefined): Phase {
@@ -119,54 +119,22 @@
     return row.phase;
   }
 
-  function browserDownload(href: string, name: string) {
-    const link = document.createElement('a');
-    link.href = href;
-    link.download = name;
-    link.rel = 'noopener';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  }
-
-  async function downloadFile(href: string, name: string) {
-    downloadNotice = '';
-    // Only fetch the whole file when a chosen folder can receive it; otherwise let the browser
-    // stream its normal download without holding the file in memory.
-    if (await downloadFolderName()) {
-      try {
-        const response = await fetch(href, { credentials: 'same-origin' });
-        if (response.ok) {
-          const blob = await response.blob();
-          const folder = await saveIntoDownloadFolder(blob, name);
-          if (folder) {
-            downloadNotice = t('savedToFolder', { name: folder });
-            return;
-          }
-        }
-      } catch (_error) {
-        // The normal link download below still works when fetching for the chosen folder fails.
-      }
-    }
-    browserDownload(href, name);
-  }
-
   function clock(at: number): string {
     return new Date(at * 1000).toLocaleTimeString(language === 'ru' ? 'ru-RU' : 'en-US', { hour: '2-digit', minute: '2-digit' });
   }
 </script>
 
 <div class="page-stack">
-  {#if downloadNotice}<p class="notice">{downloadNotice}</p>{/if}
+  <DownloadFolder {language} bind:folder />
   {#if fileEvents.length > 0}
     <section class="card received-files-card">
       <div class="section-heading"><h3>{t('receivedFiles')}</h3><span class="count-badge">{fileEvents.length}</span></div>
-      {#each fileEvents as file}
+      {#each fileEvents as file (file.id)}
         <article class="clipboard-event">
           <header><strong>{file.name}</strong><span>{deviceName(file.deviceId)} · {clock(file.at)}</span></header>
           <div class="transfer-meta">
             <span>{size(file.bytes)}</span>
-            <button class="primary download-button" on:click={() => downloadFile(`/api/v1/files/inbox/${file.id}`, file.name)}><Icon name="files" size={17} />{t('download')}</button>
+            <Download {language} {folder} href={`/api/v1/files/inbox/${file.id}`} name={file.name} />
           </div>
         </article>
       {/each}
@@ -193,11 +161,9 @@
     {/if}
   </section>
 
-  <section class="card">
-    <div class="section-heading"><h3>{t('uploads')}</h3></div>
-    {#if rows.length === 0}
-      <p class="secondary section-note">{t('noTransfers')}</p>
-    {:else}
+  {#if rows.length}
+    <section class="card">
+      <div class="section-heading"><h3>{t('uploads')}</h3></div>
       {#each rows as row}
         {@const progress = progressOf(row)}
         {@const phase = stateOf(row, progress)}
@@ -228,15 +194,15 @@
           {/if}
         </article>
       {/each}
-    {/if}
-  </section>
+    </section>
+  {/if}
 
   <section class="card">
     <div class="section-heading"><h3>{t('transferActivity')}</h3></div>
     {#if events.length === 0}
       <p class="secondary section-note">{t('noTransfers')}</p>
     {:else}
-      {#each events as event}
+      {#each events as event (event.transferId)}
         <article class="clipboard-event">
           <header><strong>{event.name ?? event.transferId.slice(0, 8)}</strong><span>{event.deviceId ? deviceName(event.deviceId) : ''}</span></header>
           {#if event.state === 'progress'}
@@ -248,7 +214,7 @@
           {:else if event.state === 'completed'}
             <div class="transfer-meta">
               <span>{t('transferDone')}{#if event.sha256} · SHA-256 {event.sha256.slice(0, 16)}…{/if}</span>
-              {#if event.downloadable}<button class="secondary-button" on:click={() => downloadFile(`/api/v1/files/received/${event.transferId}`, event.name ?? 'file')}>{t('download')}</button>{/if}
+              {#if event.downloadable}<Download {language} {folder} href={`/api/v1/files/received/${event.transferId}`} name={event.name ?? 'file'} />{/if}
             </div>
           {:else if event.state === 'cancelled'}
             <p class="secondary">{t('transferCancelled')}</p>

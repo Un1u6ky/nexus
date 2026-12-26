@@ -30,14 +30,13 @@ pub const SERVICE_TYPE: &str = "_nexus-web._tcp.local.";
 pub const DEFAULT_HTTPS_PORT: u16 = 47624;
 pub const DEFAULT_BOOTSTRAP_PORT: u16 = 47625;
 
-/// The policy decisions the desktop app keeps outside the core: per-device clipboard and notification
-/// permissions and the global clipboard switch. `Nexus Web` asks before carrying either to a browser or
-/// sending clipboard data to a device.
+/// The policy decisions the desktop app keeps outside the core: per-device clipboard permission and
+/// the global clipboard switch. `Nexus Web` asks before carrying clipboard data to a browser or
+/// sending it to a device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum WebPolicyKind {
     Clipboard = 1,
-    Notifications = 2,
 }
 
 pub type WebPolicy = Arc<dyn Fn(WebPolicyKind, Uuid) -> bool + Send + Sync>;
@@ -97,7 +96,7 @@ pub struct WebConfig {
     pub host_microphone: Option<HostMicrophone>,
     /// One H.264 Annex-B frame of the browser camera, to the app.
     pub host_camera_frame: Option<HostCameraFrame>,
-    /// The app's clipboard and notification policy. `None` allows everything, as in headless tests.
+    /// The app's clipboard policy. `None` allows everything, as in headless tests.
     pub policy: Option<WebPolicy>,
 }
 

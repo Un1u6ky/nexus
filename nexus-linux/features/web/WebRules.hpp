@@ -15,7 +15,6 @@ enum class WebPermission {
     Screen,
     RemoteInput,
     Media,
-    Notifications,
     DeviceControl,
 };
 
