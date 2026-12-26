@@ -1038,18 +1038,35 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
     var body: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             GeometryReader { geometry in
-                if TabletLayout.usesDeviceColumns(workspaceWidth: geometry.size.width, landscape: landscape), let record = selectedRecord {
-                    HStack(spacing: 0) {
-                        deviceList(inline: true, tablet: true)
-                            .frame(width: min(360, geometry.size.width * 0.42))
-                        Divider()
-                        detailWithBack(record)
+                let split = TabletLayout.usesDeviceColumns(workspaceWidth: geometry.size.width, landscape: landscape)
+                let listWidth = min(360, geometry.size.width * 0.42)
+                ZStack(alignment: .trailing) {
+                    if selectedRecord == nil || split {
+                        deviceList(inline: split && selectedRecord != nil, tablet: true)
+                            .frame(width: split && selectedRecord != nil ? listWidth : geometry.size.width)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
                     }
-                } else if let record = selectedRecord {
-                    detailWithBack(record)
-                } else {
-                    deviceList(inline: false, tablet: true)
+                    if let record = selectedRecord {
+                        if split {
+                            HStack(spacing: 0) {
+                                Divider()
+                                detailWithBack(record)
+                            }
+                            .frame(width: geometry.size.width - listWidth)
+                            .frame(maxHeight: .infinity)
+                            .background(Color(.systemGroupedBackground))
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else {
+                            detailWithBack(record)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color(.systemGroupedBackground))
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
                 }
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .trailing)
+                .animation(.easeInOut(duration: 0.3), value: selectedInlineDevice)
             }
             .onChange(of: confirmedRecords.map(\.deviceId)) { _, ids in
                 if let selectedInlineDevice, !ids.contains(selectedInlineDevice) {
@@ -1120,6 +1137,8 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
                         if tablet {
                             Button { selectedInlineDevice = record.deviceId } label: {
                                 confirmedRow(record)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .listRowBackground(inline && selectedRecord?.deviceId == record.deviceId ? Color.accentColor.opacity(0.12) : nil)

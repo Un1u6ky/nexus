@@ -7,13 +7,17 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyListState
@@ -302,7 +306,13 @@ fun NexusApp(model: AppModel) {
                                             tablet && tabletTab != TabletSection.Devices && tabletTab != TabletSection.Remote -> tabletTab.label
                                             else -> model.area
                                         },
-                                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                        transitionSpec = {
+                                            when {
+                                                targetState == "Device" && initialState != "Device" -> deviceOpenTransition()
+                                                initialState == "Device" && targetState != "Device" -> deviceBackTransition()
+                                                else -> fadeIn() togetherWith fadeOut()
+                                            }
+                                        },
                                         label = "tab",
                                     ) { shown ->
                                         when (shown) {
@@ -513,23 +523,74 @@ private fun TabletDevices(model: AppModel, landscape: Boolean) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val workspaceWidth = maxWidth.value.toInt()
-        if (selected == null) {
-            DeviceList(model, tablet = true, listState = listState)
-        } else if (tabletSplitDevices(workspaceWidth, landscape)) {
-            Row(Modifier.fillMaxSize()) {
-                Box(Modifier.width(tabletDeviceListWidth(workspaceWidth).dp).fillMaxHeight()) {
+        if (tabletSplitDevices(workspaceWidth, landscape)) {
+            val listTarget = tabletDeviceListWidth(workspaceWidth).dp
+            val listWidth by animateDpAsState(
+                targetValue = if (selected == null) maxWidth else listTarget,
+                animationSpec = tween(320),
+                label = "deviceListWidth",
+            )
+            var lastSelected by remember { mutableStateOf<UUID?>(null) }
+            LaunchedEffect(selected) { if (selected != null) lastSelected = selected }
+            val detailId = selected ?: lastSelected
+            val detailWidth = (maxWidth - listTarget).coerceAtLeast(0.dp)
+            Box(Modifier.fillMaxSize().clipToBounds()) {
+                Box(Modifier.width(listWidth).fillMaxHeight()) {
                     DeviceList(model, tablet = true, selected = selected, listState = listState)
                 }
-                VerticalDivider()
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    key(selected) { DeviceArea(model, selected, tablet = true) }
+                AnimatedVisibility(
+                    visible = selected != null,
+                    modifier = Modifier.align(Alignment.CenterEnd).width(detailWidth).fillMaxHeight(),
+                    enter = slideInHorizontally(tween(320)) { it } + fadeIn(tween(220)),
+                    exit = slideOutHorizontally(tween(320)) { it } + fadeOut(tween(180)),
+                ) {
+                    if (detailId != null) {
+                        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                            Row(Modifier.fillMaxSize()) {
+                                VerticalDivider()
+                                Box(Modifier.weight(1f).fillMaxHeight()) {
+                                    AnimatedContent(
+                                        targetState = detailId,
+                                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                                        label = "deviceDetail",
+                                    ) { id ->
+                                        key(id) { DeviceArea(model, id, tablet = true) }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } else {
-            key(selected) { DeviceArea(model, selected, tablet = true) }
+            AnimatedContent(
+                targetState = selected,
+                transitionSpec = {
+                    when {
+                        initialState == null && targetState != null -> deviceOpenTransition()
+                        initialState != null && targetState == null -> deviceBackTransition()
+                        else -> fadeIn(tween(160)) togetherWith fadeOut(tween(140))
+                    }
+                },
+                label = "devicePage",
+            ) { id ->
+                if (id == null) {
+                    DeviceList(model, tablet = true, listState = listState)
+                } else {
+                    key(id) { DeviceArea(model, id, tablet = true) }
+                }
+            }
         }
     }
 }
+
+private fun deviceOpenTransition(): ContentTransform =
+    (slideInHorizontally(tween(340)) { it } + fadeIn(tween(220))) togetherWith
+        (slideOutHorizontally(tween(340)) { -it / 4 } + fadeOut(tween(180)))
+
+private fun deviceBackTransition(): ContentTransform =
+    (slideInHorizontally(tween(340)) { -it / 4 } + fadeIn(tween(220))) togetherWith
+        (slideOutHorizontally(tween(340)) { it } + fadeOut(tween(180)))
 
 private fun tabletPageLabel(page: String) = when (page) {
     "Virtual display" -> "Display"
