@@ -66,6 +66,8 @@ private:
     PhoneSync& syncFor(const QString& peerId);
     void saveSync(const QString& peerId);
     void setLabel(QLabel* label, const QString& text);
+    void say(const QString& text);
+    void updateWindowSetting();
     QString dataDir() const;
     QString phoneFile(const QString& peerId) const;
     bool phoneOnline(const QString& peerId) const;
@@ -109,7 +111,6 @@ private:
     QString phoneErrorText(const QString& reason) const;
 
     void renderLive();
-    void renderCalls();
     void renderHistory();
     void renderRecent();
     void renderMessages();

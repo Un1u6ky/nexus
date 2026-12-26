@@ -519,6 +519,12 @@ void CallsPage::setLabel(QLabel* label, const QString& text) {
     label->setVisible(!text.isEmpty());
 }
 
+void CallsPage::say(const QString& text) {
+    if (status_ == nullptr) return;
+    status_->setText(text);
+    status_->setVisible(!text.isEmpty());
+}
+
 QString CallsPage::dataDir() const {
     return session_->dataDir().isEmpty() ? Session::dataDirectory() : session_->dataDir();
 }

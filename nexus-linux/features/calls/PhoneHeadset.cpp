@@ -386,17 +386,17 @@ void PhoneHeadset::pollTelephony() {
         if (link_ == "connected" || !agPath_.isEmpty()) connectionLost();
         return;
     }
-    bool changed = false;
+    bool dirty = false;
     if (agPath_ != foundPath) {
         agPath_ = foundPath;
-        changed = true;
+        dirty = true;
     }
     if (link_ != "connected") {
         connectTimer_->stop();
         connecting_ = false;
         link_ = "connected";
         error_.clear();
-        changed = true;
+        dirty = true;
     }
     const NexusBusObjects callObjects = managedObjects(QDBusConnection::sessionBus(), kTelephonyService,
                                                       agPath_, 500);
@@ -426,7 +426,7 @@ void PhoneHeadset::pollTelephony() {
         call_ = nextCall;
         caller_ = nextCaller;
         callPath_ = nextCallPath;
-        changed = true;
+        dirty = true;
     }
     const bool wantAudio = headsetNeedsAudio(call_.toStdString());
     if (wantAudio && !audioWanted_) {
@@ -440,15 +440,15 @@ void PhoneHeadset::pollTelephony() {
     const bool nowFailed = audioWanted_ && audioBridge_.failed();
     if (nowAudio != audio_) {
         audio_ = nowAudio;
-        changed = true;
+        dirty = true;
     }
     if (nowFailed != audioFailed_) {
         audioFailed_ = nowFailed;
-        changed = true;
+        dirty = true;
     }
     muted_ = false;
     canHold_ = false;
-    if (changed) emit changed();
+    if (dirty) emit changed();
 }
 
 void PhoneHeadset::answer() {
