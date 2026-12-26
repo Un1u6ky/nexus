@@ -117,6 +117,12 @@ class BluetoothNearby(private val context: Context) {
     private var scanStartedAt = 0L
     @Volatile private var heardAt = 0L
     private var advertStartedAt = 0L
+    // Some controllers stop sending connectable advertisements once a central connects.
+    // A changed state is a useful time to make a missing subscriber discover us again.
+    fun refreshForQuietSubscriber() {
+        if (scanning && serverReady && !advertisePending &&
+            RadioModes.due(advertStartedAt, SystemClock.elapsedRealtime(), 10_000L)) publish()
+    }
     /** The GATT server has its service. An advertisement started before it leads computers to an empty phone. */
     private var serverReady = false
     /** Asked to advertise anew while the last start was still on its way. */
@@ -471,7 +477,9 @@ class BluetoothNearby(private val context: Context) {
             if (gattOf[device.address] !== gatt) return@postDelayed
             gattOf.remove(device.address)
             byRadio[device.address]?.let { id -> if (reading.remove(id)) infoFailedAt[id] = SystemClock.elapsedRealtime() }
-            runCatching { gatt.disconnect() }
+            // A reverse GATT read can share its physical link with a long-lived iOS subscription.
+            // Release our client without disconnecting the subscribed central.
+            if (!notificationDevices.containsKey(device.address)) runCatching { gatt.disconnect() }
             runCatching { gatt.close() }
         }, RadioModes.LINK_TIMEOUT_MS)
     }
@@ -564,14 +572,17 @@ class BluetoothNearby(private val context: Context) {
     @SuppressLint("MissingPermission")
     private fun release(gatt: BluetoothGatt) {
         val address = gatt.device.address
-        if (!serverLinks.contains(address)) {
+        if (!serverLinks.contains(address) && !notificationDevices.containsKey(address)) {
             gatt.disconnect()
             return
         }
         doneReading.add(address)
         // macOS leaves a link the phone still holds open, so both sides waited out the 30-second limit and the
         // Mac's next ring queued behind it. The computer gets a few seconds to finish, no more.
-        main.postDelayed({ if (doneReading.remove(address)) gattOf[address]?.let { runCatching { it.disconnect() } } }, RELEASE_WAIT_MS)
+        main.postDelayed({
+            if (gattOf[address] !== gatt || notificationDevices.containsKey(address)) return@postDelayed
+            if (doneReading.remove(address)) runCatching { gatt.disconnect() }
+        }, RELEASE_WAIT_MS)
     }
 
     /** BluetoothGatt.refresh is hidden; without it Android answers from a stale cache of the computer's services. */

@@ -285,8 +285,16 @@ final class AppModel: ObservableObject {
                 nameDraft = deviceName
             }
             let radio = BluetoothNearby()
-            radio.onFind = { [weak self] packet in
-                self?.receiveFind(packet)
+            radio.onFind = { [weak self, weak client] packet in
+                guard packet.starts(with: DesktopQuietPacket.marker) else {
+                    self?.receiveFind(packet)
+                    return
+                }
+                guard let self, self.features.quiet.enabled, let client,
+                      let (sender, state) = DesktopQuietPacket.open(packet, now: UInt64(Date().timeIntervalSince1970), key: {
+                          try? client.udpKey(client.resolvePresence($0), context: $1)
+                      }), let json = FeatureWire.encode(state) else { return }
+                self.features.quiet.receive(json, from: client.resolvePresence(sender))
             }
             radio.onNearby = { [weak client] sighting in
                 try? client?.noteNearbyAt(
@@ -320,19 +328,30 @@ final class AppModel: ObservableObject {
             radio.direct = hotspot.radio
             radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
-            if UIDevice.current.userInterfaceIdiom == .pad {
+            do {
+                let phone = UIDevice.current.userInterfaceIdiom == .phone
                 let notifications = NotificationBleClient()
+                notifications.quietOnly = phone
                 notifications.presence = { [weak client] in client?.presenceID() }
                 notifications.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
                 notifications.key = { [weak client] id, context in try? client?.udpKey(id, context: context) }
                 notifications.onMessage = { [weak self] id, json in
-                    guard let self, let envelope = FeatureWire.envelope(json), envelope.feature == FeatureName.notifications,
+                    guard let self, let envelope = FeatureWire.envelope(json) else { return }
+                    if envelope.feature == FeatureName.quietMode, envelope.kind == "state" {
+                        self.features.quiet.receive(json, from: id)
+                        return
+                    }
+                    guard !phone, envelope.feature == FeatureName.notifications,
                           ["post", "dismiss"].contains(envelope.kind) else { return }
                     self.features.receive(from: id, feature: FeatureName.notifications, json: json)
                 }
-                notifications.onConnected = { [weak self] count in self?.features.inbox.bluetoothConnected = count > 0 }
+                features.quiet.onEnabled = { [weak self] _ in self?.updateBluetoothPeers() }
+                notifications.onConnected = { [weak self] count in
+                    self?.features.quiet.bluetoothConnected = count > 0
+                    if !phone { self?.features.inbox.bluetoothConnected = count > 0 }
+                }
                 let ids = (try? client.trusted())?.filter { $0.state == .trusted && $0.platform == "android" }.map(\.id) ?? []
-                notifications.start(trusted: Set(ids))
+                notifications.start(trusted: phone && !features.quiet.enabled ? [] : Set(ids))
                 notificationBle = notifications
             }
             let bridge = LanBridge(localPort: client.listeningPort)
@@ -377,6 +396,9 @@ final class AppModel: ObservableObject {
             self?.updateSleep()
         }
         features.devices = { [weak self] in self?.devices ?? [] }
+        features.quiet.isTrusted = { [weak client] peer in
+            (try? client?.trusted())?.contains { $0.id == peer && $0.state == .trusted } == true
+        }
         features.isActive = { [weak self] in self?.active ?? false }
         features.deliver = { [weak self, weak client] json, id in
             guard let client else { return false }
@@ -1427,7 +1449,7 @@ final class AppModel: ObservableObject {
             }
             if !Self.sameTrusted(trusted, next) {
                 trusted = next
-                notificationBle?.updateTrusted(Set(next.filter { $0.state == .trusted && $0.platform == .android }.map(\.deviceId)))
+                updateBluetoothPeers()
             }
         }
         deliverSharedFiles()
@@ -1886,6 +1908,11 @@ final class AppModel: ObservableObject {
             incoming: incoming
         ))
         TransferHistory.save(recentTransfers)
+    }
+
+    private func updateBluetoothPeers() {
+        let enabled = UIDevice.current.userInterfaceIdiom == .pad || features.quiet.enabled
+        notificationBle?.updateTrusted(enabled ? Set(trusted.filter { $0.state == .trusted && $0.platform == .android }.map(\.deviceId)) : [])
     }
 
     private func record(_ line: String) {

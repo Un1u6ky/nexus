@@ -9,7 +9,9 @@ struct NexusApp: App {
 
     init() {
         AppLaunch.markStarted()
+        LocalAlerts.shared.install()
         let model = AppModel()
+        QuietMode.live = model.features.quiet
         _model = StateObject(wrappedValue: model)
         NexusAppDelegate.restoreBluetooth = { [weak model] in
             guard let model else { return }
@@ -24,6 +26,7 @@ struct NexusApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             model.sceneChanged(to: phase)
+            if phase == .active { model.features.quiet.applyIfActive() }
         }
     }
 }

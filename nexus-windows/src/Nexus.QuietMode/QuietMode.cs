@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using Nexus.Protocol;
 
 namespace Nexus.QuietMode;
@@ -8,6 +10,26 @@ public sealed record QuietState(bool On, ulong Since)
     public string Feature { get; init; } = FeatureName.QuietMode;
     public string Kind { get; init; } = "state";
     public bool Takes(QuietState incoming) => incoming.Feature == Feature && incoming.Kind == Kind && (incoming.Since > Since || (incoming.Since == Since && incoming.On && !On));
+}
+
+public static class QuietBluetooth
+{
+    public const string Context = "NEXUS-BLE-DESKTOP-QUIET-1";
+
+    public static byte[] Seal(Guid presence, QuietState state, ulong sent, byte[] key, ReadOnlySpan<byte> nonce)
+    {
+        var packet = new byte[155];
+        "NXQ1"u8.CopyTo(packet);
+        presence.TryWriteBytes(packet.AsSpan(4, 16), bigEndian: true, out _);
+        nonce.CopyTo(packet.AsSpan(20, 12));
+        var body = new byte[107];
+        BinaryPrimitives.WriteUInt64BigEndian(body, sent);
+        body[8] = state.On ? (byte)1 : (byte)0;
+        BinaryPrimitives.WriteUInt64BigEndian(body.AsSpan(9), state.Since);
+        using var aes = new AesGcm(key, 16);
+        aes.Encrypt(nonce, body, packet.AsSpan(32, 107), packet.AsSpan(139), packet.AsSpan(0, 20));
+        return packet;
+    }
 }
 
 /// The shell's Quiet Hours COM service is also used by Windows' Do Not Disturb toggle.
@@ -75,6 +97,8 @@ public sealed class QuietModeModel
     public Action<string, Guid>? Send { get; set; }
     public Func<IEnumerable<Guid>> Peers { get; set; } = () => [];
     public event Action? Changed;
+    public Action<QuietState>? SendBluetooth { get; set; }
+    public Action? StopBluetooth { get; set; }
 
     public QuietModeModel(string directory)
     {
@@ -95,7 +119,12 @@ public sealed class QuietModeModel
     {
         Enabled = enabled;
         ApplyFailed = false;
-        if (!enabled) { Current = null; pending = null; }
+        if (!enabled)
+        {
+            Current = null;
+            pending = null;
+            StopBluetooth?.Invoke();
+        }
         Save();
         if (enabled)
         {
@@ -193,6 +222,7 @@ public sealed class QuietModeModel
 
     private void Broadcast()
     {
+        if (Enabled && state is { } known && Current == known.On) SendBluetooth?.Invoke(known);
         foreach (var id in Peers()) Greet(id);
     }
 

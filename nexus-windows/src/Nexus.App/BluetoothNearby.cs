@@ -29,6 +29,7 @@ sealed class BluetoothNearby : IDisposable
     readonly object radiosGate = new();
     readonly Dictionary<Guid, Radio> radios = new();
     readonly Dictionary<Guid, byte[]> pendingFind = new();
+    readonly Dictionary<Guid, (byte[] Packet, long Until)> pendingQuiet = new();
     readonly FindWrites findWrites = new();
     readonly HashSet<string> findSessions = new();
     readonly Dictionary<ulong, ConnectedRadio> links = new();
@@ -56,6 +57,60 @@ sealed class BluetoothNearby : IDisposable
     /// Scans without the once-a-minute pause while Lock when away follows a phone's signal.
     public bool WatchSignal { get; set; }
     Guid? noted;
+
+    static readonly TimeSpan QuietFor = TimeSpan.FromMinutes(2);
+
+    // Keep the latest quiet state until this phone receives it, across address changes and a short loss of range.
+    public void SendQuiet(Guid id, byte[] packet)
+    {
+        Radio radio;
+        lock (radiosGate)
+        {
+            pendingQuiet[id] = (packet, Environment.TickCount64 + (long)QuietFor.TotalMilliseconds);
+            if (!radios.TryGetValue(id, out radio))
+            {
+                Interlocked.Exchange(ref scanUntil, Environment.TickCount64 + (long)SearchFor.TotalMilliseconds);
+                return;
+            }
+        }
+        _ = DeliverQuiet(radio, id, packet);
+    }
+
+    public void ClearQuiet()
+    {
+        lock (radiosGate) pendingQuiet.Clear();
+    }
+
+    async Task DeliverQuiet(Radio radio, Guid id, byte[] packet)
+    {
+        await writeGate.WaitAsync();
+        using var quiet = Quiet();
+        try
+        {
+            lock (radiosGate)
+            {
+                if (!pendingQuiet.TryGetValue(id, out var queued) || queued.Packet != packet) return;
+                if (queued.Until < Environment.TickCount64)
+                {
+                    pendingQuiet.Remove(id);
+                    return;
+                }
+            }
+            var sent = await TryWriteFind(radio, packet);
+            lock (radiosGate)
+            {
+                if (pendingQuiet.TryGetValue(id, out var latest) && latest.Packet == packet)
+                {
+                    if (sent) pendingQuiet.Remove(id);
+                    else Interlocked.Exchange(ref scanUntil, Environment.TickCount64 + (long)SearchFor.TotalMilliseconds);
+                }
+            }
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
 
     public void Ring(Guid id, byte[] packet)
     {
@@ -1633,12 +1688,17 @@ sealed class BluetoothNearby : IDisposable
             return null;
         }
 
+        var radio = new Radio(address, addressType);
+        byte[]? packet;
+        (byte[] Packet, long Until) quiet;
         lock (radiosGate)
         {
-            radios[id] = new Radio(address, addressType);
-            pendingFind.Remove(id, out var packet);
-            return packet;
+            radios[id] = radio;
+            pendingFind.Remove(id, out packet);
+            pendingQuiet.TryGetValue(id, out quiet);
         }
+        if (quiet.Packet is not null) _ = DeliverQuiet(radio, id, quiet.Packet);
+        return packet;
     }
 
     readonly record struct Radio(ulong Address, BluetoothAddressType Type);

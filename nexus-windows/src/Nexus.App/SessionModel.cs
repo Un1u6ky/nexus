@@ -6,6 +6,8 @@ using Nexus.FindDevice;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
 using Nexus.Protocol;
+using Nexus.QuietMode;
+using System.Security.Cryptography;
 using Nexus.Web;
 using System.Collections.ObjectModel;
 
@@ -99,6 +101,19 @@ public sealed class SessionModel : IDisposable, IWebBackend
 
     /// The trusted device behind an announced id, or the id itself.
     public Guid ResolvePresence(Guid id) => client?.ResolvePresence(id) ?? id;
+
+    internal void SendQuietBluetooth(QuietState state)
+    {
+        if (radio is null || PresenceId() is not Guid presence) return;
+        foreach (var peer in Trusted.Where(p => p.State == TrustState.Trusted && p.Platform == DevicePlatform.Ios))
+        {
+            if (AgreeUdp(peer.DeviceId, Encoding.ASCII.GetBytes(QuietBluetooth.Context)) is not { Length: 32 } key) continue;
+            var packet = QuietBluetooth.Seal(presence, state, FeatureWire.Now(), key, RandomNumberGenerator.GetBytes(12));
+            radio.SendQuiet(peer.DeviceId, packet);
+        }
+    }
+
+    internal void StopQuietBluetooth() => radio?.ClearQuiet();
 
     /// The key of one screen or pointer session. The core decides, from its own trust store, whether `id` is
     /// trusted: the window's list also holds blocked devices, and a blocked laptop kept getting the key.

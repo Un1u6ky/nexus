@@ -122,8 +122,9 @@ if(TARGET nexus_uninstall_tests)
     target_compile_definitions(nexus_uninstall_tests PRIVATE NEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 endif()
 nexus_feature(nexus_quiet_mode features/quiet-mode
-    SOURCES features/quiet-mode/QuietRules.cpp
-    TESTS features/quiet-mode/Tests/main.cpp)
+    SOURCES features/quiet-mode/QuietRules.cpp features/quiet-mode/QuietBluetooth.cpp
+    TESTS features/quiet-mode/Tests/main.cpp
+    LINKS OpenSSL::Crypto)
 nexus_feature(nexus_web features/web
     SOURCES features/web/WebRules.cpp features/web/WebStatus.cpp
     TESTS features/web/Tests/main.cpp)

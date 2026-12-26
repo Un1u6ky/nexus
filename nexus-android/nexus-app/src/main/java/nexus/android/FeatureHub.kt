@@ -78,6 +78,7 @@ class FeatureHub(
     var trouble: (String) -> Unit = {}
     var foregroundChanged: () -> Unit = {}
     var publishNotificationBle: (String) -> Unit = {}
+    var publishQuietBle: () -> Unit = {}
     var stopNotificationBle: () -> Unit = {}
 
     private val prefs = app.getSharedPreferences("nexus", Context.MODE_PRIVATE)
@@ -441,13 +442,16 @@ class FeatureHub(
 
     fun quietAllowed(): Boolean = quiet.allowed()
 
+    fun quietForBluetooth(): String? = if (shareQuiet) quietState.encode() else null
+
     fun quietSettings(): Intent = quiet.settings()
 
     fun changeShareQuiet(on: Boolean) {
         shareQuiet = on
         prefs.edit().putBoolean("shareQuiet", on).apply()
+        if (on) quietState = quietState.copy(on = quiet.current())
+        publishQuietBle()
         if (on) {
-            quietState = quietState.copy(on = quiet.current())
             quietPeers().forEach {
                 deliver(quietState.encode(), it.id)
                 deliver(FeatureWire.body(FeatureName.QUIET_MODE, "state-request").toString(), it.id)
@@ -463,6 +467,7 @@ class FeatureHub(
         quietState = QuietState(now, maxOf(FeatureWire.now(), if (last == Long.MAX_VALUE) last else last + 1))
         prefs.edit().putLong("quietSince", quietState.since).apply()
         if (shareQuiet) quietPeers().forEach { deliver(quietState.encode(), it.id) }
+        if (shareQuiet) publishQuietBle()
     }
 
     private fun quietReceived(json: String, kind: String, from: UUID) {
@@ -477,6 +482,7 @@ class FeatureHub(
         if (!QuietRules.takes(quietState, incoming) && !(newer && !differs)) return
         if (differs && !quiet.set(incoming.on)) return
         quietState = incoming
+        publishQuietBle()
         prefs.edit().putLong("quietSince", incoming.since).apply()
         // Preserve the timestamp across the group, including an active mode that won a tie.
         if (newer || differs) quietPeers().filter { it.id != from }.forEach { deliver(incoming.encode(), it.id) }

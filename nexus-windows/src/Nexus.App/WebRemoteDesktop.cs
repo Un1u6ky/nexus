@@ -348,7 +348,7 @@ public sealed class WebRemoteDesktop : IDisposable
                 }
                 case "wheel":
                 {
-                    var delta = Math.Clamp((int)Math.Round(DoubleOf(root, "delta") * 10), short.MinValue, short.MaxValue);
+                    var delta = Math.Clamp((int)Math.Round(DoubleOf(root, "delta", 0) * 10), short.MinValue, short.MaxValue);
                     if (delta != 0)
                     {
                         viewer.Scroll((short)delta);

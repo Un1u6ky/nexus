@@ -1,6 +1,19 @@
 import CryptoKit
 import Foundation
 
+/// Reconnect hints only. The handshake still checks the current trust key.
+enum BlePeerCache {
+    static func retained(_ saved: [UUID: UUID], trusted: Set<UUID>) -> [UUID: UUID] {
+        saved.filter { trusted.contains($0.value) }
+    }
+
+    static func remember(_ peripheral: UUID, for peer: UUID, in saved: [UUID: UUID]) -> [UUID: UUID] {
+        var updated = saved.filter { $0.value != peer }
+        updated[peripheral] = peer
+        return updated
+    }
+}
+
 enum NotificationBleWire {
     static func proof(_ secret: Data, role: String) -> Data {
         Data(HMAC<SHA256>.authenticationCode(for: Data(role.utf8), using: SymmetricKey(data: secret)).prefix(16))

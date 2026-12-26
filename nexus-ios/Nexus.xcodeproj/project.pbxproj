@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BC0000000000000000000094 /* Nexus Focus On.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000096; };
+		BC0000000000000000000095 /* Nexus Focus Off.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000097; };
 		FA1700000000000000000001 /* PhoneDataBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000002 /* PhoneDataBrowser.swift */; };
 		BC0000000000000000000091 /* QuietMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000090 /* QuietMode.swift */; };
 		BC0000000000000000000092 /* QuietMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000090 /* QuietMode.swift */; };
@@ -173,6 +175,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		BC0000000000000000000096 = {isa = PBXFileReference; lastKnownFileType = file; path = "features/quiet-mode/Nexus Focus On.shortcut"; sourceTree = SOURCE_ROOT; };
+		BC0000000000000000000097 = {isa = PBXFileReference; lastKnownFileType = file; path = "features/quiet-mode/Nexus Focus Off.shortcut"; sourceTree = SOURCE_ROOT; };
 		FA1700000000000000000002 /* PhoneDataBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "features/phone-data/Sources/NexusPhoneData/PhoneDataBrowser.swift"; sourceTree = SOURCE_ROOT; };
 		BC0000000000000000000090 /* QuietMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuietMode.swift; sourceTree = "<group>"; };
 		C10000000000000000000006 /* PageVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageVisibility.swift; sourceTree = "<group>"; };
@@ -291,7 +295,7 @@
 /* Begin PBXGroup section */
 		BC0000000000000000000093 /* NexusQuietMode */ = {
 			isa = PBXGroup;
-			children = (BC0000000000000000000090 /* QuietMode.swift */,);
+			children = (BC0000000000000000000090 /* QuietMode.swift */, BC0000000000000000000096, BC0000000000000000000097,);
 			name = NexusQuietMode;
 			path = features/quiet-mode/Sources/NexusQuietMode;
 			sourceTree = "<group>";
@@ -839,6 +843,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				BB0000000000000000000115 /* Assets.xcassets in Resources */,
+				BC0000000000000000000094 /* Nexus Focus On.shortcut in Resources */,
+				BC0000000000000000000095 /* Nexus Focus Off.shortcut in Resources */,
 				BE0000000000000000000003 /* Localizable.strings in Resources */,
 				BE0000000000000000000006 /* InfoPlist.strings in Resources */,
 			);

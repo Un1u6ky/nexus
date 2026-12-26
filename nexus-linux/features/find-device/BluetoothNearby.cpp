@@ -352,6 +352,7 @@ void BluetoothNearby::seen(const QString& path, const QVariantMap& device, bool 
                 }
                 const QString id = QString::fromStdString(formatUuid(presence->id.data()));
                 pathOf_[id] = path;
+                flushQuiet(id, path);
                 if (onNearby) {
                     onNearby(*presence);
                 }
@@ -493,6 +494,7 @@ void BluetoothNearby::readDone(const QString& path, const std::optional<std::vec
     }
     const QString id = QString::fromStdString(formatUuid(presence->id.data()));
     pathOf_[id] = path;
+    flushQuiet(id, path);
     if (onNearby) {
         onNearby(*presence);
     }
@@ -500,6 +502,27 @@ void BluetoothNearby::readDone(const QString& path, const std::optional<std::vec
         const auto packet = waiting->second;
         pending_.erase(waiting);
         writeFind(path, packet);
+    }
+}
+
+void BluetoothNearby::sendQuiet(const std::string& deviceId, const std::vector<std::uint8_t>& packet) {
+    const auto id = QString::fromStdString(deviceId);
+    if (const auto known = pathOf_.find(id); known != pathOf_.end()) {
+        writeFind(known->second, packet);
+    } else {
+        pendingQuiet_[id] = {QDeadlineTimer(120000), packet};
+        scan(kSearchFor);
+    }
+}
+
+void BluetoothNearby::clearQuiet() {
+    pendingQuiet_.clear();
+}
+
+void BluetoothNearby::flushQuiet(const QString& id, const QString& path) {
+    if (auto waiting = pendingQuiet_.find(id); waiting != pendingQuiet_.end()) {
+        if (!waiting->second.first.hasExpired()) writeFind(path, waiting->second.second);
+        pendingQuiet_.erase(waiting);
     }
 }
 

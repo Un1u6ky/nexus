@@ -210,6 +210,8 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     contacts->canOpenCalls = [this] { return allowsPath("phone/calls"); };
     auto* remote = new RemotePage(session_, this);
     auto* quiet = new QuietPage(session_, this);
+    quiet->sendBluetooth = [find](const auto& id, const auto& packet) { find->sendQuiet(id, packet); };
+    quiet->clearBluetooth = [find] { find->clearQuiet(); };
     auto* web = new WebPage(session_, this);
     notifications_ = new NotificationsPage(session_, this);
     // Device info and Find are no pages of their own any more: the Devices section uses them.

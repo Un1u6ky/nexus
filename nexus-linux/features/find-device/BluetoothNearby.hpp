@@ -3,6 +3,7 @@
 #include "Presence.hpp"
 
 #include <QDBusVirtualObject>
+#include <QDeadlineTimer>
 #include <QMap>
 #include <QObject>
 #include <QString>
@@ -11,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <utility>
 
 class QTimer;
 
@@ -32,6 +34,8 @@ public:
     std::function<bool(const QString&, const QByteArray&)> directWrite;
     void directChannel(const QString& id, std::function<void(QString, std::string, std::string)> done);
     void ring(const std::string& deviceId, const std::vector<std::uint8_t>& packet);
+    void sendQuiet(const std::string& deviceId, const std::vector<std::uint8_t>& packet);
+    void clearQuiet();
     bool running() const { return registered_; }
 
     std::function<void(const Presence&)> onNearby;
@@ -72,6 +76,8 @@ private:
     // The GATT characteristic object BlueZ made for this device and UUID, or empty: for a link BlueZ holds.
     void withBlueZCharacteristic(const QString& devicePath, const QString& uuid, std::function<void(const QString&)> done);
     void writeFind(const QString& path, const std::vector<std::uint8_t>& packet);
+    void flushQuiet(const QString& id, const QString& path);
+    std::map<QString, std::pair<QDeadlineTimer, std::vector<std::uint8_t>>> pendingQuiet_;
     // An iPhone linked here keeps this PC's Nexus service from an old table (Windows and Ubuntu share the adapter
     // and key, not the table): its reads and Find writes to this PC failed. While it is linked, this PC writes
     // its presence into the phone's own service and subscribes there for Find device instead.

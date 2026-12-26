@@ -1,4 +1,7 @@
 #include "QuietPage.hpp"
+#include "QuietBluetooth.hpp"
+#include "Uuid.hpp"
+#include <openssl/rand.h>
 
 #include "ChildProcess.hpp"
 #include "FeatureWire.hpp"
@@ -78,6 +81,9 @@ QuietPage::QuietPage(Session* session, QWidget* parent) : Page(parent), session_
     });
     connect(sync_, &Switch::toggled, this, [this](bool on) {
         save();
+        if (!on && clearBluetooth) {
+            clearBluetooth();
+        }
         if (on) {
             broadcast();
             for (const auto* device : session_->peers("quiet-mode")) {
@@ -126,8 +132,26 @@ void QuietPage::broadcast() {
     if (!known_) {
         return;
     }
+    broadcastBluetooth();
     for (const auto* device : session_->peers("quiet-mode")) {
         send(QString::fromStdString(device->id));
+    }
+}
+
+void QuietPage::broadcastBluetooth(const QString& except) {
+    auto* core = session_->core();
+    std::array<std::uint8_t, 16> presence{};
+    if (!sendBluetooth || !core || !parseUuid(session_->presenceId().toStdString(), presence.data())) return;
+    for (const auto& peer : session_->trusted()) {
+        if (peer.trust != 1 || peer.platform != "ios" || QString::fromStdString(peer.id) == except) continue;
+        NexusUuid target{};
+        QuietKey key{};
+        QuietNonce nonce{};
+        if (!parseUuid(peer.id, target.bytes) || RAND_bytes(nonce.data(), 12) != 1
+            || !core->check(nexus_udp_key(core->raw(), &target, reinterpret_cast<const std::uint8_t*>(kQuietContext),
+                                           sizeof(kQuietContext) - 1, key.data()))) continue;
+        const auto packet = sealQuiet(presence, state_, now(), key, nonce);
+        if (!packet.empty()) sendBluetooth(peer.id, packet);
     }
 }
 
@@ -167,6 +191,7 @@ void QuietPage::receive(const QString& peerId, const QString& json) {
     save();
     // Forward a newer timestamp or the active mode that won a tie.
     if (newer || differs) {
+        broadcastBluetooth(peerId);
         for (const auto* device : session_->peers("quiet-mode")) {
             const QString id = QString::fromStdString(device->id);
             if (id != peerId) {

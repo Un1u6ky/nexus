@@ -347,6 +347,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 resolve = { core.resolvePresence(it) }
                 key = { id, context -> runCatching { core.udpKey(id, context) }.getOrNull() }
                 enabled = { hub.shareNotifications }
+                quietState = hub::quietForBluetooth
+                onQuietMissing = nearby::refreshForQuietSubscriber
                 transmit = nearby::sendNotification
                 disconnect = nearby::disconnectNotification
             }
@@ -356,6 +358,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             nearby.onNotificationMtu = notifications::mtu
             nearby.onNotificationReset = notifications::reset
             hub.publishNotificationBle = notifications::publish
+            hub.publishQuietBle = notifications::quietChanged
             hub.stopNotificationBle = notifications::sharingDisabled
             nearby.start(identity.name, core.port())
             radio = nearby

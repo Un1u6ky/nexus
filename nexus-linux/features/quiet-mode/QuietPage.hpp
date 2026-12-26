@@ -4,6 +4,8 @@
 #include "QuietRules.hpp"
 
 #include <QString>
+#include <functional>
+#include <vector>
 
 class QLabel;
 class QProcess;
@@ -27,12 +29,15 @@ public:
     Glyph glyph() const override { return Glyph::Moon; }
     QWidget* detail() override { return detail_; }
     void render() override;
+    std::function<void(const std::string&, const std::vector<std::uint8_t>&)> sendBluetooth;
+    std::function<void()> clearBluetooth;
 
 private:
     void readLocal(const QString& text);
     void setLocal(bool on);
     void changedHere(bool on);
     void broadcast();
+    void broadcastBluetooth(const QString& except = {});
     void send(const QString& peerId);
     void receive(const QString& peerId, const QString& json);
     void save() const;

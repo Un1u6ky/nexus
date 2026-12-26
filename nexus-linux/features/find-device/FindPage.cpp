@@ -199,6 +199,14 @@ std::vector<std::uint8_t> FindPage::presence() const {
     return encodePresence(id, port, primary, session_->deviceName().toStdString());
 }
 
+void FindPage::sendQuiet(const std::string& id, const std::vector<std::uint8_t>& packet) {
+    if (radio_) radio_->sendQuiet(id, packet);
+}
+
+void FindPage::clearQuiet() {
+    if (radio_) radio_->clearQuiet();
+}
+
 void FindPage::startRadio() {
     if (radioStarted_ || session_->core() == nullptr || session_->localId().isEmpty() || !session_->onNetwork()) {
         return;

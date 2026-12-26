@@ -148,6 +148,10 @@ final class FeatureHub: ObservableObject {
     func start() {
         quiet.send = { [weak self] json, id in _ = self?.deliver?(json, id) }
         quiet.peers = { [weak self] in self?.quietPeers() ?? [] }
+        quiet.notify = { state in
+            LocalAlerts.shared.focusRequest(UIApplication.shared.applicationState == .active ? nil : state)
+        }
+        LocalAlerts.shared.onFocus = { [weak self] since, on in self?.quiet.openRequest(since: since, on: on) }
         quiet.start()
         LocalAlerts.shared.prepare()
     }

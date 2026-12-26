@@ -10,17 +10,22 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** Encrypted Android-to-iPad notification channel. The GATT adapter supplies reliable, ordered indications. */
+/** iPad receives notifications and quiet state; the phone subscription is quiet-only. */
 class NotificationBleServer {
     var resolve: (UUID) -> UUID = { it }
     var key: (UUID, ByteArray) -> ByteArray? = { _, _ -> null }
     var enabled: () -> Boolean = { false }
+    var quietState: () -> String? = { null }
+    var onQuietMissing: () -> Unit = {}
     var transmit: (String, ByteArray) -> Boolean = { _, _ -> false }
     var disconnect: (String) -> Unit = {}
 
-    private class Event(val json: String, val at: Long, val delivered: MutableSet<UUID> = HashSet())
+    private class Event(val json: String, val at: Long, val quiet: Boolean = false) {
+        val delivered = HashSet<UUID>()
+    }
     private data class Piece(val bytes: ByteArray, val finalEvent: Event? = null)
     private class Link {
+        var quietOnly = false
         var peer: UUID? = null
         var context: ByteArray? = null
         var secret: ByteArray? = null
@@ -57,9 +62,19 @@ class NotificationBleServer {
         history.clear()
     }
 
-    fun sharingDisabled() {
-        history.clear()
-        val pending = links.filterValues { it.queued.isNotEmpty() }.keys.toList()
+    fun sharingDisabled() = cancelQueued(false)
+
+    fun quietChanged() {
+        val json = quietState() ?: return cancelQueued(true)
+        if (links.values.none { it.authenticated }) onQuietMissing()
+        val event = Event(json, System.currentTimeMillis(), quiet = true)
+        links.values.forEach { enqueue(it, event) }
+        pump()
+    }
+
+    private fun cancelQueued(quiet: Boolean) {
+        if (!quiet) history.clear()
+        val pending = links.filterValues { link -> link.queued.any { it.quiet == quiet } || (quiet && link.quietOnly) }.keys.toList()
         pending.forEach { address ->
             links.remove(address)
             disconnect(address)
@@ -71,13 +86,15 @@ class NotificationBleServer {
     fun write(address: String, value: ByteArray) {
         val link = links[address] ?: return
         when (value.firstOrNull()?.toInt()) {
-            HELLO -> {
+            HELLO, QUIET_HELLO -> {
                 if (value.size != 17) { disconnect(address); return }
+                val quietOnly = value[0].toInt() == QUIET_HELLO
                 val id = ByteBuffer.wrap(value, 1, 16).let { UUID(it.long, it.long) }
                 val peer = resolve(id)
                 val nonce = ByteArray(16).also(random::nextBytes)
-                val context = context(nonce)
+                val context = if (quietOnly) "NEXUS-BLE-QUIET-1".toByteArray(Charsets.US_ASCII) + nonce else context(nonce)
                 val secret = key(peer, context) ?: run { disconnect(address); return }
+                link.quietOnly = quietOnly
                 link.peer = peer
                 link.context = context
                 link.secret = secret
@@ -89,13 +106,17 @@ class NotificationBleServer {
             }
             PROOF -> {
                 val secret = link.secret ?: return
-                if (link.authenticated || value.size != 17 || !MessageDigest.isEqual(proof(secret, "ipad"), value.copyOfRange(1, value.size))) {
+                val role = if (link.quietOnly) "iphone" else "ipad"
+                if (link.authenticated || value.size != 17 || !MessageDigest.isEqual(proof(secret, role), value.copyOfRange(1, value.size))) {
                     disconnect(address); return
                 }
                 link.authenticated = true
                 link.queue.add(Piece(byteArrayOf(READY.toByte()) + proof(secret, "android")))
-                expire()
-                history.forEach { enqueue(link, it) }
+                quietState()?.let { enqueue(link, Event(it, System.currentTimeMillis(), quiet = true)) }
+                if (!link.quietOnly && enabled()) {
+                    expire()
+                    history.forEach { enqueue(link, it) }
+                }
             }
             else -> return
         }
@@ -108,7 +129,7 @@ class NotificationBleServer {
         val event = Event(json, System.currentTimeMillis())
         history.add(event)
         while (history.size > 20) history.removeFirst()
-        links.values.forEach { enqueue(it, event) }
+        links.values.filterNot { it.quietOnly }.forEach { enqueue(it, event) }
         pump()
     }
 
@@ -121,7 +142,8 @@ class NotificationBleServer {
         val peer = link.peer ?: return
         val context = link.context ?: return
         val secret = link.secret ?: return
-        if (!enabled() || !link.authenticated || peer in event.delivered || event in link.queued || link.queued.size >= 20) return
+        if (!link.authenticated || peer in event.delivered || event in link.queued) return
+        if (link.queued.count { it.quiet == event.quiet } >= 20) return
         val current = key(peer, context) ?: return
         if (!MessageDigest.isEqual(secret, current)) return
         val nonce = ByteArray(12).also(random::nextBytes)
@@ -184,6 +206,7 @@ class NotificationBleServer {
         const val START = 4
         const val MORE = 5
         const val READY = 6
+        const val QUIET_HELLO = 7
         const val MAX_JSON = 16_384
         fun context(nonce: ByteArray): ByteArray = "NEXUS-BLE-NOTIFY-1".toByteArray(Charsets.US_ASCII) + nonce
         fun proof(key: ByteArray, role: String): ByteArray = Mac.getInstance("HmacSHA256").run {

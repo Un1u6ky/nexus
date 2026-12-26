@@ -83,6 +83,10 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
+            if url.scheme == "nexus-focus" {
+                model.features.quiet.returnedFromShortcut(url)
+                return
+            }
             if isPad {
                 model.setWindow(windowID, visible: true)
                 model.preferWindow(windowID)
@@ -1893,16 +1897,37 @@ private struct QuietModeSettings: View {
             Toggle("Share Do Not Disturb", isOn: Binding(get: { quiet.enabled }, set: quiet.setEnabled))
             if quiet.enabled {
                 if let current = quiet.current {
-                    LabeledContent("Focus", value: current ? String(localized: "On") : String(localized: "Off"))
+                    LabeledContent("Focus", value: quiet.statusUnconfirmed ? "—" : (current ? String(localized: "On") : String(localized: "Off")))
                 } else {
                     Button("Allow Focus status access") { Task { await quiet.authorize() } }
                 }
-                if let pending = quiet.pending {
-                    Button(pending.on ? "Turn on Do Not Disturb" : "Turn off Do Not Disturb") { quiet.applyPending() }
+                ForEach([true, false], id: \.self) { on in
+                    if quiet.pending.map({ $0.on == on }) ?? true {
+                        Button(on ? "Turn on Do Not Disturb" : "Turn off Do Not Disturb") { quiet.runShortcut(on) }
+                    }
+                }
+                if quiet.launchFailed { Text("Could not change Focus. Check your shortcuts.").foregroundStyle(.secondary) }
+                if quiet.bluetoothConnected { LabeledContent("Bluetooth", value: String(localized: "Connected")) }
+                Toggle("Run shortcuts automatically while Nexus is open", isOn: $quiet.automatic)
+                DisclosureGroup("Apply requests with a personal automation") {
+                    Text("In Shortcuts, choose a trigger such as opening an app and select Run Immediately. Add Take pending Do Not Disturb request. Use two If actions to turn Do Not Disturb on or off with Set Focus. For No change, do nothing.")
+                    Text("Nexus can stay in the background. The automation checks once when the trigger fires. Receiving a request does not trigger it.")
+                }
+                .font(.footnote)
+                DisclosureGroup("Get missing shortcuts") {
+                    Text("Choose a missing shortcut and confirm in Shortcuts. Keep its original name.").font(.footnote)
+                    Button("Add Nexus Focus On") { quiet.importShortcut(true) }
+                    Button("Add Nexus Focus Off") { quiet.importShortcut(false) }
+                    if quiet.importFailed {
+                        Text("Could not start the import. Check that Shortcuts is installed.").foregroundStyle(.secondary)
+                    }
                 }
             }
         } footer: {
-            Text(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("For automatic changes on this iPad, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud.") : LocalizedStringKey("For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud."))
+            if quiet.enabled {
+                Text("Nexus runs Nexus Focus On and Nexus Focus Off directly from Shortcuts, including shortcuts synced via iCloud. Automatic changes may replace another Focus.")
+                Text("To share changes, add the Nexus filter in Settings → Focus → Do Not Disturb → Add Filter. Delivery depends on the connection.")
+            }
         }
     }
 }

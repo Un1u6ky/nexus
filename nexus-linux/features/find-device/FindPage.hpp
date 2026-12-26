@@ -42,6 +42,8 @@ public:
     // Plays or stops the sound on one device, as the Find tile on its page does. The answer is why it
     // could not be sent, or empty.
     QString ring(const QString& id, bool play);
+    void sendQuiet(const std::string& id, const std::vector<std::uint8_t>& packet);
+    void clearQuiet();
     bool playing() const;
     // Lock when away: how strong a known Nexus device's Bluetooth advertisement was, in dBm.
     std::function<void(const QString& deviceId, int rssi)> onSignal;

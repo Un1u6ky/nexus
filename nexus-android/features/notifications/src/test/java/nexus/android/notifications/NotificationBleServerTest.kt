@@ -60,6 +60,58 @@ class NotificationBleServerTest {
         assertTrue(disconnected.isEmpty())
     }
 
+    @Test fun tabletReceivesBothStreamsOnOneSubscription() {
+        server.quietState = { "quiet" }
+        server.subscribed(address, true)
+        server.mtu(address, 247)
+        server.write(address, hello(peer))
+        server.sent(address, true)
+        server.write(address, byteArrayOf(3) + NotificationBleServer.proof(secret, "ipad"))
+        server.sent(address, true)
+        server.publish("notification")
+        server.sent(address, true)
+        server.sent(address, true)
+        server.enabled = { false }
+        server.sharingDisabled()
+        server.quietChanged()
+        assertEquals(listOf("quiet", "notification", "quiet"), messages.drop(2).map { frame ->
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(secret, "AES"), GCMParameterSpec(128, frame.copyOfRange(3, 15)))
+            cipher.doFinal(frame.copyOfRange(15, frame.size)).drop(8).toByteArray().decodeToString()
+        })
+        assertTrue(disconnected.isEmpty())
+    }
+
+    @Test fun quietSubscriptionIsIndependentOfNotificationSharing() {
+        var refreshes = 0
+        server.onQuietMissing = { refreshes++ }
+        server.quietState = { "state" }
+        server.quietChanged()
+        assertEquals(1, refreshes)
+        server.quietState = { null }
+        server.publish("private")
+        server.subscribed(address, true)
+        server.mtu(address, 247)
+        server.write(address, hello(peer).also { it[0] = 7 })
+        server.sent(address, true)
+        server.write(address, byteArrayOf(3) + NotificationBleServer.proof(secret, "iphone"))
+        server.sent(address, true)
+        server.publish("private")
+        server.quietState = { "state" }
+        server.quietChanged()
+        assertEquals(3, messages.size)
+        server.sent(address, true)
+        server.enabled = { false }
+        server.publish("private")
+        server.quietState = { """{"feature":"quiet-mode","kind":"state","on":false,"since":10}""" }
+        server.quietChanged()
+        assertEquals(4, messages.last().first().toInt())
+        assertEquals(1, refreshes)
+        server.quietState = { null }
+        server.quietChanged()
+        assertEquals(listOf(address), disconnected)
+    }
+
     @Test fun unknownAndWrongProofGetNoNotification() {
         server.subscribed(address, true)
         server.write(address, hello(UUID.randomUUID()))

@@ -194,10 +194,35 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
     var onOpen: ((UUID) -> Void)?
     /// The link a tapped notification carries. A link is not kept in the history of its device.
     var onOpenLink: ((URL) -> Void)?
+    private var deferredFocus: (UInt64, Bool)?
+    var onFocus: ((UInt64, Bool) -> Void)? {
+        didSet {
+            if let onFocus, let (since, on) = deferredFocus {
+                deferredFocus = nil
+                onFocus(since, on)
+            }
+        }
+    }
+
+    func install() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func focusRequest(_ state: QuietState?) {
+        let center = UNUserNotificationCenter.current()
+        let key = "nexus.focus"
+        center.removePendingNotificationRequests(withIdentifiers: [key])
+        center.removeDeliveredNotifications(withIdentifiers: [key])
+        guard let state else { return }
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "Focus")
+        content.body = state.on ? String(localized: "Tap to turn on Do Not Disturb in Shortcuts.") : String(localized: "Tap to turn off Do Not Disturb in Shortcuts.")
+        content.userInfo = ["focusSince": String(state.since), "focusOn": state.on]
+        center.add(UNNotificationRequest(identifier: key, content: content, trigger: nil))
+    }
 
     func prepare() {
         let center = UNUserNotificationCenter.current()
-        center.delegate = self
         let copy = UNNotificationAction(identifier: "nexus.copyCode", title: String(localized: "Copy Code"), options: [.foreground])
         center.setNotificationCategories([UNNotificationCategory(identifier: "nexus.code", actions: [copy], intentIdentifiers: [])])
         requestPermission()
@@ -241,18 +266,41 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
         [.banner, .sound, .list]
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let info = response.notification.request.content.userInfo
-        if response.actionIdentifier == "nexus.copyCode", let code = info["code"] as? String {
-            await MainActor.run { PasteboardAccess.copyCode(code) }
+    // The async delegate's generated completion can run on a cooperative worker.
+    // UIKit updates the scene snapshot synchronously from this completion on iOS 27.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        finishResponse(completionHandler) { [weak self] in
+            self?.open(response.notification.request.content.userInfo, action: response.actionIdentifier)
+        }
+    }
+
+    func finishResponse(_ completion: @escaping @Sendable () -> Void, then action: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.async {
+            completion()
+            // Let UIKit finish the notification transition before opening another app.
+            DispatchQueue.main.async { action() }
+        }
+    }
+
+    @MainActor
+    private func open(_ info: [AnyHashable: Any], action: String) {
+        guard action != UNNotificationDismissActionIdentifier else { return }
+        if let raw = info["focusSince"] as? String, let since = UInt64(raw), let on = info["focusOn"] as? Bool {
+            if let onFocus { onFocus(since, on) }
+            else { deferredFocus = (since, on) }
+            return
+        }
+        if action == "nexus.copyCode", let code = info["code"] as? String {
+            PasteboardAccess.copyCode(code)
             return
         }
         if let raw = info["link"] as? String, let link = URL(string: raw) {
-            await MainActor.run { onOpenLink?(link) }
+            onOpenLink?(link)
             return
         }
         guard let raw = info["inbox"] as? String, let id = UUID(uuidString: raw) else { return }
-        await MainActor.run { onOpen?(id) }
+        onOpen?(id)
     }
 }
 

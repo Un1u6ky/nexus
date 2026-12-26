@@ -116,7 +116,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Звук компьютера на телефоне | отдаёт | отдаёт | играет | играет и отдаёт | играет | отдаёт |
 | Звук телефона на компьютере (трансляция iOS, захват звука Android) | играет | играет | отдаёт | отдаёт и играет | отдаёт | играет |
 | Звук компьютера на другом компьютере | отдаёт и играет | отдаёт и играет | — | отдаёт и играет | планшет отдаёт и играет | отдаёт и играет |
-| Синхронизация «Не беспокоить» | через «Команды» | ✅ | напрямую с подтверждением, автоматически через Mac | напрямую с подтверждением, автоматически через Mac | ✅ | ✅ |
+| Синхронизация «Не беспокоить» | через «Команды» | ✅ | с подтверждением в «Командах», автоматически через Mac или личную автоматизацию | с подтверждением в «Командах», автоматически через Mac или личную автоматизацию | ✅ | ✅ |
 | Присутствие и блокировка компьютера, когда телефон ушёл | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Обратная связь: письмо на nexus_app_feedback@proton.me из настроек | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Поддержать Nexus: Boosty и Tribute в Settings › About | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -325,7 +325,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an iPad, an And
 | A computer's sound on the phone | sends | sends | plays | plays and sends | plays | sends |
 | The phone's sound on a computer (iOS broadcast, Android audio capture) | plays | plays | sends | sends and plays | sends | plays |
 | A computer's sound on another computer | sends and plays | sends and plays | — | sends and plays | tablet sends and plays | sends and plays |
-| Do Not Disturb sync | through Shortcuts | ✅ | direct with confirmation, automatic through Mac | direct with confirmation, automatic through Mac | ✅ | ✅ |
+| Do Not Disturb sync | through Shortcuts | ✅ | with confirmation in Shortcuts, automatic through a Mac or a personal automation | with confirmation in Shortcuts, automatic through a Mac or a personal automation | ✅ | ✅ |
 | Presence, and locking the computer when the phone goes away | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Feedback: a mail to nexus_app_feedback@proton.me from Settings | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Support Nexus: Boosty and Tribute in Settings › About | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

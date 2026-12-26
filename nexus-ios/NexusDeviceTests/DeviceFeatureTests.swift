@@ -1,5 +1,6 @@
 import class Nexus.AppleDirect
 import class Nexus.HotspotDirect
+@testable import class Nexus.LocalAlerts
 import struct Nexus.NexusDevice
 import LocalAuthentication
 import UIKit
@@ -7,6 +8,187 @@ import UniformTypeIdentifiers
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
+    @MainActor
+    func testShortcutImportOpensOnlySelectedBundleResource() throws {
+        var files = [URL]()
+        let quiet = QuietMode(open: { url, done in
+            files.append(url)
+            done(files.count == 2)
+        })
+        quiet.importShortcut(true)
+        XCTAssertTrue(quiet.importFailed)
+        quiet.importShortcut(false)
+        XCTAssertFalse(quiet.importFailed)
+        XCTAssertEqual(files.map(\.lastPathComponent), ["Nexus Focus On.shortcut", "Nexus Focus Off.shortcut"])
+        for file in files {
+            XCTAssertTrue(file.isFileURL)
+            XCTAssertEqual(file.deletingLastPathComponent().standardizedFileURL, Bundle.main.bundleURL.standardizedFileURL)
+            XCTAssertGreaterThan(try Data(contentsOf: file).count, 0)
+        }
+    }
+
+    func testNotificationFinishesOnMainBeforeOpeningShortcuts() async {
+        let completed = expectation(description: "notification completion")
+        let opened = expectation(description: "open after completion")
+        completed.assertForOverFulfill = true
+        DispatchQueue.global().async {
+            LocalAlerts.shared.finishResponse({
+                XCTAssertTrue(Thread.isMainThread)
+                completed.fulfill()
+            }, then: {
+                XCTAssertTrue(Thread.isMainThread)
+                opened.fulfill()
+            })
+        }
+        await fulfillment(of: [completed, opened], timeout: 3, enforceOrder: true)
+    }
+
+    @MainActor
+    func testFocusNotificationAfterRelaunchChecksTrustAndLatestRequest() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "Nexus.shareQuiet")
+        let peer = UUID()
+        let original = QuietMode(defaults: defaults, readStatus: { false })
+        original.receive(try XCTUnwrap(FeatureWire.encode(QuietState(on: true, since: 20))), from: peer)
+        var launches = 0
+        let restored = QuietMode(defaults: defaults, readStatus: { false }) { _, done in
+            launches += 1
+            done(true)
+        }
+        restored.openRequest(since: 20, on: true)
+        XCTAssertEqual(launches, 0)
+        restored.isTrusted = { $0 == peer }
+        restored.openRequest(since: 19, on: true)
+        restored.openRequest(since: 20, on: false)
+        XCTAssertEqual(launches, 0)
+        restored.openRequest(since: 20, on: true)
+        restored.openRequest(since: 20, on: true)
+        XCTAssertEqual(launches, 1)
+        restored.setEnabled(false)
+        XCTAssertNil(defaults.data(forKey: "Nexus.pendingFocusRequest"))
+    }
+
+    func testBluetoothRestoresOnlyLastAuthenticatedAddressPerTrustedPeer() {
+        let peer = UUID(), previous = UUID(), current = UUID(), removed = UUID()
+        let saved = [previous: peer, UUID(): removed]
+        let updated = BlePeerCache.remember(current, for: peer, in: saved)
+        XCTAssertNil(updated[previous])
+        XCTAssertEqual(BlePeerCache.retained(updated, trusted: [peer]), [current: peer])
+        XCTAssertTrue(BlePeerCache.retained(updated, trusted: []).isEmpty)
+    }
+
+    @MainActor
+    func testQuietAutomationDoesNotOpenShortcuts() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "Nexus.shareQuiet")
+        let quiet = QuietMode(defaults: defaults, readStatus: { false }) { _, _ in
+            XCTFail("An automation must not open another app")
+        }
+        let peer = UUID()
+        XCTAssertEqual(quiet.takeForAutomation(), .unchanged)
+        for (index, on) in [true, false, true, false].enumerated() {
+            let json = try XCTUnwrap(FeatureWire.encode(QuietState(on: on, since: UInt64(index + 1))))
+            quiet.receive(json, from: peer)
+            XCTAssertEqual(quiet.takeForAutomation(), on ? .turnOn : .turnOff)
+            quiet.receive(json, from: peer)
+            XCTAssertEqual(quiet.takeForAutomation(), .unchanged)
+        }
+        quiet.setEnabled(false)
+        quiet.receive(try XCTUnwrap(FeatureWire.encode(QuietState(on: true, since: 9))), from: peer)
+        XCTAssertEqual(quiet.takeForAutomation(), .unchanged)
+    }
+
+    @MainActor
+    func testQuietModeOffWhenFocusStatusStaysFalse() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "Nexus.shareQuiet")
+        var urls = [URL]()
+        let quiet = QuietMode(defaults: defaults, readStatus: { false }) { url, done in
+            urls.append(url)
+            done(true)
+        }
+        quiet.automatic = true
+        var clock = 0.0
+        quiet.uptime = { clock }
+        let peer = UUID()
+        for (index, on) in [true, false].enumerated() {
+            let json = try XCTUnwrap(FeatureWire.encode(QuietState(on: on, since: UInt64(index + 1))))
+            quiet.receive(json, from: peer)
+            if !on {
+                XCTAssertEqual(urls.count, 1)
+                clock += 1
+                quiet.applyIfActive()
+            }
+            XCTAssertEqual(urls.count, index + 1)
+            let items = try XCTUnwrap(URLComponents(url: try XCTUnwrap(urls.last), resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertEqual(items.first?.value, FocusCommand.name(on))
+            let callback = try XCTUnwrap(items.first { $0.name == "x-success" }?.value.flatMap(URL.init(string:)))
+            quiet.returnedFromShortcut(callback)
+            XCTAssertEqual(quiet.statusUnconfirmed, on)
+            XCTAssertNil(quiet.pending)
+            quiet.receive(json, from: peer)
+            XCTAssertEqual(urls.count, index + 1)
+        }
+        XCTAssertNil(quiet.pending)
+    }
+
+    @MainActor
+    func testQuietModeRequests() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "Nexus.shareQuiet")
+        var observed: Bool? = false
+        var opened = [URL]()
+        let quiet = QuietMode(defaults: defaults, readStatus: { observed }) { url, done in
+            opened.append(url)
+            done(true)
+        }
+        let peer = UUID()
+        func receive(_ on: Bool, _ since: UInt64) throws {
+            let json = try XCTUnwrap(FeatureWire.encode(QuietState(on: on, since: since)))
+            quiet.receive(json, from: peer)
+        }
+        quiet.isTrusted = { $0 == peer }
+        quiet.runShortcut(true)
+        quiet.runShortcut(false)
+        XCTAssertEqual(opened.map { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first?.value },
+                       ["Nexus Focus On", "Nexus Focus Off"])
+        let callbacks = try XCTUnwrap(URLComponents(url: opened[1], resolvingAgainstBaseURL: false)?.queryItems)
+        let error = try XCTUnwrap(callbacks.first { $0.name == "x-error" }?.value.flatMap(URL.init(string:)))
+        quiet.returnedFromShortcut(error)
+        XCTAssertTrue(quiet.launchFailed)
+        quiet.uptime = { .greatestFiniteMagnitude }
+        opened.removeAll()
+        try receive(true, 10)
+        XCTAssertTrue(opened.isEmpty)
+        try receive(false, 11)
+        quiet.openRequest(since: 10, on: true)
+        XCTAssertNil(quiet.pending)
+        XCTAssertTrue(opened.isEmpty)
+        quiet.automatic = true
+        try receive(true, 12)
+        quiet.applyIfActive()
+        try receive(true, 12)
+        quiet.openRequest(since: 12, on: true)
+        XCTAssertEqual(opened.count, 1)
+        observed = true
+        quiet.refresh()
+        XCTAssertNil(quiet.pending)
+        observed = nil
+        try receive(false, 13)
+        XCTAssertEqual(opened.count, 1)
+        quiet.setEnabled(false)
+        XCTAssertNil(quiet.pending)
+        XCTAssertFalse(quiet.automatic)
+    }
+
     func testDirectWaitsForAddressOnGroupSubnet() {
         let host: [UInt8] = [192, 168, 49, 1]
         XCTAssertTrue(HotspotDirect.sameSubnet([192, 168, 49, 8], [255, 255, 255, 0], host))
@@ -36,6 +218,24 @@ final class DeviceFeatureTests: XCTestCase {
         phone.trust = .trusted
         phone.platform = "android"
         XCTAssertFalse(AppleDirect.eligible(phone))
+    }
+
+    func testQuietModeCommands() throws {
+        for on in [true, false] {
+            let name = on ? "Nexus Focus On" : "Nexus Focus Off"
+            let file = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "shortcut"))
+            XCTAssertGreaterThan(try Data(contentsOf: file).count, 0)
+            let token = UUID()
+            let url = try XCTUnwrap(FocusCommand.runURL(on, token: token))
+            XCTAssertEqual(url.scheme, "shortcuts")
+            XCTAssertEqual(url.host, "x-callback-url")
+            XCTAssertEqual(url.path, "/run-shortcut")
+            let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertEqual(items.first, URLQueryItem(name: "name", value: name))
+            for result in ["success", "error", "cancel"] {
+                XCTAssertTrue(items.contains(URLQueryItem(name: "x-\(result)", value: "nexus-focus://\(result)/\(token.uuidString)")))
+            }
+        }
     }
 
     func testQuietModeStateTimestamp() {
@@ -651,6 +851,21 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertEqual(line.shown, second)
         line.drop(second.transferId)
         XCTAssertNil(line.shown)
+    }
+
+    func testDesktopQuietPacket() throws {
+        let hex = "4e585131000102030405060708090a0b0c0d0e0f000102030405060708090a0b4702d61ba0b6331b8c41978bb18c2b9d7cd68734f07b5f7c3867e5851d6900b20110aefcafc1129874a47fed88872838ee59608d5ad6a3da3f972a1918e3f5eef03cc67ad3d126611c54aa6eef8f0ee8388ac96276635368fdfd9ecc78f0b98dcbf859e6a441c81a9e1c3e651207b2073538475299a7fbd6f2d6d3"
+        var packet = Data(stride(from: 0, to: hex.count, by: 2).compactMap { offset in
+            UInt8(hex.dropFirst(offset).prefix(2), radix: 16)
+        })
+        let key: (UUID, Data) -> Data? = { _, _ in Data(0..<32) }
+        let (sender, state) = try XCTUnwrap(DesktopQuietPacket.open(packet, now: 1700000000, key: key))
+        XCTAssertEqual(sender, UUID(uuidString: "00010203-0405-0607-0809-0a0b0c0d0e0f"))
+        XCTAssertEqual(state, QuietState(on: true, since: 1699999999))
+        XCTAssertNil(DesktopQuietPacket.open(packet, now: 1700000061, key: key))
+        XCTAssertNil(DesktopQuietPacket.open(packet, now: 1700000000) { _, _ in nil })
+        packet[4] ^= 1
+        XCTAssertNil(DesktopQuietPacket.open(packet, now: 1700000000, key: key))
     }
 
     func testNotificationBleWireMatchesAndroid() throws {

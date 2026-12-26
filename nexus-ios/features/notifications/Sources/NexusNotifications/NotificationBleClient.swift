@@ -2,8 +2,7 @@ import CoreBluetooth
 import CryptoKit
 import Foundation
 
-/// The phone advertises the Nexus service. iPad keeps a subscription to its encrypted notification
-/// characteristic, allowing CoreBluetooth to wake the app without an Internet connection.
+/// CoreBluetooth wakes both devices for Android quiet state and iPad for notifications.
 @MainActor
 final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     static let restorationID = "local.nexus.notifications.central"
@@ -15,6 +14,8 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
     var key: (UUID, Data) -> Data? = { _, _ in nil }
     var onMessage: (UUID, String) -> Void = { _, _ in }
     var onConnected: (Int) -> Void = { _ in }
+    // iPhone subscribes only to quiet state. Older Android servers ignore this hello.
+    var quietOnly = false
 
     private final class Link {
         let peripheral: CBPeripheral
@@ -32,16 +33,30 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
     private var trusted = Set<UUID>()
     private var links: [UUID: Link] = [:]
     private var ignored: [UUID: Date] = [:]
+    private static let knownKey = "Nexus.verifiedBluetoothPeripherals"
+    private var known: [UUID: UUID] = [:] {
+        didSet {
+            guard oldValue != known else { return }
+            if let data = try? JSONEncoder().encode(known) {
+                UserDefaults.standard.set(data, forKey: Self.knownKey)
+            }
+        }
+    }
 
     func start(trusted: Set<UUID>) {
         self.trusted = trusted
+        if let data = UserDefaults.standard.data(forKey: Self.knownKey),
+           let saved = try? JSONDecoder().decode([UUID: UUID].self, from: data) {
+            known = BlePeerCache.retained(saved, trusted: trusted)
+        }
         central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionRestoreIdentifierKey: Self.restorationID])
     }
 
     func updateTrusted(_ ids: Set<UUID>) {
         guard trusted != ids else { return }
         trusted = ids
-        for link in Array(links.values) where link.peer.map({ !ids.contains($0) }) == true {
+        known = BlePeerCache.retained(known, trusted: ids)
+        for link in Array(links.values) where ids.isEmpty || link.peer.map({ !ids.contains($0) }) == true {
             close(link)
         }
         ignored.removeAll()
@@ -56,9 +71,13 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
     private func scan() {
         guard let central, central.state == .poweredOn else { return }
         central.stopScan()
-        if !trusted.isEmpty { central.scanForPeripherals(withServices: [BluetoothNearby.service]) }
-        for peripheral in central.retrieveConnectedPeripherals(withServices: [BluetoothNearby.service]) where links[peripheral.identifier] == nil && !trusted.isEmpty && links.count < 8 {
-            connect(peripheral)
+        guard !trusted.isEmpty else { return }
+        central.scanForPeripherals(withServices: [BluetoothNearby.service])
+        for peripheral in central.retrievePeripherals(withIdentifiers: Array(known.keys)) where links[peripheral.identifier] == nil && links.count < 8 {
+            guard let peer = known[peripheral.identifier], trusted.contains(peer),
+                  !links.values.contains(where: { $0.peer == peer }) else { continue }
+            if let until = ignored[peripheral.identifier], until > Date() { continue }
+            connect(peripheral, peer: peer)
         }
     }
 
@@ -72,16 +91,24 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         for peripheral in dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? [] {
+            guard let peer = known[peripheral.identifier], trusted.contains(peer),
+                  !links.values.contains(where: { $0.peer == peer }) else {
+                central.cancelPeripheralConnection(peripheral)
+                continue
+            }
             let link = Link(peripheral)
+            link.peer = peer
             links[peripheral.identifier] = link
             peripheral.delegate = self
-            if peripheral.state == .connected { peripheral.discoverServices([BluetoothNearby.service]) }
-            else if peripheral.state == .disconnected { central.connect(peripheral) }
+            if peripheral.state == .connected {
+                peripheral.discoverServices([BluetoothNearby.service])
+                expireHandshake(link)
+            } else if peripheral.state == .disconnected { requestConnection(peripheral) }
         }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        guard links[peripheral.identifier] == nil, !trusted.isEmpty, links.count < 8 else { return }
+        guard links[peripheral.identifier] == nil, !trusted.isEmpty else { return }
         if let until = ignored[peripheral.identifier], until > Date() { return }
         if let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data,
            let sighting = BluetoothNearby.parse(data, fallbackName: peripheral.name) {
@@ -89,9 +116,10 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
             // A rotated Android address can advertise while an old connection request still waits.
             let id = resolve(sighting.id)
             for old in Array(links.values) where old.peer == id && old.peripheral.state != .connected { close(old) }
-            guard !links.values.contains(where: { $0.peer == id && $0.authenticated }) else { return }
+            guard links.count < 8, !links.values.contains(where: { $0.peer == id && $0.authenticated }) else { return }
             connect(peripheral, peer: id)
         } else {
+            guard links.count < 8, !trusted.isSubset(of: Set(links.values.filter(\.authenticated).compactMap(\.peer))) else { return }
             connect(peripheral)
         }
     }
@@ -101,12 +129,44 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
         link.peer = peer
         links[peripheral.identifier] = link
         peripheral.delegate = self
-        if peripheral.state == .connected { peripheral.discoverServices([BluetoothNearby.service]) }
-        else { central?.connect(peripheral) }
+        if known[peripheral.identifier] == nil { expireHandshake(link) }
+        // A system connection or another CBCentralManager's discovery read does not
+        // retain a link for this central. Always request our own connection.
+        requestConnection(peripheral)
+    }
+
+    private func requestConnection(_ peripheral: CBPeripheral) {
+        central?.connect(peripheral, options: [CBConnectPeripheralOptionEnableAutoReconnect: true])
+    }
+
+    private func expireHandshake(_ link: Link) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self, weak link] in
+            guard let self, let link, !link.authenticated,
+                  self.links[link.peripheral.identifier] === link else { return }
+            self.close(link)
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
+                        timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?) {
+        guard isReconnecting else { disconnected(peripheral); return }
+        guard let old = links[peripheral.identifier], let peer = old.peer, trusted.contains(peer),
+              known[peripheral.identifier] == peer else {
+            links[peripheral.identifier] = nil
+            central.cancelPeripheralConnection(peripheral)
+            publish()
+            return
+        }
+        // Keep the system's pending connection but require a new authenticated session.
+        let next = Link(peripheral)
+        next.peer = peer
+        links[peripheral.identifier] = next
+        publish()
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        guard links[peripheral.identifier] != nil else { return }
+        guard let link = links[peripheral.identifier] else { return }
+        expireHandshake(link)
         peripheral.discoverServices([BluetoothNearby.service])
     }
 
@@ -162,7 +222,7 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard let link = links[peripheral.identifier], characteristic.uuid == Self.notifications else { return }
         guard error == nil, characteristic.isNotifying, let id = presence() else { close(link); return }
-        var hello = Data([1])
+        var hello = Data([quietOnly ? 7 : 1])
         var bytes = id.uuid
         withUnsafeBytes(of: &bytes) { hello.append(contentsOf: $0) }
         peripheral.writeValue(hello, for: characteristic, type: .withResponse)
@@ -195,7 +255,7 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
         switch type {
         case 2:
             guard value.count == 17 else { close(link); return }
-            let context = Data("NEXUS-BLE-NOTIFY-1".utf8) + value.dropFirst()
+            let context = Data((quietOnly ? "NEXUS-BLE-QUIET-1" : "NEXUS-BLE-NOTIFY-1").utf8) + value.dropFirst()
             guard let secret = key(peer, context), secret.count == 32 else { close(link); return }
             link.secret = secret
             link.context = context
@@ -203,10 +263,13 @@ final class NotificationBleClient: NSObject, @preconcurrency CBCentralManagerDel
             link.sequence = 0
             link.packet = Data()
             link.expected = 0
-            peripheral.writeValue(Data([3]) + NotificationBleWire.proof(secret, role: "ipad"), for: characteristic, type: .withResponse)
+            peripheral.writeValue(Data([3]) + NotificationBleWire.proof(secret, role: quietOnly ? "iphone" : "ipad"), for: characteristic, type: .withResponse)
         case 6:
             guard let secret = link.secret, value.count == 17, Data(value.dropFirst()) == NotificationBleWire.proof(secret, role: "android") else { close(link); return }
             link.authenticated = true
+            if known[peripheral.identifier] != peer {
+                known = BlePeerCache.remember(peripheral.identifier, for: peer, in: known)
+            }
             publish()
         case 4, 5:
             guard link.authenticated else { return }
