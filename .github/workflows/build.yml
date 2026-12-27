@@ -708,6 +708,8 @@ jobs:
           ./nexus-linux/Scripts/build-package.sh rpm
           SCRIPT
           chmod +x "$script"
+          # Bound concurrent C++ compilations to reduce peak memory use on the runner.
+          free -h
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/runner-temp:ro" \
@@ -715,6 +717,7 @@ jobs:
             -w /workspace \
             -e CARGO_HOME=/cargo \
             -e RUSTUP_HOME=/cargo/rustup \
+            -e CMAKE_BUILD_PARALLEL_LEVEL=2 \
             -e HOME=/root \
             fedora:44 bash /runner-temp/build-fedora.sh
           sudo chown -R "$(id -u):$(id -g)" "$cache" nexus-linux/dist
@@ -779,6 +782,8 @@ jobs:
           ./nexus-linux/Scripts/build-package.sh archlinux
           SCRIPT
           chmod +x "$script"
+          # Bound concurrent C++ compilations to reduce peak memory use on the runner.
+          free -h
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/runner-temp:ro" \
@@ -786,6 +791,7 @@ jobs:
             -w /workspace \
             -e CARGO_HOME=/cargo \
             -e RUSTUP_HOME=/cargo/rustup \
+            -e CMAKE_BUILD_PARALLEL_LEVEL=2 \
             -e HOME=/root \
             archlinux:latest bash /runner-temp/build-arch.sh
           sudo chown -R "$(id -u):$(id -g)" "$cache" nexus-linux/dist

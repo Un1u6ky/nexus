@@ -48,7 +48,11 @@ version="$(sed -n 's/^project(Nexus VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
 (cd .. && cargo build -p nexus-ffi --release)
 BUILD="$LINUX/build-package"
 cmake -S . -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DNEXUS_APP_DIR="$BUILD/app" >/dev/null
-cmake --build "$BUILD" --target Nexus nexus-install-update --parallel
+parallel=(--parallel)
+if [ -n "${CMAKE_BUILD_PARALLEL_LEVEL:-}" ]; then
+    parallel+=("$CMAKE_BUILD_PARALLEL_LEVEL")
+fi
+cmake --build "$BUILD" --target Nexus nexus-install-update "${parallel[@]}"
 
 STAGE="$BUILD/stage"
 rm -rf "$STAGE"
