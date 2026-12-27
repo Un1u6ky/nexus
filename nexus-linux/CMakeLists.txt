@@ -195,7 +195,14 @@ set(CMAKE_AUTORCC ON)
 # The icons and the Russian table make rcc emit a multi-megabyte C++ array; compiling it takes
 # about a minute and a half and a lot of memory. Big resources embed the same data after compiling
 # the generated placeholder with the qt_add_big_resources pass 1/pass 2 rcc step instead.
-qt_add_big_resources(NEXUS_RESOURCES nexus-app/nexus.qrc)
+function(nexus_add_resources out)
+    # Qt compiles the placeholder in a separate object library. It needs PIC to reference
+    # protected symbols in QtCore, such as qt_resourceFeatureZstd, without copy relocations.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    qt_add_big_resources(resources nexus-app/nexus.qrc)
+    set(${out} ${resources} PARENT_SCOPE)
+endfunction()
+nexus_add_resources(NEXUS_RESOURCES)
 
 add_executable(Nexus
     nexus-app/main.cpp
