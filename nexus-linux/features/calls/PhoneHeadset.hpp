@@ -36,6 +36,7 @@ public:
     QString link() const { return link_; }
     QString call() const { return call_; }
     QString caller() const { return caller_; }
+    QString callerNumber() const { return callerNumber_; }
     // English keys for the UI; the panel translates them.
     QString error() const { return error_; }
     bool audio() const { return audio_; }
@@ -82,6 +83,7 @@ private:
     QString link_ = "idle";
     QString call_ = "idle";
     QString caller_;
+    QString callerNumber_;
     QString error_;
     bool audio_ = false;
     bool muted_ = false;

@@ -174,7 +174,9 @@ void PhoneHeadsetPanel::render() {
     const bool showCall = enabled && (call != "idle" || model_->audio() || model_->audioFailed());
     callHost_->setVisible(showCall);
     if (showCall) {
-        callTitle_->setText(model_->caller().isEmpty() ? L::t("Unknown caller") : model_->caller());
+        QString caller = model_->caller();
+        if (callerLabel) caller = callerLabel(model_->caller(), model_->callerNumber());
+        callTitle_->setText(caller.isEmpty() ? L::t("Unknown caller") : caller);
         QString state;
         if (call == "incoming") state = L::t("Incoming call");
         else if (call == "outgoing") state = L::t("Calling…");

@@ -1,3 +1,4 @@
+#include "CallWindowHost.hpp"
 #include "DesktopEntry.hpp"
 #include "L.hpp"
 #include "Mdns.hpp"
@@ -27,6 +28,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 
@@ -73,6 +75,12 @@ void quitSignal(int) {
 }
 
 int main(int argc, char* argv[]) {
+    for (int index = 1; index < argc; ++index) {
+        if (std::strcmp(argv[index], "--call-window-helper") == 0) {
+            qputenv("QT_QPA_PLATFORM", "xcb");
+            return nexus::runCallWindowHelper(argc, argv);
+        }
+    }
     // The window is drawn on Wayland when there is one: XWayland 23 with the NVIDIA driver showed old frames of
     // it (another page) on hover. GNOME hides the Wayland clipboard from an app in the background, so the
     // clipboard and the shared pointer's screen edges go through XWayland on a connection of their own (XBridge).

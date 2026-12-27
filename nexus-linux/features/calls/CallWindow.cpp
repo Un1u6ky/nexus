@@ -17,6 +17,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <algorithm>
 #include <vector>
@@ -113,18 +114,38 @@ void CallWindow::apply(const QString& peerName, const QJsonObject& call, bool mu
     fill();
 }
 
+void CallWindow::setOwner(QWidget* owner) {
+    owner_ = owner;
+}
+
 void CallWindow::showCall(const QString& peerName, const QJsonObject& call, bool muted) {
     apply(peerName, call, muted);
-    if (!placed_) {
+    const bool wayland = QGuiApplication::platformName().startsWith("wayland");
+    if (wayland && owner_ != nullptr) {
+        QWidget* top = owner_->window();
+        const bool shown = top != nullptr && top->isVisible() && !top->isMinimized();
+        createWinId();
+        if (QWindow* window = windowHandle()) {
+            QWindow* parent = shown ? top->windowHandle() : nullptr;
+            if (window->transientParent() != parent) window->setTransientParent(parent);
+        }
+    }
+    const bool first = !placed_;
+    if (first) {
         placed_ = true;
         adjustSize();
-        if (const QScreen* screen = QGuiApplication::primaryScreen()) {
-            const QRect area = screen->availableGeometry();
-            move(area.center().x() - width() / 2, area.top() + 80);
-        }
     }
     setWindowTitle(L::t(call_.value("state").toString() == "ringing" ? "Incoming call" : "Call"));
     show();
+    if (first && !wayland) {
+        QTimer::singleShot(0, this, [this] {
+            adjustSize();
+            if (const QScreen* screen = QGuiApplication::primaryScreen()) {
+                const QRect area = screen->availableGeometry();
+                move(area.right() - width() - 24, area.top() + (area.height() - height()) / 2);
+            }
+        });
+    }
     raise();
 }
 

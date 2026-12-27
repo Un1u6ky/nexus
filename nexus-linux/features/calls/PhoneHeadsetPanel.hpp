@@ -21,6 +21,7 @@ class PhoneHeadsetPanel : public QWidget {
 public:
     explicit PhoneHeadsetPanel(PhoneHeadset* model, bool showCallWindow, QWidget* parent = nullptr);
     std::function<void(bool)> onShowWindowChanged;
+    std::function<QString(const QString& caller, const QString& number)> callerLabel;
 
 private:
     void render();

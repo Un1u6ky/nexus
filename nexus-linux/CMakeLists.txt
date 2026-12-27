@@ -275,6 +275,7 @@ add_executable(Nexus
     features/calendar/CalendarPage.cpp
     features/calls/CallsPage.cpp
     features/calls/CallWindow.cpp
+    features/calls/CallWindowHost.cpp
     features/calls/PhoneSync.cpp
     features/calls/PhoneHeadset.cpp
     features/calls/PhoneHeadsetPanel.cpp

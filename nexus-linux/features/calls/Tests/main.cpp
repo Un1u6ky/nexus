@@ -71,6 +71,30 @@ int main() {
     expect(headsetCallIndex({"alerting", "dialing"}) == 1, "dialing wins over alerting");
     expect(headsetNeedsAudio("active") && !headsetNeedsAudio("incoming") && !headsetNeedsAudio("held"),
         "only an active call needs computer audio");
+    {
+        const HeadsetCall incoming = headsetCallView("incoming", "Anna");
+        expect(incoming.state == "ringing" && incoming.direction == "incoming" && incoming.name == "Anna"
+            && incoming.number.empty() && incoming.actions == std::vector<std::string>{"answer", "decline"},
+            "an incoming headset call rings with answer and decline");
+        const HeadsetCall named = headsetCallView("incoming", "Anna", "+31 20 555 0100");
+        expect(named.name == "Anna" && named.number == "+31 20 555 0100",
+            "a named caller keeps the shown name and number");
+        const HeadsetCall numberOnly = headsetCallView("incoming", "112", "112");
+        expect(numberOnly.name.empty() && numberOnly.number == "112",
+            "a number is not repeated as the caller name");
+        const HeadsetCall active = headsetCallView("active", "+31 20 555 0100");
+        expect(active.state == "active" && active.number == "+31 20 555 0100" && active.name.empty()
+            && active.actions == std::vector<std::string>{"end", "keypad"},
+            "an active headset call shows its number, end, and keypad");
+        const HeadsetCall outgoing = headsetCallView("outgoing", "112");
+        expect(outgoing.state == "dialing" && outgoing.direction == "outgoing" && outgoing.number == "112"
+            && outgoing.actions == std::vector<std::string>{"end"}, "an outgoing headset call dials");
+        const HeadsetCall held = headsetCallView("held", "");
+        expect(held.state == "held" && held.actions == std::vector<std::string>{"end"},
+            "a held headset call can be ended");
+        const HeadsetCall idle = headsetCallView("idle", "Anna");
+        expect(idle.state.empty() && idle.actions.empty(), "an idle headset has no call window");
+    }
 
     std::cout << "calls tests passed\n";
     return 0;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QJsonObject>
 #include <QString>
 #include <QWidget>
@@ -19,6 +20,10 @@ class CallWindow : public QWidget {
 
 public:
     explicit CallWindow(QWidget* parent = nullptr);
+
+    // The main window: while it is on screen the call window is its transient child, so the
+    // Wayland compositor keeps the call window above it even without focusing it.
+    void setOwner(QWidget* owner);
 
     // Shows the call, or updates a visible window without opening one when it was closed.
     void showCall(const QString& peerName, const QJsonObject& call, bool muted);
@@ -44,6 +49,7 @@ private:
     QString peerName_;
     QJsonObject call_;
     QString callId_;
+    QPointer<QWidget> owner_;
     bool muted_ = false;
     bool keypadOpen_ = false;
     bool placed_ = false;

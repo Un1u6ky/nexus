@@ -22,7 +22,7 @@ class QVBoxLayout;
 
 namespace nexus {
 
-class CallWindow;
+class CallWindowHost;
 class NotificationsPage;
 class PhoneHeadset;
 class PhoneHeadsetPanel;
@@ -95,6 +95,7 @@ private:
     void timeoutRequests();
 
     LiveView currentLive() const;
+    void headsetChanged();
     void callUpdated(const QString& peerId, const QJsonObject& before, const QJsonObject& after);
     void showCallWindow(const QString& peerId, const QJsonObject& call);
     void closeCallWindow();
@@ -106,6 +107,7 @@ private:
     bool sendCallCommand(const QString& peerId, const QJsonObject& call, const QString& action, const QString& value);
     void notifyIncomingSms(const QString& peerId, const QString& threadId, const QJsonObject& item);
     QString phoneErrorText(const QString& reason) const;
+    QString resolveCallerName(const QString& number) const;
 
     void renderLive();
     void renderHistory();
@@ -190,9 +192,11 @@ private:
     QLabel* composeStatus_ = nullptr;
 
     bool showWindow_ = true;
-    CallWindow* callWindow_ = nullptr;
+    CallWindowHost* callWindow_ = nullptr;
     QString windowPeer_;
     QString windowCallId_;
+    QString headsetState_ = "idle";
+    qint64 headsetSince_ = 0;
     quint32 ringNotification_ = 0;
     QString ringNotificationKey_;
 

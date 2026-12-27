@@ -2,9 +2,10 @@
 
 #include "Ancs.hpp"
 #include "CallRules.hpp"
-#include "CallWindow.hpp"
+#include "CallWindowHost.hpp"
 #include "DesktopNotify.hpp"
 #include "FeatureWire.hpp"
+#include "HeadsetRules.hpp"
 #include "L.hpp"
 #include "MessageDraft.hpp"
 #include "NotificationsPage.hpp"
@@ -409,7 +410,17 @@ CallsPage::CallsPage(Session* session, NotificationsPage* notifications, QWidget
     column_->addWidget(messageCard);
 
     headset_ = new PhoneHeadset(Session::dataDirectory(), this);
+    connect(headset_, &PhoneHeadset::changed, this, &CallsPage::headsetChanged);
     headsetPanel_ = new PhoneHeadsetPanel(headset_, showWindow_, content_);
+    headsetPanel_->callerLabel = [this](const QString& caller, const QString& number) {
+        HeadsetCall view = headsetCallView(headset_->call().toStdString(), caller.toStdString(), number.toStdString());
+        if (view.name.empty() && !view.number.empty()) {
+            const QString resolved = resolveCallerName(QString::fromStdString(view.number));
+            if (!resolved.isEmpty()) view.name = resolved.toStdString();
+        }
+        if (!view.name.empty()) return QString::fromStdString(view.name);
+        return QString::fromStdString(view.number);
+    };
     headsetPanel_->onShowWindowChanged = [this](bool on) {
         showWindow_ = on;
         QFile file(Session::dataDirectory() + "/call-window.txt");
@@ -542,9 +553,9 @@ CallsPage::CallsPage(Session* session, NotificationsPage* notifications, QWidget
         });
     }
 
-    callWindow_ = new CallWindow(nullptr);
-    connect(callWindow_, &CallWindow::action, this, &CallsPage::performCallAction);
-    connect(callWindow_, &CallWindow::closed, this, &CallsPage::callWindowClosed);
+    callWindow_ = new CallWindowHost(content_);
+    connect(callWindow_, &CallWindowHost::action, this, &CallsPage::performCallAction);
+    connect(callWindow_, &CallWindowHost::closed, this, &CallsPage::callWindowClosed);
     clock_ = new QTimer(this);
     connect(clock_, &QTimer::timeout, this, [this] {
         updateLiveClock();
@@ -555,11 +566,8 @@ CallsPage::CallsPage(Session* session, NotificationsPage* notifications, QWidget
 
 CallsPage::~CallsPage() {
     closeRingNotify();
-    if (callWindow_ != nullptr) {
-        callWindow_->hide();
-        delete callWindow_;
-        callWindow_ = nullptr;
-    }
+    delete callWindow_;
+    callWindow_ = nullptr;
 }
 
 void CallsPage::setLabel(QLabel* label, const QString& text) {
@@ -1271,6 +1279,122 @@ CallsPage::LiveView CallsPage::currentLive() const {
     return chosen;
 }
 
+QString CallsPage::resolveCallerName(const QString& number) const {
+    if (number.trimmed().isEmpty()) return {};
+    const auto digits = [](const QString& text) {
+        QString out;
+        for (const QChar c : text) {
+            if (c.isDigit()) out.append(c);
+        }
+        return out;
+    };
+    const auto samePhone = [&](const QString& first, const QString& second) {
+        const QString a = digits(first);
+        const QString b = digits(second);
+        if (a.isEmpty() || b.isEmpty()) return false;
+        if (a == b) return true;
+        const int count = std::min(a.size(), b.size());
+        if (count >= 10) return a.right(10) == b.right(10);
+        return count >= 7 && a.right(count) == b.right(count);
+    };
+    const QString target = number.trimmed();
+    for (auto it = syncs_.cbegin(); it != syncs_.cend(); ++it) {
+        const QJsonObject live = it->call;
+        if (live.isEmpty() || !samePhone(live.value("number").toString(), target)) continue;
+        const QString name = live.value("name").toString().trimmed();
+        if (!name.isEmpty()) return name;
+    }
+    QString bestName;
+    double bestTime = -1;
+    for (auto it = syncs_.cbegin(); it != syncs_.cend(); ++it) {
+        for (const QJsonArray* rows : {&it->recent, &it->history}) {
+            for (const auto& value : *rows) {
+                const QJsonObject row = value.toObject();
+                if (!samePhone(row.value("number").toString(), target)) continue;
+                const QString name = row.value("name").toString().trimmed();
+                if (name.isEmpty() || name == row.value("number").toString()) continue;
+                const double time = row.value("time").toDouble();
+                if (bestName.isEmpty() || time > bestTime) {
+                    bestName = name;
+                    bestTime = time;
+                }
+            }
+        }
+    }
+    if (!bestName.isEmpty()) return bestName;
+    QFile file(dataDir() + "/phone-contacts.json");
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+    const QString phone = saved.value("phone").toString();
+    const TrustedRecord* record = phone.isEmpty() ? nullptr : session_->trustedRecord(phone);
+    if (record == nullptr || record->trust != 1) return {};
+    QString matched;
+    const QString targetDigits = digits(target);
+    for (const auto& value : saved.value("items").toArray()) {
+        const QJsonObject item = value.toObject();
+        bool any = false;
+        bool same = false;
+        for (const auto& phoneValue : item.value("phones").toArray()) {
+            const QString candidate = phoneValue.toObject().value("value").toString();
+            if (digits(candidate) == targetDigits) same = true;
+            if (samePhone(candidate, target)) any = true;
+        }
+        if (!any) continue;
+        QString name = item.value("name").toString().trimmed();
+        if (name.isEmpty()) name = item.value("org").toString().trimmed();
+        if (name.isEmpty()) continue;
+        if (same) return name;
+        if (matched.isEmpty()) matched = name;
+    }
+    return matched;
+}
+
+void CallsPage::headsetChanged() {
+    const QString previous = headsetState_;
+    const QString state = headset_->call();
+    headsetState_ = state;
+    if (state == "idle") {
+        headsetSince_ = 0;
+        if (windowPeer_ == "headset") closeCallWindow();
+        return;
+    }
+    if (state == "active" || state == "held") {
+        if (previous != "active" && previous != "held") headsetSince_ = nowMs();
+    } else {
+        headsetSince_ = 0;
+    }
+    HeadsetCall view = headsetCallView(state.toStdString(), headset_->caller().toStdString(),
+        headset_->callerNumber().toStdString());
+    if (view.state.empty()) return;
+    if (view.name.empty() && !view.number.empty()) {
+        const QString resolved = resolveCallerName(QString::fromStdString(view.number));
+        if (!resolved.isEmpty()) view.name = resolved.toStdString();
+    }
+    QJsonArray actions;
+    for (const auto& action : view.actions) actions.append(QString::fromStdString(action));
+    QJsonObject call{{"callId", QStringLiteral("headset")},
+        {"state", QString::fromStdString(view.state)},
+        {"direction", QString::fromStdString(view.direction)},
+        {"number", QString::fromStdString(view.number)},
+        {"name", QString::fromStdString(view.name)},
+        {"actions", actions},
+        {"since", static_cast<double>(headsetSince_)}};
+    QString phoneName = L::t("Phone headset");
+    for (const auto& phone : headset_->phones()) {
+        if (phone.id == headset_->phoneId()) {
+            phoneName = phone.name;
+            break;
+        }
+    }
+    if (state == "incoming" && previous != "incoming") {
+        if (showWindow_) showCallWindow(QStringLiteral("headset"), call);
+        return;
+    }
+    if (windowPeer_ == "headset" && windowCallId_ == "headset" && callWindow_ != nullptr) {
+        callWindow_->updateCall(phoneName, call, false);
+    }
+}
+
 void CallsPage::callUpdated(const QString& peerId, const QJsonObject& before, const QJsonObject& after) {
     const QString oldId = before.value("callId").toString();
     const QString oldState = before.value("state").toString();
@@ -1362,6 +1486,13 @@ void CallsPage::callWindowClosed() {
 }
 
 void CallsPage::performCallAction(const QString& callId, const QString& action, const QString& value) {
+    if (callId == "headset") {
+        if (action == "answer") headset_->answer();
+        else if (action == "decline") headset_->decline();
+        else if (action == "end") headset_->end();
+        else if (action == "keypad") headset_->tone(value);
+        return;
+    }
     QString peer;
     QJsonObject call;
     for (auto it = syncs_.cbegin(); it != syncs_.cend(); ++it) {

@@ -259,6 +259,7 @@ void PhoneHeadset::connectSelected() {
     error_.clear();
     call_ = "idle";
     caller_.clear();
+    callerNumber_.clear();
     callPath_.clear();
     audioWanted_ = false;
     audioBridge_.stop();
@@ -304,6 +305,7 @@ void PhoneHeadset::disconnectCurrent() {
     callPath_.clear();
     call_ = "idle";
     caller_.clear();
+    callerNumber_.clear();
     link_ = "idle";
     error_.clear();
 }
@@ -316,6 +318,7 @@ void PhoneHeadset::connectFailed(const QString& error) {
     error_ = error;
     call_ = "idle";
     caller_.clear();
+    callerNumber_.clear();
     callPath_.clear();
     audioWanted_ = false;
     audioBridge_.stop();
@@ -332,6 +335,7 @@ void PhoneHeadset::telephonyMissing() {
     error_ = "Phone headset mode on Linux needs PipeWire 1.4 or newer with the Telephony service.";
     call_ = "idle";
     caller_.clear();
+    callerNumber_.clear();
     callPath_.clear();
     audioWanted_ = false;
     audioBridge_.stop();
@@ -351,6 +355,7 @@ void PhoneHeadset::connectionLost() {
     error_ = hadCall ? "The headset connection was lost. The call stays on the phone." : QString();
     call_ = "idle";
     caller_.clear();
+    callerNumber_.clear();
     callPath_.clear();
     agPath_.clear();
     devicePath_.clear();
@@ -403,28 +408,33 @@ void PhoneHeadset::pollTelephony() {
     std::vector<std::string> states;
     QVector<QString> paths;
     QVector<QString> names;
+    QVector<QString> numbers;
     for (auto it = callObjects.cbegin(); it != callObjects.cend(); ++it) {
         const NexusBusInterfaces interfaces = it.value();
         const QVariantMap call = interfaces.value(kCallInterface);
         if (call.isEmpty()) continue;
         states.push_back(call.value("State").toString().toStdString());
         paths.append(it.key().path());
-        QString caller = call.value("Name").toString();
-        if (caller.isEmpty()) caller = call.value("LineIdentification").toString();
-        names.append(caller);
+        const QString name = call.value("Name").toString().trimmed();
+        const QString number = call.value("LineIdentification").toString().trimmed();
+        names.append(name.isEmpty() ? number : name);
+        numbers.append(number);
     }
     QString nextCall = "idle";
     QString nextCaller;
+    QString nextCallerNumber;
     QString nextCallPath;
     const std::size_t index = headsetCallIndex(states);
     if (index < states.size()) {
         nextCall = QString::fromStdString(headsetCallState(states[index]));
         nextCaller = names.at(static_cast<int>(index));
+        nextCallerNumber = numbers.at(static_cast<int>(index));
         nextCallPath = paths.at(static_cast<int>(index));
     }
-    if (nextCall != call_ || nextCaller != caller_ || nextCallPath != callPath_) {
+    if (nextCall != call_ || nextCaller != caller_ || nextCallerNumber != callerNumber_ || nextCallPath != callPath_) {
         call_ = nextCall;
         caller_ = nextCaller;
+        callerNumber_ = nextCallerNumber;
         callPath_ = nextCallPath;
         dirty = true;
     }
