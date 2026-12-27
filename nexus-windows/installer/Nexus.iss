@@ -85,6 +85,7 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPo
 Filename: "{app}\Nexus.App.exe"; Parameters: "--uninstall-cleanup"; Flags: waituntilterminated; RunOnceId: "Cleanup"
 ; The Explorer menu package Nexus registered from its files. A portable Nexus registers it again when it starts.
 Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Get-AppxPackage -Name Nexus.ContextMenu | Remove-AppxPackage -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveMenu"
+Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Get-AppxPackage -Name Nexus.PhoneHeadset | Remove-AppxPackage -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "RemovePhoneHeadset"
 
 [Code]
 const

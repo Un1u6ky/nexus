@@ -6,9 +6,11 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:uap13="http://schemas.microsoft.com/appx/manifest/uap/windows10/13"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap10 rescap">
-  <Identity Name="Nexus.PhoneHeadset" Publisher="CN=Nexus" Version="1.3.0.0" ProcessorArchitecture="neutral" />
+  IgnorableNamespaces="uap uap10 uap13 rescap">
+  <!-- This is the identity package version. Bump it when the package manifest changes, not for helper updates. -->
+  <Identity Name="Nexus.PhoneHeadset" Publisher="CN=Nexus Phone Headset (this PC)" Version="1.3.0.1" ProcessorArchitecture="neutral" />
   <Properties>
     <DisplayName>Nexus Phone Headset</DisplayName>
     <PublisherDisplayName>Nexus</PublisherDisplayName>
@@ -22,10 +24,11 @@
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26200.0" />
   </Dependencies>
   <Capabilities>
+    <uap:Capability Name="phoneCall" />
     <rescap:Capability Name="runFullTrust" />
     <rescap:Capability Name="unvirtualizedResources" />
     <rescap:Capability Name="phoneLineTransportManagement" />
-    <rescap:Capability Name="phoneCall" />
+    <rescap:Capability Name="phoneCallSystem" />
     <DeviceCapability Name="bluetooth" />
   </Capabilities>
   <Applications>
@@ -37,6 +40,10 @@
         AppListEntry="none"
         Square150x150Logo="Assets\Nexus.png"
         Square44x44Logo="Assets\Nexus.png" />
+      <!-- Without phoneCallActivation RegisterApp is a no-op and Windows drops the hands-free link. -->
+      <Extensions>
+        <uap13:Extension Category="windows.phoneCallActivation" />
+      </Extensions>
     </Application>
   </Applications>
 </Package>

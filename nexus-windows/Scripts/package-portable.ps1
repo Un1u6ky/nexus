@@ -26,6 +26,9 @@ Get-Process -ErrorAction SilentlyContinue |
     }
 
 $dist = Join-Path $windows "dist"
+$headset = Join-Path $dist "phone-headset"
+& (Join-Path $PSScriptRoot "build-phone-headset.ps1") -HelperFolder $headset
+
 $menu = Join-Path $dist "context-menu"
 if (Test-Path $menu) {
     Remove-Item $menu -Recurse -Force
@@ -104,7 +107,7 @@ else {
 Remove-Item $stage -Recurse -Force
 # Older builds and their other names go; the installer stays.
 Get-ChildItem $dist -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notin @($name, $updatedName) -and $_.Name -notlike "Nexus-*-Setup.exe" } |
+    Where-Object { $_.Name -notin @($name, $updatedName, "Nexus.PhoneHeadset.msix") -and $_.Name -notlike "Nexus-*-Setup.exe" } |
     Remove-Item -Force
 
 $item = Get-Item $exe

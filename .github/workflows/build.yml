@@ -432,8 +432,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1 failed" }
           $portable = @(Get-ChildItem dist -Filter "Nexus-*-Portable.exe" -File)
           $setup = @(Get-ChildItem dist -Filter "Nexus-*-Setup.exe" -File)
-          if ($portable.Count -ne 1 -or $setup.Count -ne 1) {
-            throw "Expected one portable exe and one setup exe in dist"
+          if ($portable.Count -ne 1 -or $setup.Count -ne 1 -or -not (Test-Path dist/Nexus.PhoneHeadset.msix -PathType Leaf)) {
+            throw "Expected one portable exe, one setup exe, and Nexus.PhoneHeadset.msix in dist"
           }
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

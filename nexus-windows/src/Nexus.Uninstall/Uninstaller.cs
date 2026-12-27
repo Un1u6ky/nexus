@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32;
 
 namespace Nexus.Uninstall;
@@ -22,10 +24,12 @@ public static class Uninstaller
             UninstallPlan.ExtractFolder(exe, AppContext.BaseDirectory),
             displayDriverInstalled,
             displaySetup is not null && File.Exists(displaySetup) ? displaySetup : null,
-            MenuPackageInstalled(),
+            PackageInstalled(UninstallPlan.MenuPackage),
             registry.KeyExists,
             MachineKeyExists,
-            path => File.Exists(path) || Directory.Exists(path));
+            path => File.Exists(path) || Directory.Exists(path),
+            PackageInstalled(UninstallPlan.PhoneHeadsetPackage),
+            LocalHeadsetCertificates());
     }
 
     public static IReadOnlyList<UninstallItem> Present(UninstallProbe probe, bool forgetIdentity)
@@ -125,6 +129,10 @@ public static class Uninstaller
         }
 
         RemoveUserParts(items);
+        if (probe.PhoneHeadsetPackageInstalled)
+        {
+            RunPowerShell(UninstallPlan.PhoneHeadsetPackageScript);
+        }
     }
 
     static bool RunPowerShell(string command)
@@ -157,17 +165,46 @@ public static class Uninstaller
         }
     }
 
-    static bool MenuPackageInstalled()
+    static bool PackageInstalled(string packageName)
     {
         // The package registration leaves this key for each registered package family.
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
-            return key?.GetSubKeyNames().Any(name => name.StartsWith(UninstallPlan.MenuPackage + "_", StringComparison.OrdinalIgnoreCase)) == true;
+            return key?.GetSubKeyNames().Any(name => name.StartsWith(packageName + "_", StringComparison.OrdinalIgnoreCase)) == true;
         }
         catch (Exception)
         {
             return false;
+        }
+    }
+
+    static IReadOnlyList<string> LocalHeadsetCertificates()
+    {
+        var folder = Path.Combine(DataDirectory, "phone-headset", "packages");
+        if (!Directory.Exists(folder))
+            return [];
+
+        try
+        {
+            using var store = new X509Store(StoreName.TrustedPeople, StoreLocation.LocalMachine);
+            store.Open(OpenFlags.ReadOnly);
+            var matches = new List<string>();
+            foreach (var path in Directory.EnumerateFiles(folder, UninstallPlan.PhoneHeadsetPackage + ".cer", SearchOption.AllDirectories))
+            {
+                using var cert = X509CertificateLoader.LoadCertificateFromFile(path);
+                if (cert.Subject == "CN=Nexus Phone Headset (this PC)"
+                    && store.Certificates.Find(X509FindType.FindByThumbprint, cert.Thumbprint, validOnly: false).Count != 0)
+                {
+                    matches.Add(cert.Thumbprint);
+                }
+            }
+            return matches;
+        }
+        catch (Exception error) when (error is CryptographicException or UnauthorizedAccessException or IOException)
+        {
+            Trace.WriteLine(error);
+            return [];
         }
     }
 

@@ -2,7 +2,7 @@
 # metadata; NexusPhoneHeadset.exe remains an external file in -Folder (default ..\app\Helpers\PhoneHeadset).
 # Its app.manifest carries the same Publisher/Name/ApplicationId, so Windows grants it package identity.
 #
-# Prefer a signed package built by build-phone-headset.ps1:
+# To register a package that has already been signed:
 #   .\Scripts\register-phone-headset.ps1 -Folder .\app\Helpers\PhoneHeadset -Package .\dist\Nexus.PhoneHeadset.msix
 #
 # Without -Package this uses Add-AppxPackage -Register on AppxManifest.xml, which is convenient in Developer
@@ -36,6 +36,6 @@ try {
     }
 }
 catch {
-    throw "Could not register Nexus.PhoneHeadset: $($_.Exception.Message)`nBuild a signed package with build-phone-headset.ps1 and pass -Package, or enable Developer Mode for loose registration."
+    throw "Could not register Nexus.PhoneHeadset: $($_.Exception.Message)`nInstall the headset in Nexus under Drivers and plug-ins, or enable Developer Mode for loose registration."
 }
 Write-Host "Registered Nexus.PhoneHeadset from $Folder"

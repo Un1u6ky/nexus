@@ -4,7 +4,7 @@
   <!-- Matches AppxManifest.xml. A sparse package gives this helper package identity, which
        PhoneLineTransportDevice.RequestAccessAsync and PhoneCall require. -->
   <msix xmlns="urn:schemas-microsoft-com:msix.v1"
-        publisher="CN=Nexus"
+         publisher="CN=Nexus Phone Headset (this PC)"
         packageName="Nexus.PhoneHeadset"
         applicationId="NexusPhoneHeadset" />
 </assembly>

@@ -3,6 +3,35 @@ import NexusCore
 import SwiftUI
 
 public enum ContactSearch {
+    /// Digits only, for matching a caller number written in any format.
+    public static func digits(_ value: String) -> String {
+        value.filter(\.isNumber)
+    }
+
+    /// Calls may arrive with a country code or without one. Compare the full digit string first, then the last
+    /// seven or more digits so a local number still finds a contact stored with its country code.
+    public static func samePhone(_ first: String, _ second: String) -> Bool {
+        let a = digits(first), b = digits(second)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        if a == b { return true }
+        let count = min(a.count, b.count)
+        if count >= 10 { return a.suffix(10) == b.suffix(10) }
+        return count >= 7 && a.suffix(count) == b.suffix(count)
+    }
+
+    /// The contact name for a caller number, preferring an exact digit match.
+    public static func name(forPhone phone: String, in items: [ContactItem]) -> String? {
+        let target = digits(phone)
+        guard !target.isEmpty else { return nil }
+        let exact = items.first { item in item.phones.contains { digits($0.value) == target } }
+        let item = exact ?? items.first { item in item.phones.contains { samePhone(phone, $0.value) } }
+        guard let item else { return nil }
+        let name = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { return name }
+        if let org = item.org?.trimmingCharacters(in: .whitespacesAndNewlines), !org.isEmpty { return org }
+        return nil
+    }
+
     /// Contacts whose name, company, number, or email contains every word of the query.
     public static func filter(_ items: [ContactItem], _ query: String) -> [ContactItem] {
         let words = query.lowercased().split(separator: " ").map(String.init)
@@ -51,6 +80,11 @@ public final class ContactsBrowserModel: ObservableObject {
         self.phone = phone
         incoming = []
         ask(offset: 0)
+    }
+
+    /// The contact's name for a caller number, if the phone has shared it.
+    public func name(forPhone phone: String) -> String? {
+        ContactSearch.name(forPhone: phone, in: items)
     }
 
     private func ask(offset: Int) {

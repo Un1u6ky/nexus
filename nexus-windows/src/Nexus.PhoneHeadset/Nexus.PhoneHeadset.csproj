@@ -4,6 +4,7 @@
     <SupportedOSPlatformVersion>10.0.20348.0</SupportedOSPlatformVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Nexus.PhoneHeadset</RootNamespace>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>

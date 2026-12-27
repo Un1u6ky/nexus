@@ -1003,7 +1003,6 @@ QStackedWidget* MainWindow::buildSettings(RemotePage* remote) {
     autostart->setChecked(autostartOn());
     connect(autostart, &Switch::toggled, this, [](bool on) { setAutostart(on); });
     addBasic(settingRow("Start with Linux", "", autostart));
-    addBasic(calls_->windowSetting());
 
     // Long paths wrap in the row without widening the settings page.
     auto* choose = button("Choose folder");

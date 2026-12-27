@@ -4,6 +4,7 @@
 #include "PhoneHeadset.hpp"
 #include "ui/Ui.hpp"
 
+#include <QColor>
 #include <QComboBox>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -14,7 +15,7 @@
 
 namespace nexus {
 
-PhoneHeadsetPanel::PhoneHeadsetPanel(PhoneHeadset* model, QWidget* parent) : QWidget(parent), model_(model) {
+PhoneHeadsetPanel::PhoneHeadsetPanel(PhoneHeadset* model, bool showCallWindow, QWidget* parent) : QWidget(parent), model_(model) {
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
@@ -39,7 +40,13 @@ PhoneHeadsetPanel::PhoneHeadsetPanel(PhoneHeadset* model, QWidget* parent) : QWi
     auto* statusLine = new QHBoxLayout(statusHost_);
     statusLine->setContentsMargins(0, 0, 0, 0);
     statusLine->setSpacing(10);
-    status_ = noteLabel("", statusHost_);
+    statusDot_ = new QLabel(statusHost_);
+    statusDot_->setFixedSize(10, 10);
+    statusLine->addWidget(statusDot_, 0, Qt::AlignVCenter);
+    status_ = label("", statusHost_);
+    QFont statusFont = status_->font();
+    statusFont.setWeight(QFont::DemiBold);
+    status_->setFont(statusFont);
     refresh_ = button("Refresh", statusHost_);
     statusLine->addWidget(status_, 1);
     statusLine->addWidget(refresh_);
@@ -50,15 +57,14 @@ PhoneHeadsetPanel::PhoneHeadsetPanel(PhoneHeadset* model, QWidget* parent) : QWi
     pickerLine->setContentsMargins(0, 0, 0, 0);
     pickerLine->setSpacing(12);
     pickerLine->addWidget(label("Phone", pickerHost_));
+    pickerLine->addStretch(1);
     picker_ = new QComboBox(pickerHost_);
     picker_->setMinimumWidth(220);
-    pickerLine->addWidget(picker_, 1);
+    pickerLine->addWidget(picker_, 0);
     column->addWidget(pickerHost_);
 
     pairingNote_ = noteLabel("Pair your phone with this PC in Bluetooth settings first.", frame);
     column->addWidget(pairingNote_);
-    error_ = errorLabel(frame);
-    column->addWidget(error_);
 
     callHost_ = new QWidget(frame);
     auto* callColumn = new QVBoxLayout(callHost_);
@@ -89,6 +95,19 @@ PhoneHeadsetPanel::PhoneHeadsetPanel(PhoneHeadset* model, QWidget* parent) : QWi
     callColumn->addLayout(actions);
     column->addWidget(callHost_);
 
+    error_ = errorLabel(frame);
+    column->addWidget(error_);
+
+    auto* windowLine = new QHBoxLayout;
+    windowLine->setContentsMargins(0, 0, 0, 0);
+    windowLine->setSpacing(12);
+    windowLine->addWidget(label("Show call window when a call arrives", frame));
+    windowLine->addStretch(1);
+    windowSwitch_ = new Switch(frame);
+    windowSwitch_->setChecked(showCallWindow);
+    windowLine->addWidget(windowSwitch_, 0, Qt::AlignVCenter);
+    column->addLayout(windowLine);
+
     column->addWidget(noteLabel("Sound stays on the phone unless call audio is routed to this computer. Closing Nexus returns an active call to the phone.", frame));
 
     connect(enabled_, &Switch::toggled, this, [this](bool on) {
@@ -102,6 +121,9 @@ PhoneHeadsetPanel::PhoneHeadsetPanel(PhoneHeadset* model, QWidget* parent) : QWi
     connect(accept_, &QPushButton::clicked, this, [this] { model_->answer(); });
     connect(decline_, &QPushButton::clicked, this, [this] { model_->decline(); });
     connect(end_, &QPushButton::clicked, this, [this] { model_->end(); });
+    connect(windowSwitch_, &Switch::toggled, this, [this](bool on) {
+        if (!syncing_ && onShowWindowChanged) onShowWindowChanged(on);
+    });
     connect(model_, &PhoneHeadset::changed, this, [this] { render(); });
     render();
 }
@@ -113,13 +135,16 @@ void PhoneHeadsetPanel::render() {
     syncing_ = false;
 
     statusHost_->setVisible(enabled);
-    pickerHost_->setVisible(enabled);
+    const bool hasPhones = !model_->phones().empty();
+    pickerHost_->setVisible(enabled && hasPhones);
     QString status;
-    if (model_->link() == "connecting") status = L::t("Connecting…");
-    else if (model_->link() == "connected") status = L::t("Connected");
-    else if (model_->link() == "failed") status = L::t("Connection failed");
-    else status = L::t("Not connected");
+    QString tone;
+    if (model_->link() == "connecting") { status = L::t("Connecting…"); tone = "#ff9f0a"; }
+    else if (model_->link() == "connected") { status = L::t("Connected"); tone = "#34c759"; }
+    else if (model_->link() == "failed") { status = L::t("Connection failed"); tone = "#e24c4c"; }
+    else { status = L::t("Not connected"); tone = secondaryColor(statusHost_).name(); }
     status_->setText(status);
+    statusDot_->setStyleSheet(QString("background: %1; border-radius: 5px;").arg(tone));
     refresh_->setVisible(enabled);
 
     if (enabled) {
@@ -139,7 +164,7 @@ void PhoneHeadsetPanel::render() {
         }
     }
     picker_->setEnabled(enabled && model_->call() == "idle");
-    pairingNote_->setVisible(enabled && model_->phones().isEmpty());
+    pairingNote_->setVisible(enabled && !hasPhones);
 
     const QString error = model_->error();
     error_->setText(error.isEmpty() ? QString() : L::t(error));

@@ -176,6 +176,7 @@
 "Close" = "Закрыть";
 "Code %@" = "Код %@";
 "Codes expire from the clipboard after two minutes." = "Через две минуты код удалится из буфера обмена.";
+"Collapse" = "Свернуть";
 "Collapse sidebar" = "Свернуть боковую панель";
 "Coming later" = "Скоро";
 "Command accepted." = "Команда принята.";
@@ -279,6 +280,7 @@
 "English" = "English";
 "Events from discovery, pairing, and transfers show up here." = "Здесь появляются события поиска, сопряжения и передач.";
 "Events from discovery, pairing, and transfers." = "События поиска, сопряжения и передач.";
+"Expand" = "Развернуть";
 "Expand sidebar" = "Развернуть боковую панель";
 "Extend this Mac" = "Расширить этот Mac";
 "Feedback" = "Обратная связь";
@@ -516,6 +518,7 @@
 "On the local network" = "В локальной сети";
 "On the local network · %@" = "В локальной сети · %@";
 "On the right" = "Справа";
+"On this Mac, call sound stays on the phone. Calls can still be answered, ended, held, and controlled here." = "На этом Mac звук звонка остаётся на телефоне. Здесь по-прежнему можно отвечать, завершать и удерживать звонки.";
 "On · %@ fps" = "Вкл · %@ к/с";
 "On · %lld Hz" = "Вкл · %lld Гц";
 "On · %lld×%lld · %lld fps" = "Вкл · %lld×%lld · %lld кадр/с";

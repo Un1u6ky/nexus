@@ -6,6 +6,7 @@ using Nexus.Calls;
 using Nexus.Localization;
 using Nexus.Messages;
 using Nexus.Pairing;
+using Nexus.PhoneHeadset;
 using Nexus.PhoneNotifications;
 using Windows.Graphics;
 using WinRT.Interop;
@@ -44,6 +45,11 @@ public sealed partial class MainWindow
     private string activeCallName = "";
     private string? activeCallId;
     private PhoneCall? activeCall;
+    // Local calls carried by the Bluetooth HFP helper. They use the same popup and toast as NXS1 calls.
+    private static readonly Guid HeadsetCallPeer = new("8f6b5d4a-3c2e-4f1b-9a7d-6e5c4b3a2f10");
+    private string headsetCallState = "idle";
+    private bool headsetCallMuted;
+    private long headsetCallSince;
 
     private Guid? callToastPeer;
 
@@ -62,6 +68,7 @@ public sealed partial class MainWindow
             DispatcherQueue.TryEnqueue(() => IncomingSmsArrived(peer, name, thread, message));
         hub.PermissionsChanged += () => DispatcherQueue.TryEnqueue(CheckCallPermission);
         hub.PhoneHeadset.Changed += () => DispatcherQueue.TryEnqueue(SyncCallWindowSetting);
+        hub.PhoneHeadset.CallChanged += state => DispatcherQueue.TryEnqueue(() => HandleHeadsetCall(state));
         phoneToasts.CallInvoked += (peer, action) => DispatcherQueue.TryEnqueue(() => HandleCallToast(peer, action));
         phoneToasts.MessageInvoked += _ => DispatcherQueue.TryEnqueue(OpenCallsPage);
     }
@@ -79,9 +86,47 @@ public sealed partial class MainWindow
         }
     }
 
+    private static bool IsHeadsetCallPeer(Guid peer) => peer == HeadsetCallPeer;
+
+    private bool MutedFor(Guid peer) => IsHeadsetCallPeer(peer) ? headsetCallMuted : hub.CallsFor(peer).Muted;
+
+    private void HandleHeadsetCall(HeadsetState state)
+    {
+        if (state.Call is "active" or "held")
+        {
+            if (headsetCallState is not ("active" or "held"))
+            {
+                headsetCallSince = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            }
+        }
+        else
+        {
+            headsetCallSince = 0;
+        }
+
+        headsetCallState = state.Call;
+        headsetCallMuted = state.Muted;
+        var caller = string.IsNullOrWhiteSpace(state.Caller) ? null : state.Caller.Trim();
+        var number = caller is not null && caller.Any(char.IsDigit) ? caller : "";
+        var name = caller is not null && number.Length == 0 ? caller : null;
+        PhoneCall? call = state.Call switch
+        {
+            "incoming" => new PhoneCall("headset", "ringing", "incoming", number, name, null, 0,
+                ["answer", "decline"]),
+            "outgoing" => new PhoneCall("headset", "dialing", "outgoing", number, name, null,
+                headsetCallSince > 0 ? headsetCallSince : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ["end"]),
+            "active" => new PhoneCall("headset", "active", "incoming", number, name, null, headsetCallSince,
+                state.CanHold ? ["end", "mute", "keypad", "hold"] : ["end", "mute", "keypad"]),
+            "held" => new PhoneCall("headset", "held", "incoming", number, name, null, headsetCallSince,
+                state.CanHold ? ["end", "mute", "keypad", "resume"] : ["end", "mute", "keypad"]),
+            _ => null,
+        };
+        HandleLiveCall(HeadsetCallPeer, hub.PhoneHeadset.PhoneName ?? L.T("Phone headset"), call);
+    }
+
     private void HandleLiveCall(Guid peer, string name, PhoneCall? call)
     {
-        if (!hub.Permissions.Allows(DevicePermissions.Kind.Calls, peer))
+        if (!IsHeadsetCallPeer(peer) && !hub.Permissions.Allows(DevicePermissions.Kind.Calls, peer))
         {
             call = null;
         }
@@ -160,7 +205,7 @@ public sealed partial class MainWindow
             else if (callPopupPeer == peer && callPopupCallId == live.CallId && callPopup is not null
                 && !callPopupHiddenByClose)
             {
-                UpdateCallPopup(live, hub.CallsFor(peer).Muted);
+                UpdateCallPopup(live, MutedFor(peer));
             }
 
             return;
@@ -169,13 +214,13 @@ public sealed partial class MainWindow
         RemoveCallToast();
         if (callPopupPeer == peer && callPopupCallId == live.CallId && callPopup is not null && !callPopupHiddenByClose)
         {
-            UpdateCallPopup(live, hub.CallsFor(peer).Muted);
+            UpdateCallPopup(live, MutedFor(peer));
         }
     }
 
     private void CheckCallPermission()
     {
-        if (activeCallPeer is Guid peer && !hub.Permissions.Allows(DevicePermissions.Kind.Calls, peer))
+        if (activeCallPeer is Guid peer && !IsHeadsetCallPeer(peer) && !hub.Permissions.Allows(DevicePermissions.Kind.Calls, peer))
         {
             activeCallPeer = null;
             activeCallId = null;
@@ -213,7 +258,8 @@ public sealed partial class MainWindow
     {
         if (action is "answer" or "decline")
         {
-            if (activeCallPeer == peer && hub.CallsFor(peer).Current is { } call && call.Can(action))
+            var call = IsHeadsetCallPeer(peer) ? activeCall : hub.CallsFor(peer).Current;
+            if (activeCallPeer == peer && call is not null && call.Can(action))
             {
                 CallAction(peer, call, action);
             }
@@ -225,7 +271,7 @@ public sealed partial class MainWindow
         AppWindow.Show();
         Activate();
         if (ShowCallWindowEnabled && activeCallPeer == peer && activeCall is { } ringing
-            && hub.Permissions.Allows(DevicePermissions.Kind.Calls, peer))
+            && (IsHeadsetCallPeer(peer) || hub.Permissions.Allows(DevicePermissions.Kind.Calls, peer)))
         {
             callPopupHiddenByClose = false;
             ShowCallPopup(peer, activeCallName, ringing);
@@ -305,7 +351,7 @@ public sealed partial class MainWindow
             callPopupKeypadOpen = !callPopupKeypadOpen;
             if (callPopupCall is { } call && callPopupPeer is Guid peer)
             {
-                UpdateCallPopup(call, hub.CallsFor(peer).Muted);
+                UpdateCallPopup(call, MutedFor(peer));
             }
         });
         callPopupActions.Children.Add(callPopupAnswer);
@@ -398,7 +444,7 @@ public sealed partial class MainWindow
         callPopupPeerName = name;
         callPopupCallId = call.CallId;
         callPopupHiddenByClose = false;
-        UpdateCallPopup(call, hub.CallsFor(peer).Muted);
+        UpdateCallPopup(call, MutedFor(peer));
         ShowCallPopupWindow();
     }
 
@@ -519,7 +565,12 @@ public sealed partial class MainWindow
         var work = area.WorkArea;
         var width = 380;
         var x = Math.Max(work.X, work.X + work.Width - width - 16);
-        var y = Math.Max(work.Y, work.Y + work.Height - height - 16);
+        var y = work.Y + Math.Max(0, (work.Height - height) / 2);
+        if (y + height > work.Y + work.Height)
+        {
+            y = Math.Max(work.Y, work.Y + work.Height - height);
+        }
+
         window.AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
     }
 
@@ -594,7 +645,7 @@ public sealed partial class MainWindow
 
         if (action == "mute")
         {
-            var muted = hub.CallsFor(peer).Muted;
+            var muted = MutedFor(peer);
             CallAction(peer, call, "mute", (!muted).ToString().ToLowerInvariant());
             return;
         }
@@ -610,6 +661,38 @@ public sealed partial class MainWindow
 
     private bool CallAction(Guid peer, PhoneCall call, string action, string? value = null)
     {
+        if (IsHeadsetCallPeer(peer))
+        {
+            switch (action)
+            {
+                case "answer":
+                    hub.PhoneHeadset.Answer();
+                    return true;
+                case "decline":
+                    hub.PhoneHeadset.Decline();
+                    return true;
+                case "end":
+                    hub.PhoneHeadset.End();
+                    return true;
+                case "hold":
+                case "resume":
+                    hub.PhoneHeadset.Hold();
+                    return true;
+                case "mute":
+                    hub.PhoneHeadset.Mute(!string.Equals(value, "false", StringComparison.OrdinalIgnoreCase));
+                    return true;
+                case "keypad":
+                    if (!string.IsNullOrEmpty(value))
+                    {
+                        hub.PhoneHeadset.Tone(value);
+                    }
+
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         if (IsIphoneCall(call))
         {
             if (action is not ("answer" or "decline") || !uint.TryParse(call.CallId[5..], out var uid))

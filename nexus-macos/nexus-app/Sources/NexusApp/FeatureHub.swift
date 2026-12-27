@@ -32,6 +32,8 @@ final class FeatureHub: ObservableObject {
     private var suppressPhoneSync = false
     private var pendingCompose: MessageCompose?
     private var remoteSubscription: AnyCancellable?
+    private var contactsSubscription: AnyCancellable?
+    private var callSubscriptions: [UUID: AnyCancellable] = [:]
     let trackpad = PhoneTrackpad()
     let remote = RemoteControlModel()
     let photos = PhotoBrowserModel()
@@ -100,6 +102,10 @@ final class FeatureHub: ObservableObject {
         remoteSubscription = remote.$allowed.sink { [weak self] allowed in
             if !allowed { self?.trackpad.releaseDisabled { _ in true } }
         }
+        headset.contactName = { [weak self] number in self?.resolveCallerName(number) }
+        contactsSubscription = contacts.$items.sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.headset.refreshCaller() }
+        }
         photos.send = send
         notifications.send = send
         contacts.send = send
@@ -122,6 +128,7 @@ final class FeatureHub: ObservableObject {
         quiet.peers = { [weak self] in self?.quietPeers() ?? [] }
         quiet.start()
         contacts.setCache(dataDirectory)
+        headset.refreshCaller()
         presenceMonitor.onChange = { [weak self] state in self?.broadcast(state) }
         presenceMonitor.start()
         refreshPhones()
@@ -131,6 +138,35 @@ final class FeatureHub: ObservableObject {
 
     func callsModel(for id: UUID) -> CallsModel? { callModels[id] }
     func messagesModel(for id: UUID) -> MessagesModel? { messageModels[id] }
+
+    /// The caller name the phone itself shows: a live call's name first, then the latest named
+    /// record in the phone's shared call history. Only when the phone has neither, use contacts
+    /// cached for a currently trusted phone. Never fall back to stale contacts from another phone.
+    private func resolveCallerName(_ caller: String) -> String? {
+        let raw = caller.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        // The HFP caller ID already carries a name (no digits): show it exactly as sent.
+        guard raw.contains(where: \.isNumber), !raw.contains(where: \.isLetter) else { return nil }
+        for model in callModels.values {
+            guard let live = model.live, ContactSearch.samePhone(live.number, raw),
+                  let name = live.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
+            return name
+        }
+        var best: (time: Int64, name: String)?
+        for model in callModels.values {
+            for record in model.recent + model.history where ContactSearch.samePhone(record.number, raw) {
+                guard let name = record.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty, name != record.number else { continue }
+                if best == nil || record.time > best!.time { best = (record.time, name) }
+            }
+        }
+        if let best { return best.name }
+        if let phone = contacts.phone,
+           devices().contains(where: { $0.deviceId == phone && $0.trust == .trusted }) {
+            return contacts.name(forPhone: raw)
+        }
+        return nil
+    }
 
     /// The trusted Android phone on screen for Calls & Messages; iPhone is handled by macOS itself.
     func phonePeer(_ id: UUID?) -> FeaturePeer? {
@@ -180,6 +216,9 @@ final class FeatureHub: ObservableObject {
             channel.banner = { [weak self] text in self?.showCallBanner(text) }
             let model = CallsModel(channel: channel, phone: device.deviceName)
             callModels[id] = model
+            callSubscriptions[id] = model.objectWillChange.sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.headset.refreshCaller() }
+            }
             model.start()
             changed = true
         }
@@ -214,6 +253,7 @@ final class FeatureHub: ObservableObject {
 
     private func dropPhoneModels(_ id: UUID) {
         var changed = false
+        callSubscriptions.removeValue(forKey: id)
         if let model = callModels.removeValue(forKey: id) {
             model.stop()
             changed = true
@@ -241,6 +281,7 @@ final class FeatureHub: ObservableObject {
     func stop() {
         for id in Array(callModels.keys) { callModels.removeValue(forKey: id)?.stop() }
         for id in Array(messageModels.keys) { messageModels.removeValue(forKey: id)?.stop() }
+        callSubscriptions.removeAll()
         phoneModelsRevision &+= 1
     }
 

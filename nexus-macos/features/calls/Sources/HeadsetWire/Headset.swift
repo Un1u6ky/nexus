@@ -9,7 +9,7 @@ public struct HeadsetPhone: Codable, Identifiable, Equatable, Sendable {
 }
 
 public enum HeadsetCommand: Codable, Sendable {
-    case refresh, connect(String), answer, end, mute(Bool), hold, tone(String), routeToMac
+    case refresh, connect(String), answer, end, mute(Bool), hold, tone(String)
 }
 
 public struct HeadsetState: Codable, Equatable, Sendable {
@@ -19,6 +19,7 @@ public struct HeadsetState: Codable, Equatable, Sendable {
     public var link: Link = .idle
     public var call: Call = .idle
     public var caller = ""
+    public var callerNumber = ""
     public var audio = false
     public var muted = false
     public var canHold = false
@@ -29,6 +30,7 @@ public struct HeadsetState: Codable, Equatable, Sendable {
         link: Link = .idle,
         call: Call = .idle,
         caller: String = "",
+        callerNumber: String = "",
         audio: Bool = false,
         muted: Bool = false,
         canHold: Bool = false,
@@ -38,6 +40,7 @@ public struct HeadsetState: Codable, Equatable, Sendable {
         self.link = link
         self.call = call
         self.caller = caller
+        self.callerNumber = callerNumber
         self.audio = audio
         self.muted = muted
         self.canHold = canHold

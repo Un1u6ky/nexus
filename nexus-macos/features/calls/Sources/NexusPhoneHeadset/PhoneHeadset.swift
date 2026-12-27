@@ -45,8 +45,14 @@ private final class BluetoothPermissionProbe: NSObject, CBCentralManagerDelegate
     }
 }
 
+/// Borderless call card: it can take key focus for its buttons without activating Nexus.
+private final class HeadsetCallPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
 /// App-side owner of the bundled `NexusHeadset` helper. The helper is spawned only while the
-/// setting is enabled and the app is running; closing its stdin asks it to return call audio to the phone.
+/// setting is enabled and the app is running; closing its stdin ends the headset connection and
+/// leaves an active call on the phone.
 @MainActor
 public final class PhoneHeadsetManager: NSObject, ObservableObject {
     public static let shared = PhoneHeadsetManager()
@@ -57,6 +63,13 @@ public final class PhoneHeadsetManager: NSObject, ObservableObject {
     @Published public private(set) var state = HeadsetState()
     @Published public private(set) var error: String?
     @Published public private(set) var running = false
+    /// The contact name matching the current caller number, when the phone shared contacts.
+    @Published public private(set) var callerName: String?
+
+    /// Looks up a contact name for a caller number. Set by FeatureHub from the phone's contacts.
+    public var contactName: (@MainActor (String) -> String?)? {
+        didSet { refreshCaller() }
+    }
     @Published public var enabled: Bool {
         didSet {
             guard enabled != oldValue else { return }
@@ -94,6 +107,7 @@ public final class PhoneHeadsetManager: NSObject, ObservableObject {
     private var requestedConnection = false
     private var panel: NSPanel?
     private var panelCaller = ""
+    private var panelCallKey = ""
     private var terminateToken: NSObjectProtocol?
 
     public override convenience init() {
@@ -222,7 +236,7 @@ public final class PhoneHeadsetManager: NSObject, ObservableObject {
         stopping = false
     }
 
-    /// Stops the helper. Closing stdin makes it disconnect and hand an active call back to the phone.
+    /// Stops the helper. Closing stdin ends the headset connection and leaves an active call on the phone.
     public func stop() {
         stopping = true
         token = UUID()
@@ -264,9 +278,76 @@ public final class PhoneHeadsetManager: NSObject, ObservableObject {
     public func decline() { send(.end) }
     public func end() { send(.end) }
     public func hold() { send(.hold) }
-    public func routeToMac() { send(.routeToMac) }
     public func mute(_ muted: Bool) { send(.mute(muted)) }
     public func tone(_ digit: String) { send(.tone(digit)) }
+
+    /// A caller as sent by the phone plus the name matched from the phone's own call data.
+    nonisolated public static func callerDisplay(caller: String, callerNumber: String = "", contactName: String?) -> (title: String, subtitle: String?) {
+        let raw = caller.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = callerNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = contactName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty && name.caseInsensitiveCompare(number) != .orderedSame {
+            if !number.isEmpty { return (name, number) }
+            if !raw.isEmpty && raw.caseInsensitiveCompare(name) != .orderedSame { return (name, raw) }
+            return (name, nil)
+        }
+        if !raw.isEmpty {
+            let subtitle = (!number.isEmpty && number.caseInsensitiveCompare(raw) != .orderedSame) ? number : nil
+            return (raw, subtitle)
+        }
+        if !number.isEmpty { return (number, nil) }
+        return ("", nil)
+    }
+
+    /// The compact caller label for the settings row.
+    nonisolated public static func callerText(caller: String, callerNumber: String = "", contactName: String?) -> String {
+        let display = callerDisplay(caller: caller, callerNumber: callerNumber, contactName: contactName)
+        if let subtitle = display.subtitle, !display.title.isEmpty {
+            return "\(display.title) · \(subtitle)"
+        }
+        return display.title
+    }
+
+    /// Re-checks the current caller against the phone's data. Called when a call changes or calls/contacts update.
+    public func refreshCaller() {
+        let raw = state.caller.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = state.callerNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lookup = number.isEmpty ? raw : number
+        let name = lookup.isEmpty ? nil : contactName?(lookup)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = (name?.isEmpty == false) ? name : nil
+        guard next != callerName else { return }
+        callerName = next
+        if let panel, panel.isVisible {
+            panel.title = panelTitle
+            let key = panelKey(state)
+            DispatchQueue.main.async { [weak self, weak panel] in
+                guard let self, let panel, panel.isVisible else { return }
+                self.updatePanelSize(panel, callKey: key)
+            }
+        }
+    }
+
+    private var panelTitle: String {
+        let display = Self.callerDisplay(caller: state.caller, callerNumber: state.callerNumber, contactName: callerName)
+        return display.title.isEmpty ? String(localized: "Incoming call") : display.title
+    }
+
+    private func panelKey(_ state: HeadsetState) -> String {
+        "\(state.call)|\(state.audio)|\(state.audioFailed)|\(state.canHold)|\(state.muted)|\(state.caller)|\(state.callerNumber)|\(callerName ?? "")|\(state.link)"
+    }
+
+    /// Hides the incoming-call card without ending the call; the call itself goes on.
+    public func dismissCallWindow() {
+        panel?.orderOut(nil)
+    }
+
+    /// The right-center origin for a call panel of `size` on the active screen.
+    static func callPanelOrigin(for size: NSSize, in visible: NSRect) -> NSPoint {
+        NSPoint(
+            x: max(visible.minX, visible.maxX - size.width),
+            y: max(visible.minY, visible.minY + (visible.height - size.height) / 2)
+        )
+    }
 
     private func send(_ command: HeadsetCommand) {
         guard let input, let data = try? JSONEncoder().encode(command) else { return }
@@ -282,6 +363,7 @@ public final class PhoneHeadsetManager: NSObject, ObservableObject {
     private func ingest(_ next: HeadsetState) {
         let previous = state
         state = next
+        refreshCaller()
         error = nil
         onState?(next)
 
@@ -301,6 +383,7 @@ public final class PhoneHeadsetManager: NSObject, ObservableObject {
             requestedConnection = true
         }
         if next.call == .idle {
+            callerName = nil
             closePanel()
         } else {
             updatePanel(next, previous: previous)
@@ -318,36 +401,72 @@ public final class PhoneHeadsetManager: NSObject, ObservableObject {
         guard let panel, panel.isVisible else { return }
         if next.caller != panelCaller {
             panelCaller = next.caller
-            panel.title = next.caller.isEmpty ? String(localized: "Incoming call") : next.caller
+            panel.title = panelTitle
+        }
+        let key = panelKey(next)
+        DispatchQueue.main.async { [weak self, weak panel] in
+            guard let self, let panel, panel.isVisible else { return }
+            self.updatePanelSize(panel, callKey: key)
         }
         if next.call == .incoming { panel.orderFrontRegardless() }
     }
 
     private func showPanel(for state: HeadsetState) {
         if panel == nil {
-            let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 340, height: 190),
-                styleMask: [.titled, .closable, .nonactivatingPanel],
+            let panel = HeadsetCallPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 420, height: 260),
+                styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
             )
             panel.isReleasedWhenClosed = false
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.isMovableByWindowBackground = true
+            panel.becomesKeyOnlyIfNeeded = true
             panel.level = .floating
             panel.hidesOnDeactivate = false
+            panel.isFloatingPanel = true
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.contentView = NSHostingView(rootView: PhoneHeadsetCallView(model: self).padding().frame(width: 340))
-            panel.center()
+            let hosting = NSHostingView(rootView: PhoneHeadsetCallView(model: self).frame(width: 420))
+            hosting.autoresizingMask = [.width]
+            panel.contentView = hosting
             self.panel = panel
         }
         panelCaller = state.caller
-        panel?.title = state.caller.isEmpty ? String(localized: "Incoming call") : state.caller
-        panel?.orderFrontRegardless()
+        panelCallKey = ""
+        panel?.title = panelTitle
+        if let panel {
+            updatePanelSize(panel, callKey: panelKey(state), forcePlace: true)
+            panel.orderFrontRegardless()
+        }
+    }
+
+    private func updatePanelSize(_ panel: NSPanel, callKey: String, forcePlace: Bool = false) {
+        guard forcePlace || callKey != panelCallKey else { return }
+        panelCallKey = callKey
+        guard let content = panel.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        let size = content.fittingSize
+        guard size.width > 1, size.height > 1 else { return }
+        let changed = abs(panel.frame.width - size.width) > 1 || abs(panel.frame.height - size.height) > 1
+        if changed {
+            panel.setContentSize(size)
+        }
+        if forcePlace || changed {
+            let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            panel.setFrameOrigin(Self.callPanelOrigin(for: panel.frame.size, in: visible))
+        }
     }
 
     private func closePanel() {
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
+        panelCaller = ""
+        panelCallKey = ""
     }
 }
 
@@ -387,17 +506,27 @@ public struct PhoneHeadsetView: View {
         }
     }
 
+    private var caller: String {
+        PhoneHeadsetManager.callerText(caller: model.state.caller, callerNumber: model.state.callerNumber, contactName: model.callerName)
+    }
+
     public var body: some View {
-        Section("Phone headset") {
+        Section {
             Toggle("Use this computer as phone headset", isOn: $model.enabled)
             Text("When on, Nexus connects to the chosen paired phone as a Bluetooth hands-free headset. When off, the helper does not run and calls stay on the phone.")
                 .foregroundStyle(.secondary)
+            Text("On this Mac, call sound stays on the phone. Calls can still be answered, ended, held, and controlled here.")
+                .foregroundStyle(.secondary)
             if model.enabled {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Circle()
-                        .fill(model.state.link == .connected ? Color.green : model.state.link == .connecting ? Color.orange : Color.secondary)
-                        .frame(width: 8, height: 8)
+                        .fill(model.state.link == .connected ? Color.green
+                              : model.state.link == .connecting ? Color.orange
+                              : model.state.link == .failed ? Color.red
+                              : Color.secondary)
+                        .frame(width: 10, height: 10)
                     Text(status)
+                        .fontWeight(.semibold)
                     Spacer()
                     Button("Refresh", action: model.refresh)
                 }
@@ -413,11 +542,11 @@ public struct PhoneHeadsetView: View {
                     }
                     .disabled(model.state.call != .idle)
                 }
-                if model.state.call != .idle || model.state.audio || model.state.audioFailed {
+                if model.state.call != .idle || model.state.audio {
                     HStack {
                         Text(callState)
-                        if !model.state.caller.isEmpty {
-                            Text(verbatim: "· \(model.state.caller)")
+                        if !caller.isEmpty {
+                            Text(verbatim: "· \(caller)")
                         }
                         Spacer()
                         if model.state.audio {
@@ -445,27 +574,25 @@ public struct PhoneHeadsetView: View {
                             if model.state.canHold {
                                 Button(model.state.call == .held ? "Resume" : "Hold", action: model.hold)
                             }
-                            if !model.state.audio, model.state.call == .active {
-                                Button("Use this computer for sound", action: model.routeToMac)
-                            }
+
                         }
                     }
-                }
-                if model.state.audioFailed || (model.state.link == .connected && model.state.call != .idle && !model.state.audio) {
-                    Text("Call sound stays on the phone until it is routed to this computer.")
-                        .foregroundStyle(.orange)
                 }
             }
             if let error = model.error {
                 Text(error).foregroundStyle(.red)
             }
             Toggle("Show call window when a call arrives", isOn: $showCallWindow)
+        } header: {
+            Text("Phone headset")
+                .font(.headline)
+                .foregroundStyle(.primary)
         }
         .onAppear { model.startIfEnabled() }
     }
 }
 
-/// The small floating window for a headset call, with the same Accept/End controls as the Calls page.
+/// The floating card for a headset call, with the same Accept/End controls as the Calls page.
 public struct PhoneHeadsetCallView: View {
     @ObservedObject var model: PhoneHeadsetManager
 
@@ -473,41 +600,143 @@ public struct PhoneHeadsetCallView: View {
         self.model = model
     }
 
+    private var callState: LocalizedStringKey {
+        switch model.state.call {
+        case .incoming: "Incoming call"
+        case .outgoing: "Calling…"
+        case .active: "Call active"
+        case .held: "Call on hold"
+        case .idle: "No call"
+        }
+    }
+
+    private var isIncoming: Bool { model.state.call == .incoming }
+
+    private var caller: (title: String, subtitle: String?) {
+        PhoneHeadsetManager.callerDisplay(caller: model.state.caller, callerNumber: model.state.callerNumber, contactName: model.callerName)
+    }
+
+    private var tint: Color {
+        if isIncoming { return .green }
+        if model.state.call == .held { return .orange }
+        return model.state.audio ? .green : .accentColor
+    }
+
+    private var symbol: String {
+        if isIncoming { return "phone.arrow.down.left.fill" }
+        if model.state.call == .held { return "pause.fill" }
+        return "phone.fill"
+    }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(model.state.caller.isEmpty ? "Unknown caller" : model.state.caller)
-                .font(.headline)
-                .lineLimit(1)
-            Text(model.state.call == .incoming ? "Incoming call" : model.state.call == .held ? "Call on hold" : "Call active")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(model.state.audio ? "Sound on this computer" : "Sound on the phone")
-                .font(.caption)
-                .foregroundStyle(model.state.audio ? .green : .secondary)
-            Spacer(minLength: 0)
-            if model.state.call == .incoming {
-                HStack {
-                    Button("Accept", action: model.answer)
-                        .buttonStyle(.borderedProminent)
-                    Button("Decline", action: model.decline)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(tint.opacity(0.16))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: symbol)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(tint)
                 }
-            } else {
-                HStack {
-                    Button("End", action: model.end)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: caller.title.isEmpty ? String(localized: "Unknown caller") : caller.title)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(2)
+                    if let subtitle = caller.subtitle {
+                        Text(verbatim: subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Text(callState)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    model.dismissCallWindow()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Close")
+            }
+            HStack(spacing: 6) {
+                Image(systemName: model.state.audio ? "speaker.wave.2.fill" : "iphone")
+                Text(model.state.audio ? "Sound on this computer" : "Sound on the phone")
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(model.state.audio ? Color.green : Color.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background((model.state.audio ? Color.green : Color.secondary).opacity(0.12), in: Capsule())
+            if let error = model.error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if isIncoming {
+                HStack(spacing: 10) {
+                    Button {
+                        model.decline()
+                    } label: {
+                        Label("Decline", systemImage: "phone.down.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    Button {
+                        model.answer()
+                    } label: {
+                        Label("Accept", systemImage: "phone.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .controlSize(.large)
+                }
+            } else if model.state.call != .idle {
+                HStack(spacing: 8) {
+                    Button {
+                        model.end()
+                    } label: {
+                        Label("End", systemImage: "phone.down.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
                     if model.state.audio {
-                        Button(model.state.muted ? "Unmute" : "Mute") {
+                        Button {
                             model.mute(!model.state.muted)
+                        } label: {
+                            Label(model.state.muted ? "Unmute" : "Mute",
+                                  systemImage: model.state.muted ? "mic.slash.fill" : "mic.fill")
                         }
+                        .buttonStyle(.bordered)
                     }
                     if model.state.canHold {
-                        Button(model.state.call == .held ? "Resume" : "Hold", action: model.hold)
+                        Button {
+                            model.hold()
+                        } label: {
+                            Label(model.state.call == .held ? "Resume" : "Hold",
+                                  systemImage: model.state.call == .held ? "play.fill" : "pause.fill")
+                        }
+                        .buttonStyle(.bordered)
                     }
                 }
-            }
-            if let error = model.error {
-                Text(error).font(.caption).foregroundStyle(.red)
+                .controlSize(.large)
             }
         }
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 18, x: 0, y: 10)
+        .padding(20)
     }
 }

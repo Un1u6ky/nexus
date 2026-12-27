@@ -105,6 +105,7 @@ public static class HeadsetErrors
     public const string Missing = "helper-missing";
     public const string Unsupported = "unsupported";
     public const string Access = "access";
+    public const string Registration = "registration";
     public const string Stopped = "helper-stopped";
     public const string Connect = "connect";
     public const string Bluetooth = "bluetooth";
@@ -113,10 +114,11 @@ public static class HeadsetErrors
 
     public static string Text(string? code) => code switch
     {
-        Package => "The phone headset package is not registered. Run register-phone-headset.ps1 or reinstall Nexus.",
+        Package => "The phone headset package is not registered. Install it in Settings › Drivers and plug-ins.",
         Missing => "The phone headset helper is missing from this install.",
         Unsupported => "This version of Windows does not support phone call audio through PhoneLineTransportDevice.",
-        Access => "Allow Nexus to use phone calls and Bluetooth in Windows Settings, then try again.",
+        Access => "Windows did not grant access to the paired phone. If Windows asks for permission, allow it and press Refresh.",
+        Registration => "Windows could not register Nexus for Bluetooth calls with this phone.",
         Stopped => "The phone headset helper stopped.",
         Connect => "Could not connect to the phone as a headset.",
         Bluetooth => "Turn on Bluetooth and pair the phone with this PC first.",

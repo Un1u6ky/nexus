@@ -10,6 +10,7 @@ public enum UninstallKind
     Identity,
     Data,
     App,
+    PhoneHeadset,
 }
 
 /// One thing Nexus left on this PC. Registry keys are under HKEY_CURRENT_USER unless `NeedsAdministrator`.
@@ -23,6 +24,7 @@ public sealed record UninstallItem(UninstallKind Kind, bool NeedsAdministrator, 
         UninstallKind.Autostart => "Start with Windows",
         UninstallKind.Notifications => "Notification registration",
         UninstallKind.ExplorerMenu => "Send with Nexus in File Explorer",
+        UninstallKind.PhoneHeadset => "Phone headset registration",
         UninstallKind.Identity => "The device key and the list of trusted devices",
         UninstallKind.Data => "Settings, clipboard history, and device details",
         _ => "The Nexus app",
@@ -40,7 +42,9 @@ public sealed record UninstallProbe(
     bool MenuPackageInstalled,
     Func<string, bool> UserKeyExists,
     Func<string, bool> MachineKeyExists,
-    Func<string, bool> PathExists);
+    Func<string, bool> PathExists,
+    bool PhoneHeadsetPackageInstalled = false,
+    IReadOnlyList<string>? PhoneHeadsetCertificates = null);
 
 /// Settings › Uninstall Nexus on Windows. The one list of what Nexus writes on this PC: the button and the
 /// installer's uninstall (Nexus.App.exe --uninstall-cleanup) both remove what is in it.
@@ -54,6 +58,7 @@ public static class UninstallPlan
     public const string CameraClass = @"Software\Classes\CLSID\{E4A1C7B2-6D58-4F93-9A20-3C8E5B1D7F04}";
     public const string CameraFolder = @"C:\ProgramData\Nexus";
     public const string MenuPackage = "Nexus.ContextMenu";
+    public const string PhoneHeadsetPackage = "Nexus.PhoneHeadset";
     public static readonly string[] MenuKeys = [@"Software\Classes\*\shell\Nexus", @"Software\Classes\Directory\shell\Nexus"];
     public static readonly string[] IdentityFiles = ["identity.json", "trust.json"];
 
@@ -64,6 +69,7 @@ public static class UninstallPlan
         new(UninstallKind.Autostart, false, [RunKey], []),
         new(UninstallKind.Notifications, false, [ToastClass, ToastAppId], []),
         new(UninstallKind.ExplorerMenu, false, MenuKeys, []),
+        new(UninstallKind.PhoneHeadset, false, [], []),
         new(UninstallKind.Identity, false, [], IdentityFiles.Select(name => Path.Combine(dataDirectory, name)).ToArray()),
         new(UninstallKind.Data, false, [], [dataDirectory]),
         new(UninstallKind.App, false, [], [appExe]),
@@ -78,10 +84,13 @@ public static class UninstallPlan
             UninstallKind.Autostart => runValue(RunValue) is not null,
             UninstallKind.Notifications => item.RegistryKeys.Any(probe.UserKeyExists),
             UninstallKind.ExplorerMenu => probe.MenuPackageInstalled || item.RegistryKeys.Any(probe.UserKeyExists),
+            UninstallKind.PhoneHeadset => probe.PhoneHeadsetPackageInstalled || probe.PhoneHeadsetCertificates is { Count: > 0 },
             UninstallKind.Identity => forgetIdentity && item.Paths.Any(probe.PathExists),
             UninstallKind.Data => probe.PathExists(probe.DataDirectory),
             _ => true,
-        }).ToArray();
+        }).Select(item => item.Kind == UninstallKind.PhoneHeadset && probe.PhoneHeadsetCertificates is { Count: > 0 }
+            ? item with { NeedsAdministrator = true }
+            : item).ToArray();
 
     /// Single quotes for PowerShell.
     public static string Quote(string text) => "'" + text.Replace("'", "''") + "'";
@@ -107,6 +116,15 @@ public static class UninstallPlan
             lines.Add($"  Get-ChildItem -LiteralPath {Quote(CameraFolder)} -Recurse -Force -File | ForEach-Object {{ [Nexus.Native]::MoveFileEx($_.FullName, [NullString]::Value, 4) | Out-Null }}");
             lines.Add($"  [Nexus.Native]::MoveFileEx({Quote(CameraFolder)}, [NullString]::Value, 4) | Out-Null");
             lines.Add("}");
+        }
+
+        if (items.Any(item => item.Kind == UninstallKind.PhoneHeadset) && probe.PhoneHeadsetCertificates is { } certificates)
+        {
+            foreach (var thumbprint in certificates)
+            {
+                lines.Add($"& (Join-Path $env:SystemRoot 'System32\\certutil.exe') -delstore TrustedPeople {Quote(thumbprint)}");
+                lines.Add("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }");
+            }
         }
 
         return lines.Count == 0 ? null : string.Join("\r\n", lines) + "\r\nexit 0\r\n";
@@ -152,6 +170,9 @@ public static class UninstallPlan
     public static string MenuPackageScript =>
         $"Get-AppxPackage -Name {Quote(MenuPackage)} | Remove-AppxPackage -ErrorAction SilentlyContinue";
 
+    public static string PhoneHeadsetPackageScript =>
+        $"Get-AppxPackage -Name {Quote(PhoneHeadsetPackage)} | Remove-AppxPackage -ErrorAction SilentlyContinue";
+
     /// Runs once Nexus has quit: removes the data folder (keeping the key and the trust list when asked), then the
     /// app. An installed Nexus runs its own uninstaller; a portable one deletes its exe and its unpacked files.
     public static string AfterExitScript(int pid, IReadOnlyList<UninstallItem> items, UninstallProbe probe, bool keepIdentity)
@@ -162,6 +183,10 @@ public static class UninstallPlan
             $"Wait-Process -Id {pid} -Timeout 60",
             "Start-Sleep -Seconds 1",
         };
+        if (probe.Uninstaller is null && items.Any(item => item.Kind == UninstallKind.PhoneHeadset))
+        {
+            lines.Add(PhoneHeadsetPackageScript);
+        }
         if (items.Any(item => item.Kind == UninstallKind.Data))
         {
             var keep = keepIdentity ? string.Join(", ", IdentityFiles.Select(Quote)) : "";

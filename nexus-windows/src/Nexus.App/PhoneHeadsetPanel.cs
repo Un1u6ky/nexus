@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Nexus.Localization;
 using Nexus.PhoneHeadset;
 
@@ -8,13 +9,13 @@ namespace Nexus.App;
 
 /// <summary>
 /// Builds the Phone headset settings panel. The helper is an external exe launched only while the switch is
-/// on; its sparse package (AppxManifest.xml, build/sign/register/unregister scripts) supplies the package
+/// on; its locally installed sparse package supplies the package
 /// identity PhoneLineTransportDevice needs. If Windows cannot provide that identity or the APIs, the panel
 /// shows the helper's stable error code rather than pretending audio works.
 /// </summary>
 public static class PhoneHeadsetPanel
 {
-    public static FrameworkElement Create(PhoneHeadsetModel model)
+    public static FrameworkElement Create(PhoneHeadsetModel model, Action openDrivers)
     {
         var root = new StackPanel { Spacing = 8 };
         var enabled = new ToggleSwitch { MinWidth = 0 };
@@ -22,30 +23,57 @@ public static class PhoneHeadsetPanel
         root.Children.Add(ToggleCard("Use this computer as phone headset",
             "When on, Nexus connects to the chosen paired phone as a Bluetooth hands-free headset through Windows. When off, the helper does not run and calls stay on the phone.",
             enabled));
-        var showWindow = new ToggleSwitch { MinWidth = 0 };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(showWindow, L.T("Show call window when a call arrives"));
-        root.Children.Add(ToggleCard("Show call window when a call arrives", "", showWindow));
 
-        root.Children.Add(Note("Pair your phone with this PC in Bluetooth settings first. Windows 11 and the registered phone headset package are required."));
-
-        var statusRow = new StackPanel { Spacing = 4 };
-        var status = Small();
-        var refresh = new Button { Content = L.T("Refresh") };
+        var statusDot = new Ellipse { Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center };
+        var status = new TextBlock
+        {
+            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+            TextWrapping = TextWrapping.WrapWholeWords,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var refresh = new Button { Content = L.T("Refresh"), VerticalAlignment = VerticalAlignment.Center };
         refresh.Click += (_, _) => model.Refresh();
         var statusLine = new Grid { ColumnSpacing = 12 };
+        statusLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         statusLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         statusLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        statusLine.Children.Add(statusDot);
+        Grid.SetColumn(status, 1);
         statusLine.Children.Add(status);
-        Grid.SetColumn(refresh, 1);
+        Grid.SetColumn(refresh, 2);
         statusLine.Children.Add(refresh);
-        statusRow.Children.Add(statusLine);
-        root.Children.Add(Card(statusRow));
+        var statusCard = Card(statusLine);
+        root.Children.Add(statusCard);
 
-        var picker = new ComboBox { Header = L.T("Phone"), PlaceholderText = L.T("Choose a phone"), MinWidth = 260 };
+        var pairingNote = Note("Pair your phone with this PC in Bluetooth settings first.");
+        root.Children.Add(pairingNote);
+        var install = new Button { Content = L.T("Open Drivers and plug-ins"), HorizontalAlignment = HorizontalAlignment.Left };
+        install.Click += (_, _) => openDrivers();
+        root.Children.Add(install);
+
+        var picker = new ComboBox
+        {
+            PlaceholderText = L.T("Choose a phone"),
+            MinWidth = 260,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(picker, L.T("Phone"));
-        var pickerRow = new StackPanel { Spacing = 4 };
-        pickerRow.Children.Add(picker);
-        root.Children.Add(Card(pickerRow));
+        var phoneLabel = new TextBlock { Text = L.T("Phone"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords };
+        var phoneLine = new Grid { ColumnSpacing = 16 };
+        phoneLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        phoneLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        phoneLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        phoneLine.Children.Add(phoneLabel);
+        Grid.SetColumn(picker, 2);
+        phoneLine.Children.Add(picker);
+        var phoneCard = Card(phoneLine);
+        root.Children.Add(phoneCard);
+
+        var callCard = new StackPanel { Spacing = 8 };
+        var callBorder = Card(callCard);
+        callBorder.Visibility = Visibility.Collapsed;
+        root.Children.Add(callBorder);
 
         var errorText = new TextBlock
         {
@@ -54,11 +82,14 @@ public static class PhoneHeadsetPanel
             Visibility = Visibility.Collapsed,
         };
         root.Children.Add(errorText);
+        var callPermissions = new Button { Content = L.T("Open Windows phone call permissions"), HorizontalAlignment = HorizontalAlignment.Left };
+        callPermissions.Click += async (_, _) =>
+            await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-phonecalls"));
+        root.Children.Add(callPermissions);
 
-        var callCard = new StackPanel { Spacing = 8 };
-        var callBorder = Card(callCard);
-        callBorder.Visibility = Visibility.Collapsed;
-        root.Children.Add(callBorder);
+        var showWindow = new ToggleSwitch { MinWidth = 0 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(showWindow, L.T("Show call window when a call arrives"));
+        root.Children.Add(ToggleCard("Show call window when a call arrives", "", showWindow));
 
         var note = Note("Sound stays on the phone unless call audio is routed to this computer. Closing Nexus returns an active call to the phone.");
         root.Children.Add(note);
@@ -97,10 +128,21 @@ public static class PhoneHeadsetPanel
                     _ => "Not connected",
                 })
                 : L.T("Not connected");
-            refresh.Visibility = model.Enabled ? Visibility.Visible : Visibility.Collapsed;
-            picker.IsEnabled = model.Enabled && model.State.Call == "idle";
-
+            var tone = model.Enabled ? model.State.Link : "idle";
+            statusDot.Fill = ThemeBrush.Get(tone switch
+            {
+                "connected" => "SystemFillColorSuccessBrush",
+                "connecting" => "SystemFillColorCautionBrush",
+                "failed" => "SystemFillColorCriticalBrush",
+                _ => "TextFillColorSecondaryBrush",
+            });
             var phones = model.State.Phones;
+            statusCard.Visibility = model.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            pairingNote.Visibility = model.Enabled && phones.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            install.Visibility = model.Enabled && !model.PackageInstalled ? Visibility.Visible : Visibility.Collapsed;
+            phoneCard.Visibility = model.Enabled && phones.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            refresh.Visibility = model.Enabled && model.PackageInstalled ? Visibility.Visible : Visibility.Collapsed;
+            picker.IsEnabled = model.Enabled && model.PackageInstalled && model.State.Call == "idle";
             var phoneKey = string.Join("|", phones.Select(phone => $"{phone.Id}\u001f{phone.Name}"));
             if (phoneKey != shownPhones)
             {
@@ -121,6 +163,7 @@ public static class PhoneHeadsetPanel
             var error = model.Error;
             errorText.Text = error is null ? "" : L.T(error);
             errorText.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
+            callPermissions.Visibility = model.ErrorCode == HeadsetErrors.Access ? Visibility.Visible : Visibility.Collapsed;
 
             var state = model.State;
             var callKey = $"{state.Call}|{state.Audio}|{state.Muted}|{state.CanHold}|{state.Caller}|{state.AudioFailed}";

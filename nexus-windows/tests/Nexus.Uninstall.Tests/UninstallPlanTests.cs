@@ -94,6 +94,26 @@ public class UninstallPlanTests
     }
 
     [Fact]
+    public void HeadsetAdministratorCleanupRemovesItsLocalCertificate()
+    {
+        var probe = Probe([], new FakeRegistry()) with
+        {
+            PhoneHeadsetPackageInstalled = true,
+            PhoneHeadsetCertificates = ["ABC123"],
+        };
+        var items = UninstallPlan.Present(probe, false, _ => null);
+        var headset = Assert.Single(items, item => item.Kind == UninstallKind.PhoneHeadset);
+        Assert.True(headset.NeedsAdministrator);
+        var script = UninstallPlan.AdministratorScript([headset], probe);
+        Assert.NotNull(script);
+        Assert.Contains("certutil.exe", script);
+        Assert.Contains("-delstore TrustedPeople 'ABC123'", script);
+        Assert.Contains("Remove-AppxPackage", UninstallPlan.PhoneHeadsetPackageScript);
+        var portable = UninstallPlan.AfterExitScript(42, [headset], probe with { Uninstaller = null }, keepIdentity: false);
+        Assert.Contains("Remove-AppxPackage", portable);
+    }
+
+    [Fact]
     public void AfterExitKeepsTheKeyWhenAskedAndRemovesTheApp()
     {
         var probe = Probe([Data], new FakeRegistry(), uninstaller: @"C:\P\unins000.exe");

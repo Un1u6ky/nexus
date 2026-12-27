@@ -113,7 +113,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Фото, контакты и календарь телефона на компьютере | смотрит | смотрит | отдаёт | отдаёт и смотрит | отдаёт, планшет смотрит | смотрит |
 | Открыть номер или черновик SMS для подтверждения на телефоне | просит | просит | показывает | просит и показывает | показывает, планшет просит | просит |
 | Управление звонками Android, журнал звонков, чтение и отправка SMS | ✅ | ✅ | — | — | с разрешения | ✅ |
-| Компьютер как Bluetooth-гарнитура телефона (HFP) | ✅ | нужен отдельный подписанный пакет | через систему | — | через систему | через PipeWire 1.4+ |
+| Компьютер как Bluetooth-гарнитура телефона (HFP) | управление звонками; звук на телефоне | через пакет гарнитуры Windows | через систему | — | через систему | через PipeWire 1.4+ |
 | Уведомления телефона на компьютере | принимает, на Android можно ответить | принимает, на Android можно ответить; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows и Linux | принимает Android по LAN и BLE, отвечает и копирует коды | отдаёт, планшет принимает по LAN и отвечает | принимает; iPhone — по Bluetooth (ANCS), Android — через Nexus |
 | Звук компьютера на телефоне | отдаёт | отдаёт | играет | играет и отдаёт | играет | отдаёт |
 | Звук телефона на компьютере (трансляция iOS, захват звука Android) | играет | играет | отдаёт | отдаёт и играет | отдаёт | играет |
@@ -324,7 +324,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an iPad, an And
 | The phone's photos, contacts, and calendar on a computer | views | views | shares | shares and views | shares, tablet views | views |
 | Open the dialer or an SMS draft for confirmation on the phone | asks | asks | shows | asks and shows | shows, tablet asks | asks |
 | Control Android calls, view call history, read and send SMS | ✅ | ✅ | — | — | with permission | ✅ |
-| Computer as a Bluetooth phone headset (HFP) | ✅ | separate signed package required | via the OS | — | via the OS | via PipeWire 1.4+ |
+| Computer as a Bluetooth phone headset (HFP) | controls; audio on phone | via the Windows headset package | via the OS | — | via the OS | via PipeWire 1.4+ |
 | A phone's notifications on a computer | receives, can answer Android | receives, can answer Android; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows and Linux | receives Android over LAN and BLE, can reply and copy codes | sends, tablet receives over LAN and replies | receives; iPhone over Bluetooth (ANCS), Android through Nexus |
 | A computer's sound on the phone | sends | sends | plays | plays and sends | plays | sends |
 | The phone's sound on a computer (iOS broadcast, Android audio capture) | plays | plays | sends | sends and plays | sends | plays |

@@ -565,13 +565,19 @@ public sealed partial class MainWindow
         readonly TextBlock recentEmpty = Note("Numbers you call from this PC show up here.");
 
         readonly StackPanel historyGroup = new() { Spacing = 8 };
+        readonly StackPanel historyBody = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+        readonly Button historyCollapse = new() { Content = "Expand" };
         readonly Button clearHistory = new() { Content = "Clear history" };
         readonly Button loadMoreHistory = new() { Content = "Load more" };
         readonly TextBlock historyStatus = Small();
         readonly TextBlock historyEmpty = Note("No calls yet.");
         readonly StackPanel historyList = new() { Spacing = 8 };
+        bool historyCollapsed = true;
 
         readonly StackPanel messagesGroup = new() { Spacing = 8 };
+        readonly StackPanel messagesBody = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+        readonly Button messagesCollapse = new() { Content = "Expand" };
+        bool messagesCollapsed = true;
         readonly TextBlock messagesPermissionNote = Note("Messages are turned off for this phone on its page under Devices.");
         readonly TextBlock messagesNote = Small("The message opens on the phone. Tap Send there.");
         readonly StackPanel syncPanel = new() { Spacing = 8 };
@@ -681,16 +687,24 @@ public sealed partial class MainWindow
             var historyTitle = Strong("Call history");
             historyTitle.VerticalAlignment = VerticalAlignment.Center;
             historyHeader.Children.Add(historyTitle);
-            loadMoreHistory.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(loadMoreHistory, 1);
-            historyHeader.Children.Add(loadMoreHistory);
+            historyCollapse.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(historyCollapse, 1);
+            historyHeader.Children.Add(historyCollapse);
             clearHistory.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(clearHistory, 2);
             historyHeader.Children.Add(clearHistory);
             historyGroup.Children.Add(historyHeader);
-            historyGroup.Children.Add(historyStatus);
-            historyGroup.Children.Add(historyEmpty);
-            historyGroup.Children.Add(historyList);
+            historyBody.Children.Add(historyStatus);
+            historyBody.Children.Add(historyEmpty);
+            historyBody.Children.Add(historyList);
+            historyBody.Children.Add(loadMoreHistory);
+            historyGroup.Children.Add(historyBody);
+            historyCollapse.Click += (_, _) =>
+            {
+                historyCollapsed = !historyCollapsed;
+                historyCollapse.Content = L.T(historyCollapsed ? "Expand" : "Collapse");
+                historyBody.Visibility = historyCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            };
             clearHistory.Click += (_, _) =>
             {
                 if (callsAllowed && callsModel is not null)
@@ -707,10 +721,26 @@ public sealed partial class MainWindow
             };
 
             content.Children.Add(messagesGroup);
-            messagesGroup.Children.Add(Strong("Messages"));
-            messagesGroup.Children.Add(messagesPermissionNote);
-            messagesGroup.Children.Add(messagesNote);
-            messagesGroup.Children.Add(syncPanel);
+            var messagesTop = new Grid { ColumnSpacing = 8 };
+            messagesTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            messagesTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var messagesTitle = Strong("Messages");
+            messagesTitle.VerticalAlignment = VerticalAlignment.Center;
+            messagesTop.Children.Add(messagesTitle);
+            messagesCollapse.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(messagesCollapse, 1);
+            messagesTop.Children.Add(messagesCollapse);
+            messagesGroup.Children.Add(messagesTop);
+            messagesBody.Children.Add(messagesPermissionNote);
+            messagesBody.Children.Add(messagesNote);
+            messagesBody.Children.Add(syncPanel);
+            messagesGroup.Children.Add(messagesBody);
+            messagesCollapse.Click += (_, _) =>
+            {
+                messagesCollapsed = !messagesCollapsed;
+                messagesCollapse.Content = L.T(messagesCollapsed ? "Expand" : "Collapse");
+                messagesBody.Visibility = messagesCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            };
 
             var messagesHeader = new Grid { ColumnSpacing = 8 };
             messagesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -755,10 +785,10 @@ public sealed partial class MainWindow
             composePanel.Children.Add(sendRow);
             composeCard = Box(composePanel);
             composeCard.Visibility = Visibility.Collapsed;
-            messagesGroup.Children.Add(composeCard);
-            messagesGroup.Children.Add(draftsGroup);
             draftsGroup.Children.Add(Strong("Recent messages"));
             draftsGroup.Children.Add(draftsList);
+            messagesBody.Children.Add(composeCard);
+            messagesBody.Children.Add(draftsGroup);
 
             to.TextChanged += (_, _) =>
             {
@@ -814,7 +844,7 @@ public sealed partial class MainWindow
             callClock.Start();
 
             content.Children.Add(Strong("Phone headset"));
-            var headsetPanel = PhoneHeadsetPanel.Create(Hub.PhoneHeadset);
+            var headsetPanel = PhoneHeadsetPanel.Create(Hub.PhoneHeadset, window.OpenHeadsetDrivers);
             UiText.Translate(headsetPanel);
             content.Children.Add(headsetPanel);
         }
@@ -1969,6 +1999,9 @@ public sealed partial class MainWindow
     private readonly TextBlock driverDisplayState = Small();
     private readonly Button driverDisplayButton = new();
     private readonly TextBlock driverCableState = Small();
+    private readonly TextBlock driverHeadsetState = Small();
+    private readonly Button driverHeadsetButton = new();
+    private readonly Button driverHeadsetOpen = new() { Content = "Open Phone headset", Visibility = Visibility.Collapsed };
 
     private void BuildSettingsExtra()
     {
@@ -2038,6 +2071,15 @@ public sealed partial class MainWindow
         var displayRow = SettingRow("Nexus display driver", "Adds a display of this PC that another computer shows. Windows asks for an administrator once.", driverDisplayButton, "\uE7F4");
         ((StackPanel)((Grid)displayRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverDisplayState);
         SettingsDrivers.Children.Add(displayRow);
+        driverHeadsetButton.Click += async (_, _) => await hub.PhoneHeadset.InstallPackageAsync();
+        driverHeadsetOpen.Click += (_, _) => Go("calls");
+        var headsetRow = SettingRow("Phone headset", "Installs the Bluetooth calling package on this PC. Windows asks for an administrator once.", driverHeadsetButton, "\uE717");
+        var headsetText = (StackPanel)((Grid)headsetRow.Child).Children.OfType<StackPanel>().First();
+        headsetText.Children.Add(driverHeadsetState);
+        headsetText.Children.Add(driverHeadsetOpen);
+        SettingsDrivers.Children.Add(headsetRow);
+        hub.PhoneHeadset.Changed += RenderHeadsetDriver;
+        RenderHeadsetDriver();
         var cableRow = SettingRow("Virtual microphone", "The phone's microphone as an input for other apps. Nexus has no microphone driver of its own on Windows: install a virtual audio cable, and Nexus finds it.", null, "\uE720");
         ((StackPanel)((Grid)cableRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverCableState);
         SettingsDrivers.Children.Add(cableRow);
@@ -2086,11 +2128,32 @@ public sealed partial class MainWindow
                 driverDisplayButton.Visibility = displayReady ? Visibility.Collapsed : Visibility.Visible;
                 cableInstalled ??= SystemMicrophone.CableInstalled();
                 driverCableState.Text = L.T(cableInstalled == true ? "Installed" : "Not installed");
+                RenderHeadsetDriver();
                 break;
             case SettingsPage.Remote when remotePage is not null:
                 UiText.Translate(remotePage.Root);
                 break;
         }
+    }
+
+    private void OpenHeadsetDrivers()
+    {
+        section = "settings";
+        openDevice = null;
+        ShowSettingsPage(SettingsPage.Drivers);
+    }
+
+    private void RenderHeadsetDriver()
+    {
+        var headset = hub.PhoneHeadset;
+        var installed = headset.PackageInstalled;
+        var installing = headset.InstallingPackage;
+        driverHeadsetState.Text = L.T(installed ? "Installed" :
+            headset.PackageInstallError ?? (headset.CanInstallPackage ? "Not installed" : "The phone headset package is missing from this build."));
+        driverHeadsetButton.Content = L.T(installing ? "Installing…" : "Install");
+        driverHeadsetButton.IsEnabled = !installing;
+        driverHeadsetButton.Visibility = !installed && headset.CanInstallPackage ? Visibility.Visible : Visibility.Collapsed;
+        driverHeadsetOpen.Visibility = installed && shell.Destination("calls") is not null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// The language choice when Nexus started, to tell whether a restart is due.

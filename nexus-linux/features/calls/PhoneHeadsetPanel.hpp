@@ -3,6 +3,8 @@
 #include <QString>
 #include <QWidget>
 
+#include <functional>
+
 class QComboBox;
 class QFrame;
 class QLabel;
@@ -17,7 +19,8 @@ class Switch;
 // The Phone headset block on Phone › Calls & Messages for Linux.
 class PhoneHeadsetPanel : public QWidget {
 public:
-    explicit PhoneHeadsetPanel(PhoneHeadset* model, QWidget* parent = nullptr);
+    explicit PhoneHeadsetPanel(PhoneHeadset* model, bool showCallWindow, QWidget* parent = nullptr);
+    std::function<void(bool)> onShowWindowChanged;
 
 private:
     void render();
@@ -25,6 +28,7 @@ private:
     PhoneHeadset* model_ = nullptr;
     Switch* enabled_ = nullptr;
     QWidget* statusHost_ = nullptr;
+    QLabel* statusDot_ = nullptr;
     QLabel* status_ = nullptr;
     QPushButton* refresh_ = nullptr;
     QWidget* pickerHost_ = nullptr;
@@ -39,6 +43,7 @@ private:
     QPushButton* accept_ = nullptr;
     QPushButton* decline_ = nullptr;
     QPushButton* end_ = nullptr;
+    Switch* windowSwitch_ = nullptr;
     QString phoneSignature_;
     bool syncing_ = false;
 };

@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using Nexus.PhoneNotifications;
 
@@ -15,6 +18,7 @@ public sealed class PhoneHeadsetModel : IDisposable
     readonly Action<Action>? dispatch;
     readonly string settingsPath;
     readonly string helperPath;
+    readonly PhoneHeadsetPackage? package;
     readonly PhoneHeadsetSettings settings;
     Process? process;
     StreamWriter? input;
@@ -22,6 +26,11 @@ public sealed class PhoneHeadsetModel : IDisposable
     bool running;
     bool stopping;
     bool connectSent;
+    bool preparingPackage;
+    bool disposed;
+    bool packageInstalled;
+    bool installingPackage;
+    string? packageInstallError;
     HeadsetState state = new();
     string? errorCode;
 
@@ -31,19 +40,32 @@ public sealed class PhoneHeadsetModel : IDisposable
     public PhoneHeadsetModel(string? helperPath = null, string? settingsPath = null, Action<Action>? dispatch = null)
     {
         this.settingsPath = settingsPath ?? PhoneHeadsetSettings.DefaultPath;
-        this.helperPath = helperPath ?? Path.Combine(AppContext.BaseDirectory, "Helpers", "PhoneHeadset", "NexusPhoneHeadset.exe");
+        if (helperPath is null)
+        {
+            package = new PhoneHeadsetPackage(Path.Combine(AppContext.BaseDirectory, "Helpers", "PhoneHeadset"));
+            packageInstalled = package.IsInstalled();
+            this.helperPath = package.HelperPath;
+        }
+        else
+        {
+            this.helperPath = helperPath;
+        }
         this.dispatch = dispatch;
         settings = PhoneHeadsetSettings.Load(this.settingsPath);
     }
 
     public string HelperPath => helperPath;
     public bool HasHelper => File.Exists(helperPath);
+    public bool CanInstallPackage => package?.CanInstall == true;
+    public bool PackageInstalled { get { lock (gate) return packageInstalled; } }
+    public bool InstallingPackage { get { lock (gate) return installingPackage; } }
+    public string? PackageInstallError { get { lock (gate) return packageInstallError; } }
     public bool Enabled => settings.Enabled;
     public string? PhoneId => settings.PhoneId;
     public string? PhoneName => settings.PhoneName;
     public bool Running { get { lock (gate) return running; } }
     public string? ErrorCode { get { lock (gate) return errorCode; } }
-    public string? Error => HeadsetErrors.Text(ErrorCode);
+    public string? Error => ErrorCode is null ? null : HeadsetErrors.Text(ErrorCode);
     public bool ShowCallWindow
     {
         get => PhoneNotificationSettings.Load().ShowCallWindow;
@@ -67,7 +89,9 @@ public sealed class PhoneHeadsetModel : IDisposable
     }
 
     /// <summary>Called when Nexus starts, including a launch in the tray. Launches only when enabled.</summary>
-    public void Start()
+    public void Start() => Start(updateHelper: true);
+
+    void Start(bool updateHelper)
     {
         if (!settings.Enabled)
         {
@@ -76,8 +100,49 @@ public sealed class PhoneHeadsetModel : IDisposable
 
         lock (gate)
         {
-            if (running || process is not null)
+            if (disposed || !settings.Enabled || preparingPackage || installingPackage || running || process is not null)
             {
+                return;
+            }
+
+            if (package is not null && !packageInstalled)
+            {
+                errorCode = package.CanInstall ? HeadsetErrors.Package : HeadsetErrors.Missing;
+                state = new HeadsetState();
+                NotifyLocked();
+                return;
+            }
+
+            if (updateHelper && package is { CanInstall: true })
+            {
+                preparingPackage = true;
+                _ = Task.Run(() =>
+                {
+                    var ready = false;
+                    try
+                    {
+                        package.UpdateHelper();
+                        ready = true;
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        Trace.WriteLine(error);
+                    }
+                    finally
+                    {
+                        lock (gate)
+                        {
+                            preparingPackage = false;
+                            if (ready)
+                                Start(updateHelper: false);
+                            else
+                            {
+                                errorCode = HeadsetErrors.Generic;
+                                NotifyLocked();
+                            }
+                        }
+                    }
+                });
                 return;
             }
 
@@ -113,7 +178,7 @@ public sealed class PhoneHeadsetModel : IDisposable
                         ReceiveLine(currentToken, line.Data);
                     }
                 };
-                started.ErrorDataReceived += (_, _) => { };
+                started.ErrorDataReceived += (_, line) => Trace.WriteLine(line.Data);
                 started.Exited += (_, _) => Exited(currentToken, started);
                 if (!started.Start())
                 {
@@ -134,7 +199,7 @@ public sealed class PhoneHeadsetModel : IDisposable
                 started.BeginErrorReadLine();
                 WriteLocked(HeadsetWireFormat.Command("refresh"));
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)
             {
                 process = null;
                 input = null;
@@ -144,6 +209,51 @@ public sealed class PhoneHeadsetModel : IDisposable
 
             NotifyLocked();
         }
+    }
+
+    public async Task InstallPackageAsync()
+    {
+        lock (gate)
+        {
+            if (package is not { CanInstall: true } || disposed || installingPackage || packageInstalled)
+                return;
+
+            installingPackage = true;
+            packageInstallError = null;
+        }
+
+        Notify();
+        try
+        {
+            await Task.Run(package.InstallAsync);
+        }
+        catch (Win32Exception error) when (error.NativeErrorCode == 1223)
+        {
+            lock (gate)
+                packageInstallError = "Phone headset installation was cancelled.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException
+            or CryptographicException or InvalidOperationException or Win32Exception or EntryPointNotFoundException)
+        {
+            Trace.WriteLine(error);
+            lock (gate)
+                packageInstallError = "Windows could not install the phone headset package.";
+        }
+        finally
+        {
+            lock (gate)
+            {
+                packageInstalled = package.IsInstalled();
+                installingPackage = false;
+                if (packageInstalled)
+                    errorCode = null;
+            }
+
+            Notify();
+        }
+
+        if (PackageInstalled)
+            Start();
     }
 
     public void SetEnabled(bool enabled)
@@ -286,6 +396,8 @@ public sealed class PhoneHeadsetModel : IDisposable
             if (wire.Type == "error")
             {
                 errorCode = string.IsNullOrEmpty(wire.ErrorCode) ? HeadsetErrors.Generic : wire.ErrorCode;
+                if (errorCode == HeadsetErrors.Package && package is not null)
+                    packageInstalled = false;
                 state = new HeadsetState
                 {
                     Phones = [.. wire.Phones],
@@ -463,6 +575,7 @@ public sealed class PhoneHeadsetModel : IDisposable
         var runningNow = false;
         lock (gate)
         {
+            disposed = true;
             runningNow = process is not null;
         }
 

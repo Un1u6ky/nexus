@@ -53,8 +53,6 @@ public:
     bool dial(const QString& number, const QString& name);
     // A tel: or sms: link opened with Nexus. True when it was one.
     bool openLink(const QString& link);
-    // Settings › Basic: "Show call window when a call arrives", off turns the window off.
-    QFrame* windowSetting();
     bool showCallWindow() const { return showWindow_; }
 
 private:
@@ -67,7 +65,6 @@ private:
     void saveSync(const QString& peerId);
     void setLabel(QLabel* label, const QString& text);
     void say(const QString& text);
-    void updateWindowSetting();
     QString dataDir() const;
     QString phoneFile(const QString& peerId) const;
     bool phoneOnline(const QString& peerId) const;
@@ -148,10 +145,13 @@ private:
     QLabel* dialNote_ = nullptr;
 
     QWidget* historySection_ = nullptr;
+    QWidget* historyHost_ = nullptr;
     QVBoxLayout* historyRows_ = nullptr;
     QLabel* historyStatus_ = nullptr;
     QPushButton* loadMoreHistory_ = nullptr;
     QPushButton* refreshHistory_ = nullptr;
+    QPushButton* historyCollapse_ = nullptr;
+    bool historyCollapsed_ = true;
 
     QWidget* recentSection_ = nullptr;
     QVBoxLayout* recent_ = nullptr;
@@ -160,6 +160,8 @@ private:
     QLabel* messageOffNote_ = nullptr;
     QWidget* messageBody_ = nullptr;
     QLabel* messagesLimitNote_ = nullptr;
+    QPushButton* messagesCollapse_ = nullptr;
+    bool messagesCollapsed_ = true;
 
     QWidget* threadsPanel_ = nullptr;
     QVBoxLayout* threads_ = nullptr;
@@ -187,8 +189,6 @@ private:
     QPushButton* cancelCompose_ = nullptr;
     QLabel* composeStatus_ = nullptr;
 
-    QFrame* windowRow_ = nullptr;
-    Switch* windowSwitch_ = nullptr;
     bool showWindow_ = true;
     CallWindow* callWindow_ = nullptr;
     QString windowPeer_;

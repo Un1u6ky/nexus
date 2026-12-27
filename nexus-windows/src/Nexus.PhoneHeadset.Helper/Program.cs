@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Nexus.PhoneHeadset;
 using Windows.ApplicationModel.Calls;
 using Windows.Devices.Enumeration;
@@ -341,23 +342,35 @@ static class Program
         state.Audio = false;
         state.AudioFailed = false;
         Publish();
+        var failure = HeadsetErrors.Access;
         try
         {
             var access = await transport.RequestAccessAsync().AsTask(stop.Token);
             if (access != DeviceAccessStatus.Allowed)
             {
+                Console.Error.WriteLine($"Phone transport access: {access}");
                 state.Link = "failed";
                 PublishError(HeadsetErrors.Access);
                 return;
             }
 
+            failure = HeadsetErrors.Registration;
             if (!transport.IsRegistered())
             {
                 transport.RegisterApp();
             }
 
+            if (!transport.IsRegistered())
+            {
+                Console.Error.WriteLine("Phone transport RegisterApp left the app unregistered.");
+                state.Link = "failed";
+                PublishError(HeadsetErrors.Registration);
+                return;
+            }
+
+            failure = HeadsetErrors.Connect;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
             var connected = await transport.ConnectAsync().AsTask(timeout.Token);
             if (!connected)
             {
@@ -374,8 +387,9 @@ static class Program
         }
         catch (Exception error) when (error is COMException or UnauthorizedAccessException or InvalidOperationException)
         {
+            Console.Error.WriteLine($"Phone transport {failure}: 0x{error.HResult:X8}");
             state.Link = "failed";
-            PublishError(HeadsetErrors.Access);
+            PublishError(failure);
             return;
         }
 
@@ -413,6 +427,16 @@ static class Program
                 lock (lineIds)
                 {
                     lineIds.Remove(args.LineId);
+                }
+            };
+            watcher.LineUpdated += (_, args) =>
+            {
+                lock (lineIds)
+                {
+                    if (!lineIds.Contains(args.LineId))
+                    {
+                        lineIds.Add(args.LineId);
+                    }
                 }
             };
             lock (lineIds)
@@ -471,6 +495,28 @@ static class Program
         return Task.CompletedTask;
     }
 
+    static string TransportAddress(string? id)
+    {
+        var match = Regex.Match(id ?? "", "[&#_]([0-9A-Fa-f]{12})_");
+        return match.Success ? match.Groups[1].Value.ToUpperInvariant() : "";
+    }
+
+    static bool SameTransport(string? lineId, string transportId)
+    {
+        if (string.IsNullOrEmpty(lineId))
+        {
+            return false;
+        }
+
+        if (string.Equals(lineId, transportId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var lineAddress = TransportAddress(lineId);
+        return lineAddress.Length > 0 && lineAddress == TransportAddress(transportId);
+    }
+
     static async Task PollAsync()
     {
         if (selected is null)
@@ -490,7 +536,7 @@ static class Program
             foreach (var lineId in ids)
             {
                 var line = await PhoneLine.FromIdAsync(lineId);
-                if (line is null || line.Transport != PhoneLineTransport.Bluetooth || line.TransportDeviceId != selectedId)
+                if (line is null || line.Transport != PhoneLineTransport.Bluetooth || !SameTransport(line.TransportDeviceId, selectedId))
                 {
                     continue;
                 }

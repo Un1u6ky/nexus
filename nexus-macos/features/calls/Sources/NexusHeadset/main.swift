@@ -38,9 +38,14 @@ final class Headset: NSObject, IOBluetoothHandsFreeDeviceDelegate {
     private var nextChannel = 0
 
     private func paired() -> [IOBluetoothDevice] {
-        (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter {
-            $0.isHandsFreeAudioGateway && $0.addressString != nil
+        var seen = Set<String>()
+        var devices: [IOBluetoothDevice] = []
+        for device in (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? [])
+            where device.isHandsFreeAudioGateway {
+            guard let address = device.addressString, seen.insert(address).inserted else { continue }
+            devices.append(device)
         }
+        return devices
     }
 
     private func publish() {
@@ -127,7 +132,7 @@ final class Headset: NSObject, IOBluetoothHandsFreeDeviceDelegate {
         phone = handsFree
         state.link = .connecting
         publish()
-        timeout = .scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self, weak handsFree] _ in
+        timeout = .scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self, weak handsFree] _ in
             guard let self, let handsFree, self.phone === handsFree else { return }
             self.attemptFailed(handsFree)
         }
@@ -175,8 +180,6 @@ final class Headset: NSObject, IOBluetoothHandsFreeDeviceDelegate {
             if state.call == .active && digit.count == 1 && "0123456789*#".contains(digit) {
                 phone?.sendDTMF(digit)
             }
-        case .routeToMac:
-            if state.call == .active && !state.audio { phone?.transferAudioToComputer() }
         }
     }
 
@@ -195,15 +198,16 @@ final class Headset: NSObject, IOBluetoothHandsFreeDeviceDelegate {
         } else {
             state.call = .idle
             state.caller = ""
-            state.audioFailed = false
+            state.callerNumber = ""
         }
         state.audio = phone.isSCOConnected()
         state.muted = state.audio && phone.isInputMuted
-        if state.audio { state.audioFailed = false }
+        // macOS keeps HFP call audio on the phone for third-party apps; the helper only exposes
+        // call controls and status here.
+        state.audioFailed = false
         publish()
         if previous != state.call && state.call != .idle {
             phone.currentCallList()
-            if state.call == .active && !state.audio { phone.transferAudioToComputer() }
         }
     }
 
@@ -225,15 +229,11 @@ final class Headset: NSObject, IOBluetoothHandsFreeDeviceDelegate {
     }
 
     func handsFree(_ device: IOBluetoothHandsFree!, scoConnectionOpened status: NSNumber!) {
-        guard device === phone else { return }
-        state.audioFailed = status?.intValue != 0
-        update()
+        if device === phone { update() }
     }
 
     func handsFree(_ device: IOBluetoothHandsFree!, scoConnectionClosed status: NSNumber!) {
-        guard device === phone else { return }
-        state.audioFailed = state.call == .active
-        update()
+        if device === phone { update() }
     }
 
     func handsFree(_ device: IOBluetoothHandsFreeDevice!, isCallActive active: NSNumber!) {
@@ -251,6 +251,7 @@ final class Headset: NSObject, IOBluetoothHandsFreeDeviceDelegate {
     func handsFree(_ device: IOBluetoothHandsFreeDevice!, incomingCallFrom number: String!) {
         guard device === phone, state.call == .incoming, let number else { return }
         state.caller = number
+        state.callerNumber = number
         publish()
     }
 
@@ -258,8 +259,16 @@ final class Headset: NSObject, IOBluetoothHandsFreeDeviceDelegate {
         guard device === phone, state.call != .idle, let call,
               let status = call[IOBluetoothHandsFreeCallStatus] as? NSNumber,
               status.intValue != 5 else { return }
-        state.caller = call[IOBluetoothHandsFreeCallName] as? String
-            ?? call[IOBluetoothHandsFreeCallNumber] as? String ?? state.caller
+        let name = (call[IOBluetoothHandsFreeCallName] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let number = (call[IOBluetoothHandsFreeCallNumber] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !number.isEmpty { state.callerNumber = number }
+        if !name.isEmpty {
+            state.caller = name
+        } else if !number.isEmpty {
+            state.caller = number
+        }
         publish()
     }
 }

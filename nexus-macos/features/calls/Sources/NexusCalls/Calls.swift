@@ -404,7 +404,15 @@ public final class CallsModel: ObservableObject {
         panel.isFloatingPanel = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: CallCard(model: self).padding().frame(width: 380))
-        panel.center()
+        if let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+            let size = panel.frame.size
+            panel.setFrameOrigin(NSPoint(
+                x: max(visible.minX, visible.maxX - size.width - 16),
+                y: max(visible.minY, visible.minY + (visible.height - size.height) / 2)
+            ))
+        } else {
+            panel.center()
+        }
         panel.orderFrontRegardless()
         window = panel
     }
@@ -569,6 +577,7 @@ public struct CallCard: View {
 public struct CallsSection: View {
     @ObservedObject var model: CallsModel
     @State private var number = ""
+    @State private var historyCollapsed = true
 
     public init(model: CallsModel) {
         self.model = model
@@ -605,33 +614,42 @@ public struct CallsSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         Section {
-            if model.channel.extended && model.loadingHistory && rows.isEmpty {
-                ProgressView()
-                    .controlSize(.small)
-            } else if rows.isEmpty && model.channel.extended && model.historyStatus == nil {
-                Text("No calls yet.")
-                    .foregroundStyle(.secondary)
-            } else if rows.isEmpty && !model.channel.extended {
-                Text("No calls yet.")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(rows) { item in
-                row(item)
-            }
-            if model.channel.extended, let status = model.historyStatus {
-                Text(status)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-            }
-            if model.channel.extended, model.cursor != nil, !model.loadingHistory {
-                Button("Load more") {
-                    model.loadMore()
+            if !historyCollapsed {
+                if model.channel.extended && model.loadingHistory && rows.isEmpty {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if rows.isEmpty && model.channel.extended && model.historyStatus == nil {
+                    Text("No calls yet.")
+                        .foregroundStyle(.secondary)
+                } else if rows.isEmpty && !model.channel.extended {
+                    Text("No calls yet.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(rows) { item in
+                    row(item)
+                }
+                if model.channel.extended, let status = model.historyStatus {
+                    Text(status)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                }
+                if model.channel.extended, model.cursor != nil, !model.loadingHistory {
+                    Button("Load more") {
+                        model.loadMore()
+                    }
                 }
             }
         } header: {
             HStack {
                 Text("Call history")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
                 Spacer()
+                Button(historyCollapsed ? "Expand" : "Collapse") {
+                    historyCollapsed.toggle()
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
                 if model.hasLocalHistory {
                     Button("Clear history", role: .destructive) {
                         model.clear()

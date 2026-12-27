@@ -248,19 +248,22 @@ CallsPage::CallsPage(Session* session, NotificationsPage* notifications, QWidget
     historyHeader->setContentsMargins(0, 0, 0, 0);
     historyHeader->addWidget(sectionTitle("Call history", historySection_));
     historyHeader->addStretch();
+    historyCollapse_ = button("Expand", historySection_);
     refreshHistory_ = button("Refresh", historySection_);
     loadMoreHistory_ = button("Load more", historySection_);
+    historyHeader->addWidget(historyCollapse_);
     historyHeader->addWidget(refreshHistory_);
     historyHeader->addWidget(loadMoreHistory_);
     historyColumn->addLayout(historyHeader);
     historyStatus_ = noteLabel("", historySection_);
     historyStatus_->hide();
     historyColumn->addWidget(historyStatus_);
-    auto* historyHost = new QWidget(historySection_);
-    historyRows_ = new QVBoxLayout(historyHost);
+    historyHost_ = new QWidget(historySection_);
+    historyRows_ = new QVBoxLayout(historyHost_);
     historyRows_->setContentsMargins(0, 0, 0, 0);
     historyRows_->setSpacing(8);
-    historyColumn->addWidget(historyHost);
+    historyHost_->hide();
+    historyColumn->addWidget(historyHost_);
     historySection_->hide();
     column_->addWidget(historySection_);
 
@@ -286,13 +289,20 @@ CallsPage::CallsPage(Session* session, NotificationsPage* notifications, QWidget
     QFrame* messageCard = nullptr;
     auto* messageColumn = cardColumn(messageCard, content_);
     messageCard_ = messageCard;
+    auto* messageHeader = new QHBoxLayout;
+    messageHeader->setContentsMargins(0, 0, 0, 0);
     auto* messageTitle = sectionTitle("Messages", messageCard);
     messageTitle->setContentsMargins(0, 0, 0, 0);
-    messageColumn->addWidget(messageTitle);
+    messageHeader->addWidget(messageTitle);
+    messageHeader->addStretch();
+    messagesCollapse_ = button("Expand", messageCard);
+    messageHeader->addWidget(messagesCollapse_);
+    messageColumn->addLayout(messageHeader);
     messageOffNote_ = noteLabel("", messageCard);
     messageOffNote_->hide();
     messageColumn->addWidget(messageOffNote_);
     messageBody_ = new QWidget(messageCard);
+    messageBody_->hide();
     auto* messageBodyColumn = new QVBoxLayout(messageBody_);
     messageBodyColumn->setContentsMargins(0, 0, 0, 0);
     messageBodyColumn->setSpacing(8);
@@ -399,7 +409,24 @@ CallsPage::CallsPage(Session* session, NotificationsPage* notifications, QWidget
     column_->addWidget(messageCard);
 
     headset_ = new PhoneHeadset(Session::dataDirectory(), this);
-    headsetPanel_ = new PhoneHeadsetPanel(headset_, content_);
+    headsetPanel_ = new PhoneHeadsetPanel(headset_, showWindow_, content_);
+    headsetPanel_->onShowWindowChanged = [this](bool on) {
+        showWindow_ = on;
+        QFile file(Session::dataDirectory() + "/call-window.txt");
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write(on ? "on" : "off");
+        }
+        if (!on) {
+            if (!windowPeer_.isEmpty() && callWindow_ != nullptr) {
+                auto live = syncs_.find(windowPeer_);
+                if (live != syncs_.end() && live->call.value("callId").toString() == windowCallId_
+                    && live->call.value("state").toString() == "ringing") {
+                    showRingNotification(windowPeer_, live->call);
+                }
+            }
+            closeCallWindow();
+        }
+    };
     column_->addWidget(headsetPanel_);
     QTimer::singleShot(0, headset_, [this] { headset_->startIfEnabled(); });
     column_->addStretch();
@@ -425,6 +452,28 @@ CallsPage::CallsPage(Session* session, NotificationsPage* notifications, QWidget
         render();
     });
     connect(loadMoreHistory_, &QPushButton::clicked, this, [this] { loadHistory(selected_, true); });
+    connect(historyCollapse_, &QPushButton::clicked, this, [this] {
+        historyCollapsed_ = !historyCollapsed_;
+        historyCollapse_->setText(L::t(historyCollapsed_ ? "Expand" : "Collapse"));
+        historyHost_->setVisible(!historyCollapsed_);
+        if (historyCollapsed_) {
+            historyStatus_->hide();
+            loadMoreHistory_->hide();
+        } else {
+            historyStatus_->setVisible(!historyStatus_->text().isEmpty());
+            renderHistory();
+        }
+    });
+    connect(messagesCollapse_, &QPushButton::clicked, this, [this] {
+        messagesCollapsed_ = !messagesCollapsed_;
+        messagesCollapse_->setText(L::t(messagesCollapsed_ ? "Expand" : "Collapse"));
+        if (messagesCollapsed_) {
+            messageBody_->hide();
+            messageOffNote_->hide();
+        } else {
+            renderMessages();
+        }
+    });
     connect(refreshThreads_, &QPushButton::clicked, this, [this] {
         threadsLoaded_.insert(selected_);
         loadThreads(selected_, false);
@@ -1609,7 +1658,9 @@ void CallsPage::renderRecent() {
 void CallsPage::renderHistory() {
     clearLayout(historyRows_);
     PhoneSync& sync = syncFor(selected_);
-    loadMoreHistory_->setVisible(!sync.historyCursor.isEmpty());
+    historyHost_->setVisible(!historyCollapsed_);
+    historyStatus_->setVisible(!historyCollapsed_ && !historyStatus_->text().isEmpty());
+    loadMoreHistory_->setVisible(!historyCollapsed_ && !sync.historyCursor.isEmpty());
     refreshHistory_->setEnabled(phoneOnline(selected_) && hasCapability(selected_, "calls-remote"));
     if (sync.history.isEmpty()) {
         historyRows_->addWidget(noteLabel("No call history from this phone yet.", historyRows_->parentWidget()));
@@ -1643,6 +1694,11 @@ void CallsPage::renderMessages() {
     const bool feature = online && hasCapability(selected_, "messages");
     const bool on = feature && session_->allows(DevicePermissions::Kind::Messages, selected_);
     const bool sync = on && hasCapability(selected_, "messages-sync");
+    if (messagesCollapsed_) {
+        messageBody_->hide();
+        messageOffNote_->hide();
+        return;
+    }
     messageBody_->setVisible(on);
     messageOffNote_->setVisible(!on);
     if (!on) {
@@ -1905,39 +1961,6 @@ void CallsPage::renderConversation() {
 
 void CallsPage::renderCompose() {
     updateButtons();
-}
-
-void CallsPage::updateWindowSetting() {
-    if (windowSwitch_ == nullptr) return;
-    windowSwitch_->setChecked(showWindow_);
-}
-
-QFrame* CallsPage::windowSetting() {
-    if (windowRow_ == nullptr) {
-        windowSwitch_ = new Switch;
-        updateWindowSetting();
-        windowRow_ = settingRow("Show call window when a call arrives",
-            "A small window on this PC with Answer and Decline. Closing it hides it without declining the call.",
-            windowSwitch_);
-        connect(windowSwitch_, &Switch::toggled, this, [this](bool on) {
-            showWindow_ = on;
-            QFile file(Session::dataDirectory() + "/call-window.txt");
-            if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                file.write(on ? "on" : "off");
-            }
-            if (!on) {
-                if (!windowPeer_.isEmpty() && callWindow_ != nullptr) {
-                    auto live = syncs_.find(windowPeer_);
-                    if (live != syncs_.end() && live->call.value("callId").toString() == windowCallId_
-                        && live->call.value("state").toString() == "ringing") {
-                        showRingNotification(windowPeer_, live->call);
-                    }
-                }
-                closeCallWindow();
-            }
-        });
-    }
-    return windowRow_;
 }
 
 }

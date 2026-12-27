@@ -633,6 +633,7 @@ public final class MessagesModel: ObservableObject {
 public struct MessagesSection: View {
     @ObservedObject var model: MessagesModel
     @State private var newMessage = false
+    @State private var messagesCollapsed = true
 
     public init(model: MessagesModel) {
         self.model = model
@@ -647,85 +648,110 @@ public struct MessagesSection: View {
         }
     }
 
+    private func collapseButton() -> some View {
+        Button(messagesCollapsed ? "Expand" : "Collapse") {
+            messagesCollapsed.toggle()
+        }
+        .buttonStyle(.borderless)
+        .font(.caption)
+    }
+
     @ViewBuilder
     private var extended: some View {
         if let thread = model.selected {
             Section {
-                Button {
-                    model.select(nil)
-                } label: {
-                    Label("All threads", systemImage: "chevron.left")
-                }
-                .buttonStyle(.plain)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: thread.name?.isEmpty == false ? thread.name! : thread.address)
-                        .font(.headline)
-                        .lineLimit(1)
-                    if let name = thread.name, !name.isEmpty, name != thread.address {
-                        Text(verbatim: thread.address)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                if !messagesCollapsed {
+                    Button {
+                        model.select(nil)
+                    } label: {
+                        Label("All threads", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: thread.name?.isEmpty == false ? thread.name! : thread.address)
+                            .font(.headline)
                             .lineLimit(1)
+                        if let name = thread.name, !name.isEmpty, name != thread.address {
+                            Text(verbatim: thread.address)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
-                }
-                if model.loadingThread { ProgressView().controlSize(.small) }
-                if model.conversation.isEmpty && !model.loadingThread {
-                    Text("No messages yet")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(model.conversation) { message in
-                    MessageBubble(message: message)
-                }
-                if model.before != nil, !model.loadingThread {
-                    Button("Load older messages") {
-                        model.loadMoreThread()
-                    }
-                }
-                if let status = model.syncStatus {
-                    Text(status)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                }
-            }
-            Section {
-                tryComposer(address: thread.address)
-            } header: {
-                Text("Message")
-            }
-        } else {
-            Section {
-                if let status = model.syncStatus {
-                    Text(status)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                }
-                if model.threads.isEmpty {
-                    if model.loadingThreads {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else if model.syncStatus == nil {
+                    if model.loadingThread { ProgressView().controlSize(.small) }
+                    if model.conversation.isEmpty && !model.loadingThread {
                         Text("No messages yet")
                             .foregroundStyle(.secondary)
                     }
-                }
-                ForEach(model.threads) { thread in
-                    Button {
-                        model.select(thread)
-                    } label: {
-                        threadRow(thread)
+                    ForEach(model.conversation) { message in
+                        MessageBubble(message: message)
                     }
-                    .buttonStyle(.plain)
-                }
-                if model.threadsCursor != nil, !model.loadingThreads {
-                    Button("Load more") {
-                        model.loadMoreThreads()
+                    if model.before != nil, !model.loadingThread {
+                        Button("Load older messages") {
+                            model.loadMoreThread()
+                        }
+                    }
+                    if let status = model.syncStatus {
+                        Text(status)
+                            .font(.callout)
+                            .foregroundStyle(.red)
                     }
                 }
             } header: {
                 HStack {
                     Text("Messages")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    collapseButton()
+                }
+            }
+            if !messagesCollapsed {
+                Section {
+                    tryComposer(address: thread.address)
+                } header: {
+                    Text("Message")
+                }
+            }
+        } else {
+            Section {
+                if !messagesCollapsed {
+                    if let status = model.syncStatus {
+                        Text(status)
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                    }
+                    if model.threads.isEmpty {
+                        if model.loadingThreads {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else if model.syncStatus == nil {
+                            Text("No messages yet")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(model.threads) { thread in
+                        Button {
+                            model.select(thread)
+                        } label: {
+                            threadRow(thread)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if model.threadsCursor != nil, !model.loadingThreads {
+                        Button("Load more") {
+                            model.loadMoreThreads()
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Messages")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
                     Spacer()
                     if model.loadingThreads { ProgressView().controlSize(.small) }
+                    collapseButton()
                     Button("Refresh") {
                         model.loadThreads()
                     }
@@ -740,25 +766,29 @@ public struct MessagesSection: View {
                     }
                 }
             } footer: {
-                Text("Nexus only reads and sends SMS through your phone. Sent messages may not appear in the phone's messaging app, and Nexus does not mark them read or delete them on the phone.")
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Section {
-                DisclosureGroup("New message", isExpanded: $newMessage) {
-                    TextField("To", text: $model.to, prompt: Text("Phone number"))
-                    tryComposer(address: model.to, newAddressField: false)
-                    ForEach(model.looseOutbox.filter { item in
-                        (model.to.isEmpty || item.message.address == model.to)
-                            && !model.threads.contains { $0.address == item.message.address }
-                    }) { item in
-                        MessageBubble(message: item.message)
-                    }
+                if !messagesCollapsed {
+                    Text("Nexus only reads and sends SMS through your phone. Sent messages may not appear in the phone's messaging app, and Nexus does not mark them read or delete them on the phone.")
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .onAppear { if !model.to.isEmpty { newMessage = true } }
-            .onChange(of: model.to) { _, value in
-                if !value.isEmpty { newMessage = true }
+            if !messagesCollapsed {
+                Section {
+                    DisclosureGroup("New message", isExpanded: $newMessage) {
+                        TextField("To", text: $model.to, prompt: Text("Phone number"))
+                        tryComposer(address: model.to, newAddressField: false)
+                        ForEach(model.looseOutbox.filter { item in
+                            (model.to.isEmpty || item.message.address == model.to)
+                                && !model.threads.contains { $0.address == item.message.address }
+                        }) { item in
+                            MessageBubble(message: item.message)
+                        }
+                    }
+                }
+                .onAppear { if !model.to.isEmpty { newMessage = true } }
+                .onChange(of: model.to) { _, value in
+                    if !value.isEmpty { newMessage = true }
+                }
             }
         }
     }
@@ -798,26 +828,36 @@ public struct MessagesSection: View {
 
     private var legacy: some View {
         Section {
-            TextField("To", text: $model.to, prompt: Text("Number or email, comma between several"))
-            TextField("Message", text: $model.body, axis: .vertical)
-                .lineLimit(2...6)
-            HStack {
-                if let status = model.status {
-                    Text(status).foregroundStyle(.secondary)
+            if !messagesCollapsed {
+                TextField("To", text: $model.to, prompt: Text("Number or email, comma between several"))
+                TextField("Message", text: $model.body, axis: .vertical)
+                    .lineLimit(2...6)
+                HStack {
+                    if let status = model.status {
+                        Text(status).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Write on Phone", systemImage: "message.fill") {
+                        model.writeOnPhone()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.channel.send == nil || (MessageDraft.recipients(model.to).isEmpty && model.body.isEmpty))
                 }
-                Spacer()
-                Button("Write on Phone", systemImage: "message.fill") {
-                    model.writeOnPhone()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.channel.send == nil || (MessageDraft.recipients(model.to).isEmpty && model.body.isEmpty))
             }
         } header: {
-            Text("Message from the phone")
+            HStack {
+                Text("Message from the phone")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+                collapseButton()
+            }
         } footer: {
-            Text("The message opens on the phone. Tap Send there.")
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if !messagesCollapsed {
+                Text("The message opens on the phone. Tap Send there.")
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 

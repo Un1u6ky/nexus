@@ -140,23 +140,15 @@
       </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
-  <!-- The phone headset helper sits under Helpers\PhoneHeadset with its sparse package manifest. Build it with
-       Scripts\build-phone-headset.ps1; if it has not been built the setting reports an honest missing-helper
-       error instead of pretending call audio works. -->
-  <PropertyGroup>
-    <NexusPhoneHeadsetDir>$(MSBuildThisFileDirectory)..\..\app\Helpers\PhoneHeadset\</NexusPhoneHeadsetDir>
-  </PropertyGroup>
-  <Target Name="CopyPhoneHeadset" AfterTargets="Build" Condition="Exists('$(NexusPhoneHeadsetDir)NexusPhoneHeadset.exe')">
+  <Target Name="BundlePhoneHeadset" BeforeTargets="_ComputeFilesToBundle" Condition="'$(NexusPortable)'=='true'">
+    <PropertyGroup>
+      <_NexusHeadsetDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\dist\phone-headset'))</_NexusHeadsetDir>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_NexusHeadsetDir)\NexusPhoneHeadset.exe') or !Exists('$(_NexusHeadsetDir)\AppxManifest.xml') or !Exists('$(_NexusHeadsetDir)\Nexus.PhoneHeadset.msix')" Text="Portable publish needs the phone headset helper and MSIX in dist\phone-headset. Run Scripts\package-portable.ps1." />
     <ItemGroup>
-      <_NexusPhoneHeadsetFile Include="$(NexusPhoneHeadsetDir)**\*.*" Exclude="$(NexusPhoneHeadsetDir)**\*.pdb" />
-    </ItemGroup>
-    <Copy SourceFiles="@(_NexusPhoneHeadsetFile)" DestinationFiles="@(_NexusPhoneHeadsetFile->'$(OutputPath)Helpers\PhoneHeadset\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-  </Target>
-  <Target Name="BundlePhoneHeadset" BeforeTargets="_ComputeFilesToBundle" Condition="Exists('$(NexusPhoneHeadsetDir)NexusPhoneHeadset.exe')">
-    <ItemGroup>
-      <_NexusPhoneHeadsetBundled Include="$(NexusPhoneHeadsetDir)**\*.*" Exclude="$(NexusPhoneHeadsetDir)**\*.pdb" />
+      <_NexusPhoneHeadsetBundled Include="$(_NexusHeadsetDir)\NexusPhoneHeadset.exe;$(_NexusHeadsetDir)\AppxManifest.xml;$(_NexusHeadsetDir)\Nexus.PhoneHeadset.msix" />
       <ResolvedFileToPublish Include="@(_NexusPhoneHeadsetBundled)">
-        <RelativePath>Helpers\PhoneHeadset\$([System.IO.Path]::GetRelativePath('$(NexusPhoneHeadsetDir)', '%(Identity)'))</RelativePath>
+        <RelativePath>Helpers\PhoneHeadset\$([System.IO.Path]::GetRelativePath('$(_NexusHeadsetDir)', '%(Identity)'))</RelativePath>
         <ExcludeFromSingleFile>false</ExcludeFromSingleFile>
       </ResolvedFileToPublish>
     </ItemGroup>
