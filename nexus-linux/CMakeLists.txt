@@ -192,6 +192,10 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavdevice libavformat libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0 libsecret-1 x11 xkbcommon)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
+# The icons and the Russian table make rcc emit a multi-megabyte C++ array; compiling it takes
+# about a minute and a half and a lot of memory. Big resources embed the same data after compiling
+# the generated placeholder with the qt_add_big_resources pass 1/pass 2 rcc step instead.
+qt_add_big_resources(NEXUS_RESOURCES nexus-app/nexus.qrc)
 
 add_executable(Nexus
     nexus-app/main.cpp
@@ -217,7 +221,7 @@ add_executable(Nexus
     nexus-app/ui/Icons.cpp
     nexus-app/ui/Ui.cpp
     nexus-app/ui/WindowChrome.cpp
-    nexus-app/nexus.qrc
+    ${NEXUS_RESOURCES}
     features/file-transfer/FilePage.cpp
     features/device-context/DevicePage.cpp
     features/clipboard-sync/ClipboardPage.cpp
