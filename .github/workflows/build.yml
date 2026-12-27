@@ -590,7 +590,7 @@ jobs:
             libavcodec-dev libavdevice-dev libavformat-dev libavutil-dev \
             libei-dev libgl-dev libpipewire-0.3-dev libsecret-1-dev libssl-dev \
             libswscale-dev libva-dev libx11-dev libxkbcommon-dev make \
-            qt6-base-dev qt6-base-dev-tools qt6-wayland
+            qt6-base-dev qt6-base-dev-tools qt6-gtk-platformtheme qt6-wayland
       - name: Cache AppImage tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
