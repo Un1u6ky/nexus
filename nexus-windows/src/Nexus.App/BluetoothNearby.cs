@@ -164,11 +164,9 @@ sealed class BluetoothNearby : IDisposable
 
     // While this PC scans, its Bluetooth service does not answer: a Mac or a phone that connects to ring it
     // waits until the scan stops, and reads of other devices time out the same way. So scan in short bursts:
-    // one every 20 seconds for the nearby list, and right away while this PC rings a device it has not heard
-    // yet. Never while a Bluetooth read or write of our own is running. The core forgets a Bluetooth sighting
-    // after 45 seconds, so a burst once a minute let a device drop off the list between two bursts.
-    static readonly TimeSpan ScanOn = TimeSpan.FromSeconds(4);
-    static readonly TimeSpan ScanEvery = TimeSpan.FromSeconds(20);
+    // Linux rotates two advertisements and can go silent while connected. Listen more often
+    // while it is nearby, still leaving gaps for incoming connections.
+    readonly ScanSchedule scans = new();
     static readonly TimeSpan SearchFor = TimeSpan.FromSeconds(20);
     static readonly TimeSpan AdvertiseEvery = TimeSpan.FromSeconds(30);
     CancellationTokenSource? scanCancel;
@@ -181,8 +179,7 @@ sealed class BluetoothNearby : IDisposable
         // A Mac needs to learn the peripheral id of this PC before the PC
         // opens its own link. Windows may use different addresses in each role.
         await PublishAsync(stop);
-        await Delay(ScanOn, stop);
-        var lastScan = long.MinValue / 2;
+        await Delay(ScanSchedule.Burst, stop);
         var lastAdvertise = Environment.TickCount64;
         while (!stop.IsCancellationRequested)
         {
@@ -201,12 +198,14 @@ sealed class BluetoothNearby : IDisposable
                     if (!linked && Volatile.Read(ref pauseAdvertising) == 0) Advertise(true);
                 }
 
-                if (searching || now - lastScan >= (long)ScanEvery.TotalMilliseconds)
+                if (scans.Due(now, searching))
                 {
-                    lastScan = now;
                     SetScanning(true);
-                    await Delay(ScanOn, stop);
-                    SetScanning(false);
+                    await Delay(ScanSchedule.Burst, stop);
+                    // Only the scan cycle starts the watcher. If Quiet stopped it,
+                    // retry after the radio is free instead of waiting a whole cycle.
+                    var stillScanning = SetScanning(false);
+                    scans.Finish(now, stillScanning);
                     if (stop.IsCancellationRequested) return;
                     ReadKnownAgain();
                     continue;
@@ -228,28 +227,33 @@ sealed class BluetoothNearby : IDisposable
         }
     }
 
-    void SetScanning(bool on)
+    // Returns whether the watcher was running before the change.
+    bool SetScanning(bool on)
     {
         var current = watcher;
         if (current is null)
         {
-            return;
+            return false;
         }
 
         try
         {
-            if (on && current.Status != BluetoothLEAdvertisementWatcherStatus.Started)
+            var running = current.Status == BluetoothLEAdvertisementWatcherStatus.Started;
+            if (on && !running && Volatile.Read(ref busy) == 0)
             {
                 current.Start();
+                if (Volatile.Read(ref busy) != 0) current.Stop();
             }
-            else if (!on && current.Status == BluetoothLEAdvertisementWatcherStatus.Started)
+            else if (!on && running)
             {
                 current.Stop();
             }
+            return running;
         }
         catch (Exception exception)
         {
             Report($"Bluetooth scan failed: {exception.Message}");
+            return false;
         }
     }
 
@@ -777,6 +781,11 @@ sealed class BluetoothNearby : IDisposable
             noted = null;
             if (TryNote(data, args.Advertisement.LocalName, args.BluetoothAddress, addressType, out var pending))
             {
+                if (PlatformCode(data) == LinuxPlatform)
+                {
+                    scans.HeardLinux(Environment.TickCount64);
+                    lock (readKnown) readKnown[args.BluetoothAddress] = (addressType, args.Advertisement.LocalName, data);
+                }
                 NoteHeard(args.BluetoothAddress);
                 ReportSignal(args);
                 if (pending is not null)
@@ -806,25 +815,30 @@ sealed class BluetoothNearby : IDisposable
             return;
         }
 
+        StartRead(args.BluetoothAddress, AddressType(args), args.Advertisement.LocalName);
+    }
+
+    void StartRead(ulong address, BluetoothAddressType type, string name)
+    {
         lock (lastGatt)
         {
-            if (lastGatt.TryGetValue(args.BluetoothAddress, out var seen) && DateTimeOffset.UtcNow - seen < TimeSpan.FromSeconds(4))
+            if (lastGatt.TryGetValue(address, out var seen) && DateTimeOffset.UtcNow - seen < TimeSpan.FromSeconds(4))
             {
                 return;
             }
 
-            lastGatt[args.BluetoothAddress] = DateTimeOffset.UtcNow;
+            lastGatt[address] = DateTimeOffset.UtcNow;
         }
 
         lock (reading)
         {
-            if (!reading.Add(args.BluetoothAddress))
+            if (!reading.Add(address))
             {
                 return;
             }
         }
 
-        _ = ReadAsync(args.BluetoothAddress, AddressType(args), args.Advertisement.LocalName);
+        _ = ReadAsync(address, type, name);
     }
 
     async Task ReadAsync(ulong address, BluetoothAddressType addressType, string localName)
@@ -878,6 +892,7 @@ sealed class BluetoothNearby : IDisposable
             CryptographicBuffer.CopyToByteArray(value.Value, out byte[] data);
             if (!stop.IsCancellationRequested && TryNote(data, localName, address, addressType, out pending))
             {
+                if (PlatformCode(data) == LinuxPlatform) scans.HeardLinux(Environment.TickCount64);
                 NoteHeard(address);
                 lock (readKnown)
                 {
@@ -1044,20 +1059,16 @@ sealed class BluetoothNearby : IDisposable
 
         foreach (var (address, type, name, data) in due)
         {
-            if (PlatformCode(data) == 1)
+            if (PlatformCode(data) is 1 or LinuxPlatform)
             {
-                // A cache hit cannot renew a Mac sighting. Read its current id
-                // and send ours again, including when a scan missed the Mac.
+                // A cache hit cannot renew a desktop sighting. Read its current id
+                // even when a scan missed the service advertisement.
                 if (!HeardWithin(address, TimeSpan.FromSeconds(90)))
                 {
                     lock (readKnown) readKnown.Remove(address);
                     continue;
                 }
-                lock (reading)
-                {
-                    if (!reading.Add(address)) continue;
-                }
-                _ = ReadAsync(address, type, name);
+                StartRead(address, type, name);
             }
             else
             {
@@ -1346,7 +1357,7 @@ sealed class BluetoothNearby : IDisposable
         // A Mac needs the reply on every normal 20-second scan.
         lock (readKnown)
         {
-            if (readKnown.TryGetValue(address, out var known) && PlatformCode(known.Data) == 1)
+            if (readKnown.TryGetValue(address, out var known) && PlatformCode(known.Data) is 1 or LinuxPlatform)
                 return HeardWithin(address, TimeSpan.FromSeconds(15));
         }
         return HeardWithin(address, HeardFor);
@@ -1705,6 +1716,7 @@ sealed class BluetoothNearby : IDisposable
 
     static IBuffer Bytes(byte[] value) => CryptographicBuffer.CreateFromByteArray(value);
 
+    const byte LinuxPlatform = 3;
     const byte IosPlatform = 4;
 
     /// The platform code in a Nexus info record, in the current layout and in the legacy one, as TryNote reads it.
