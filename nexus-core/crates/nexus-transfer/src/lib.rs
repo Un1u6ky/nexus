@@ -1,7 +1,7 @@
 //! Streaming file transfer helpers. The session driver lives in `nexus-core`.
 
-use std::fs::File;
-use std::io::{Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -87,6 +87,7 @@ pub fn hash_file(path: &Path) -> Result<(u64, String), TransferError> {
     Ok((total, hex::encode(hasher.finalize())))
 }
 
+#[derive(Clone)]
 pub struct OutgoingItem {
     pub relative: String,
     pub path: PathBuf,
@@ -321,6 +322,39 @@ impl ChunkWriter {
         })
     }
 
+    /// Continues a partial file, hashing the bytes already on disk so the
+    /// finished hash still covers the whole file. The caller's writing must
+    /// continue at `written`.
+    pub fn resume(path: &Path, expected: u64, written: u64) -> Result<Self, TransferError> {
+        if written > expected {
+            return Err(TransferError::Io("partial file is longer than expected".into()));
+        }
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|e| TransferError::Io(e.to_string()))?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; CHUNK];
+        let mut left = written;
+        while left > 0 {
+            let want = usize::try_from(left.min(CHUNK as u64)).unwrap_or(CHUNK);
+            let n = file.read(&mut buf[..want]).map_err(|e| TransferError::Io(e.to_string()))?;
+            if n == 0 {
+                return Err(TransferError::Io("partial file is shorter than expected".into()));
+            }
+            hasher.update(&buf[..n]);
+            left -= n as u64;
+        }
+        file.seek(SeekFrom::Start(written)).map_err(|e| TransferError::Io(e.to_string()))?;
+        Ok(Self {
+            file,
+            hasher,
+            written,
+            expected,
+        })
+    }
+
     pub fn write(&mut self, offset: u64, data: &[u8]) -> Result<(), TransferError> {
         if offset != self.written || self.written + data.len() as u64 > self.expected {
             return Err(TransferError::Io("chunk out of order".into()));
@@ -431,6 +465,22 @@ mod tests {
         assert_eq!(std::fs::read(&dest).unwrap(), b"first");
         assert_eq!(std::fs::read(&placed).unwrap(), b"second");
         assert!(!partial.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_resumed_writer_hashes_the_prefix_and_finishes_the_file() {
+        let dir = std::env::temp_dir().join(format!("nexus-resume-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.bin");
+        let bytes = b"first part, then the rest";
+        std::fs::write(&path, &bytes[..11]).unwrap();
+        let mut writer = ChunkWriter::resume(&path, bytes.len() as u64, 11).unwrap();
+        writer.write(11, &bytes[11..]).unwrap();
+        let hash = writer.finish(&sha256_hex(bytes)).unwrap();
+        assert_eq!(hash, sha256_hex(bytes));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(ChunkWriter::resume(&path, 5, 11).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

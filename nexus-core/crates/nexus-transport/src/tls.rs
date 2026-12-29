@@ -709,20 +709,54 @@ impl TlsTransport {
     }
 
     /// A Direct connection must not fall back to a VPN or another interface.
-    pub async fn connect_bound(&self, local: std::net::Ipv4Addr, addr: SocketAddr) -> Result<(TlsLink, [u8; 32]), TransportError> {
-        let io = |e: std::io::Error| TransportError::Io(e.to_string());
-        let socket = tokio::net::TcpSocket::new_v4().map_err(io)?;
+    pub async fn connect_bound(&self, local: std::net::Ipv4Addr, addr: SocketAddr, network: u64) -> Result<(TlsLink, [u8; 32]), TransportError> {
+        // DHCP can complete before the group owner finishes binding its listener.
+        // Retry only TCP setup, never a TLS or identity failure.
+        let mut retries = [150, 300, 600, 1200, 2000].into_iter();
+        loop {
+            match Self::bound_socket(local, addr, network).await {
+                Ok(stream) => return self.connect_stream(stream).await,
+                Err(err) if matches!(err.kind(), std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::NetworkUnreachable | std::io::ErrorKind::HostUnreachable) => {
+                    let Some(delay) = retries.next() else { return Err(TransportError::Io(err.to_string())) };
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                }
+                Err(err) => return Err(TransportError::Io(err.to_string())),
+            }
+        }
+    }
+
+    async fn bound_socket(local: std::net::Ipv4Addr, addr: SocketAddr, network: u64) -> std::io::Result<TcpStream> {
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        // A WifiNetworkSpecifier reservation can coexist with the default
+        // network, even on the same subnet. Bind each new socket before connect.
+        #[cfg(target_os = "android")]
+        if network != 0 {
+            use std::os::fd::AsRawFd;
+            #[link(name = "android")]
+            unsafe extern "C" {
+                fn android_setsocknetwork(network: u64, fd: i32) -> i32;
+            }
+            // SAFETY: the descriptor is owned by socket throughout this call;
+            // the network is an opaque handle from Android's Network callback.
+            if unsafe { android_setsocknetwork(network, socket.as_raw_fd()) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        debug_assert_eq!(network, 0);
         #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         if !local.is_loopback() {
-            let interface = if_addrs::get_if_addrs().map_err(io)?.into_iter().find(|nic| nic.ip() == local)
-                .ok_or_else(|| TransportError::Io("network interface unavailable".into()))?;
-            pin_to_interface(&socket, &interface.name, interface.index).map_err(io)?;
+            let interface = if_addrs::get_if_addrs()?.into_iter().find(|nic| nic.ip() == local)
+                .ok_or(std::io::ErrorKind::AddrNotAvailable)?;
+            pin_to_interface(&socket, &interface.name, interface.index)?;
         }
-        socket.bind(SocketAddr::new(local.into(), 0)).map_err(io)?;
+        socket.bind(SocketAddr::new(local.into(), 0))?;
         let stream = tokio::time::timeout(Duration::from_secs(3), socket.connect(addr)).await
-            .map_err(|_| TransportError::Timeout)?.map_err(io)?;
+            .map_err(|_| std::io::ErrorKind::TimedOut)??;
         widen(&stream);
-        self.connect_stream(stream).await
+        Ok(stream)
     }
 
     pub async fn connect_stream(&self, stream: TcpStream) -> Result<(TlsLink, [u8; 32]), TransportError> {

@@ -1,7 +1,7 @@
 //! BLE admission for a trusted pair with a Wi-Fi group owner. Each GATT value fits
 //! the minimum ATT payload. Neither the pair key nor the Wi-Fi password goes on air.
 use super::{
-    material_of, session, Command, NexusError, NexusNode, PeerInfo, PoisonError, TlsTransport, Uuid,
+    material_of, session, Command, ConnectionQuality, NexusError, NexusNode, PeerInfo, PoisonError, TlsTransport, Uuid,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use nexus_protocol::random_bytes;
@@ -23,16 +23,116 @@ const READY: u8 = 5;
 const DONE: u8 = 0;
 const ISSUED: u8 = 6;
 const DIRECT_PORT: u16 = 47629;
+const IDLE: Duration = Duration::from_secs(120);
+
+/// Outgoing actions only. Incoming requests still need the platform's consent
+/// and the authenticated exchange. Values are part of the C ABI.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Unavailable = 0,
+    Lan = 1,
+    Apple = 2,
+    Host = 3,
+    Join = 4,
+    JoinWindows = 5,
+    Connected = 6,
+}
+
+fn route(local: &str, remote: &str, trust: &str, lan: bool, nearby: bool) -> Route {
+    use Route::*;
+    if trust == "blocked" {
+        return Unavailable;
+    }
+    if lan {
+        return Lan;
+    }
+    let first_contact = matches!((local, remote), ("windows", "macos") | ("macos", "windows"));
+    if !nearby || !(trust == "trusted" || (trust == "unknown" && first_contact)) {
+        return Unavailable;
+    }
+    match (local, remote) {
+        ("macos" | "ios", "macos" | "ios") => Apple,
+        ("windows", "macos" | "ios" | "linux" | "windows" | "android") => Host,
+        ("android", "android" | "macos" | "ios" | "linux") => Host,
+        ("linux", "macos" | "ios" | "linux") => Host,
+        ("macos" | "ios" | "linux" | "android", "windows") => JoinWindows,
+        ("macos" | "ios" | "linux", "android") | ("macos" | "ios", "linux") => Join,
+        _ => Unavailable,
+    }
+}
+
+/// Both platforms can run either half of the same Wi-Fi handshake. Only the
+/// initiator may delegate hosting. A reverse request must never bounce back.
+fn wifi_role(
+    plan: Route,
+    local: &str,
+    remote: &str,
+    can_host: bool,
+    prefer_join: bool,
+    requested: bool,
+) -> Route {
+    use Route::*;
+    if !matches!(plan, Host | Join) || !matches!(local, "android" | "linux") {
+        return plan;
+    }
+    let reversible = matches!(remote, "android" | "linux");
+    if requested {
+        return if can_host && (plan == Host || reversible) {
+            Host
+        } else {
+            Unavailable
+        };
+    }
+    // A secondary Android client is attractive between two phones. Do not
+    // make a Linux PC leave its network just because Android can join twice.
+    if reversible && (!can_host || (local == remote && prefer_join)) {
+        Join
+    } else if !can_host && plan == Host {
+        Unavailable
+    } else {
+        plan
+    }
+}
 
 pub(super) struct Active {
+    last_used: Instant,
     peer: Uuid,
     local: Ipv4Addr,
+    network: u64,
     remote: Ipv4Addr,
     port: u16,
     tx: mpsc::UnboundedSender<Command>,
 }
 
 type Packet = [u8; 17];
+
+impl super::Inner {
+    // A LAN handshake may have started before Direct became active. Publish under
+    // the same lock order as direct_open_at, so neither end can replace Direct.
+    pub(super) fn publish_link(
+        &self,
+        peer: Uuid,
+        tx: mpsc::UnboundedSender<Command>,
+    ) -> mpsc::UnboundedSender<Command> {
+        let active = self.active_direct.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(link) = active.as_ref().filter(|a| a.peer == peer && !a.tx.is_closed()) {
+            return link.tx.clone();
+        }
+        self.links.lock().unwrap_or_else(PoisonError::into_inner).insert(peer, tx.clone());
+        tx
+    }
+
+    pub(super) fn touch_direct(&self, peer: Uuid) {
+        // Event callbacks may run under session locks. A concurrent poll or
+        // teardown must not block delivery of progress to the application.
+        if let Ok(mut active) = self.active_direct.try_lock() {
+            if let Some(a) = active.as_mut().filter(|a| a.peer == peer) {
+                a.last_used = Instant::now();
+            }
+        }
+    }
+}
 
 pub(super) struct Attempt {
     id: Uuid,
@@ -255,6 +355,167 @@ impl NexusNode {
         })
     }
 
+    /// Re-read discovery on a user action: LAN may have arrived since the UI refresh.
+    pub fn direct_plan(&self, peer: Uuid) -> i32 {
+        self.direct_plan_wifi(peer, true, false, false)
+    }
+
+    pub fn direct_plan_wifi(
+        &self,
+        peer: Uuid,
+        can_host: bool,
+        prefer_join: bool,
+        requested: bool,
+    ) -> i32 {
+        let info = self
+            .discover()
+            .ok()
+            .and_then(|list| list.into_iter().find(|p| p.device_id == peer));
+        self.plan_wifi_from(peer, info.as_ref(), can_host, prefer_join, requested)
+    }
+
+    fn plan_wifi_from(
+        &self,
+        peer: Uuid,
+        info: Option<&PeerInfo>,
+        can_host: bool,
+        prefer_join: bool,
+        requested: bool,
+    ) -> i32 {
+        let local = self.inner.identity.platform.as_str();
+        if let Some(info) = info {
+            if info.lan && !info.host.is_empty() && info.port != 0 {
+                return route(
+                    local,
+                    &info.platform,
+                    &self.trust_label(peer, &info.fingerprint),
+                    true,
+                    info.bluetooth,
+                ) as i32;
+            }
+        }
+        if self.direct_active(peer) {
+            return Route::Connected as i32;
+        }
+        let Some(info) = info else {
+            return Route::Unavailable as i32;
+        };
+        let plan = route(
+            local,
+            &info.platform,
+            &self.trust_label(peer, &info.fingerprint),
+            false,
+            info.bluetooth,
+        );
+        wifi_role(
+            plan,
+            local,
+            &info.platform,
+            can_host,
+            prefer_join,
+            requested,
+        ) as i32
+    }
+
+    /// Route, open connections and measured quality for one device. Never includes Wi-Fi credentials.
+    pub fn quality(&self, peer: Uuid) -> ConnectionQuality {
+        let info = self
+            .discover()
+            .ok()
+            .and_then(|list| list.into_iter().find(|p| p.device_id == peer));
+        let route = self.plan_wifi_from(peer, info.as_ref(), true, false, false);
+        let session = self
+            .inner
+            .links
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&peer)
+            .is_some_and(|tx| !tx.is_closed());
+        let rtt_ms = if session {
+            self.inner
+                .ping_rtt
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&peer)
+                .copied()
+                .unwrap_or(-1)
+        } else {
+            -1
+        };
+        let stats = self
+            .inner
+            .resume_stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&peer)
+            .copied()
+            .unwrap_or_default();
+        ConnectionQuality {
+            route,
+            direct: self.direct_active(peer),
+            lan: info.as_ref().is_some_and(|item| item.lan),
+            bluetooth: info.as_ref().is_some_and(|item| item.bluetooth),
+            online: info.is_some(),
+            session,
+            rtt_ms,
+            resumes: stats.resumes,
+            resume_failures: stats.resume_failures,
+        }
+    }
+
+    /// Connects the session if needed, sends a ping and records the round-trip. Blocks; call off the UI thread.
+    pub fn measure_quality(&self, peer: Uuid) -> Result<ConnectionQuality, NexusError> {
+        let live = self
+            .inner
+            .links
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&peer)
+            .is_some_and(|tx| !tx.is_closed());
+        if !live {
+            self.connect_device(peer)?;
+        }
+        self.ping(peer)?;
+        Ok(self.quality(peer))
+    }
+
+    /// The owner of a temporary Wi-Fi reservation polls this even when the
+    /// device list is hidden. Background presence traffic does not renew it.
+    pub fn direct_poll(&self, peer: Uuid, busy: bool) -> bool {
+        if !self.direct_active(peer) {
+            return false;
+        }
+        let busy = busy
+            || self.media_busy()
+            || self
+                .inner
+                .stream
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
+            || !self
+                .inner
+                .file_wait
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty();
+        let mut active = self
+            .inner
+            .active_direct
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(a) = active.as_mut().filter(|a| a.peer == peer) else {
+            return false;
+        };
+        if busy {
+            a.last_used = Instant::now();
+        } else if a.last_used.elapsed() >= IDLE {
+            let _ = a.tx.send(Command::Close);
+            return false;
+        }
+        true
+    }
+
     pub fn direct_close(&self, peer: Uuid) {
         if let Some(active) = self
             .inner
@@ -278,14 +539,19 @@ impl NexusNode {
             return;
         };
         if let Some(info) = found.iter_mut().find(|info| info.device_id == a.peer) {
-            info.host = a.remote.to_string();
-            info.endpoints = vec![info.host.clone()];
-            info.port = a.port;
-            info.lan = false;
+            // A fresh LAN sighting after the direct network was set up wins for
+            // new actions. Existing direct streams still use the open session.
+            let lan = info.lan && !info.host.is_empty() && info.port != 0;
+            if !lan {
+                info.host = a.remote.to_string();
+                info.endpoints = vec![info.host.clone()];
+                info.port = a.port;
+                info.lan = false;
+            }
         }
     }
 
-    pub(super) fn direct_source(&self, dest: SocketAddr) -> Option<Ipv4Addr> {
+    pub(super) fn direct_source(&self, dest: SocketAddr) -> Option<(Ipv4Addr, u64)> {
         let active = self
             .inner
             .active_direct
@@ -294,7 +560,7 @@ impl NexusNode {
         active
             .as_ref()
             .filter(|a| a.remote == dest.ip() && a.port == dest.port())
-            .map(|a| a.local)
+            .map(|a| (a.local, a.network))
     }
 
     /// Consume the one-shot BLE grant. Only the group owner listens, on the
@@ -305,7 +571,18 @@ impl NexusNode {
         local: Ipv4Addr,
         host: Ipv4Addr,
     ) -> Result<Uuid, NexusError> {
-        self.direct_open_at(id, local, host, DIRECT_PORT)
+        self.direct_open_at(id, local, host, DIRECT_PORT, 0)
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn direct_open_network(
+        &self,
+        id: Uuid,
+        local: Ipv4Addr,
+        host: Ipv4Addr,
+        network: u64,
+    ) -> Result<Uuid, NexusError> {
+        self.direct_open_at(id, local, host, DIRECT_PORT, network)
     }
 
     fn direct_open_at(
@@ -314,6 +591,7 @@ impl NexusNode {
         local: Ipv4Addr,
         host: Ipv4Addr,
         port: u16,
+        network: u64,
     ) -> Result<Uuid, NexusError> {
         // Keep the attempt cancellable during DHCP and the authenticated TCP open.
         // Cancelling the slot drops its sender and wakes the pending listener.
@@ -362,7 +640,7 @@ impl NexusNode {
                     let (link, fp) = tls.accept_stream(socket).await.map_err(io)?;
                     (link, fp, *remote.ip())
                 } else {
-                    let (link, fp) = tls.connect_bound(local, addr).await.map_err(io)?;
+                    let (link, fp) = tls.connect_bound(local, addr, network).await.map_err(io)?;
                     (link, fp, host)
                 };
                 let verified = session::direct_handshake(
@@ -415,13 +693,20 @@ impl NexusNode {
                 }
                 links.insert(peer, tx.clone());
                 *active = Some(Active {
+                    last_used: Instant::now(),
                     peer,
                     local,
+                    network,
                     remote,
                     port,
                     tx: tx.clone(),
                 });
             }
+            inner
+                .ping_rtt
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&peer);
             tokio::spawn(async move {
                 session::run_direct(link, shared, verified, rx, move || {
                     let mut active = inner
@@ -433,6 +718,13 @@ impl NexusNode {
                         links.remove(&peer);
                     }
                     active.take_if(|a| a.peer == peer);
+                    drop(links);
+                    drop(active);
+                    inner
+                        .ping_rtt
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&peer);
                 })
                 .await;
             });
@@ -518,6 +810,65 @@ mod tests {
                 let _ = IdentityStore::forget(dir);
                 let _ = std::fs::remove_dir_all(dir);
             }
+        }
+    }
+
+    #[test]
+    fn direct_policy_prefers_lan_and_only_pairs_supported_platforms() {
+        use Route::*;
+        for local in ["macos", "ios", "windows", "linux", "android"] {
+            for remote in ["macos", "ios", "windows", "linux", "android"] {
+                let plan = |trust, lan, nearby| route(local, remote, trust, lan, nearby);
+                assert_eq!(plan("trusted", true, true), Lan);
+                assert_eq!(plan("blocked", true, true), Unavailable);
+                assert_eq!(plan("trusted", false, false), Unavailable);
+                assert_eq!(
+                    plan("unknown", false, true) != Unavailable,
+                    matches!((local, remote), ("windows", "macos") | ("macos", "windows"))
+                );
+                let reverse = route(remote, local, "trusted", false, true);
+                match plan("trusted", false, true) {
+                    Apple => assert_eq!(reverse, Apple),
+                    Join | JoinWindows => assert_eq!(reverse, Host),
+                    Host if local == remote => assert_eq!(reverse, Host),
+                    Host => assert!(matches!(reverse, Join | JoinWindows)),
+                    _ => panic!("{local} to {remote}"),
+                }
+            }
+        }
+        assert_eq!(route("macos", "web", "trusted", false, true), Unavailable);
+    }
+
+    #[test]
+    fn reverse_host_requests_are_bounded_and_preserve_admission() {
+        use Route::*;
+        for local in ["android", "linux"] {
+            for remote in ["android", "linux"] {
+                let plan = route(local, remote, "trusted", false, true);
+                let other = route(remote, local, "trusted", false, true);
+                assert_eq!(wifi_role(plan, local, remote, false, false, false), Join);
+                assert_eq!(
+                    wifi_role(plan, local, remote, true, true, false),
+                    if local == remote { Join } else { plan }
+                );
+                assert_eq!(wifi_role(other, remote, local, true, true, true), Host);
+                assert_eq!(
+                    wifi_role(other, remote, local, false, true, true),
+                    Unavailable
+                );
+                for fixed in [Unavailable, Lan, Connected] {
+                    assert_eq!(wifi_role(fixed, local, remote, true, true, true), fixed);
+                }
+            }
+            assert_eq!(
+                wifi_role(Host, local, "ios", false, true, false),
+                Unavailable
+            );
+            assert_eq!(wifi_role(Host, local, "macos", true, true, false), Host);
+            assert_eq!(
+                wifi_role(JoinWindows, local, "windows", false, true, false),
+                JoinWindows
+            );
         }
     }
 
@@ -734,8 +1085,9 @@ mod tests {
                 if ids[i].is_some() {
                     continue;
                 }
-                let mut output = [0; 119];
+                let mut output = [0; 19];
                 let (n, done) = node.direct_pair_io(id, &pending, &mut output).unwrap();
+                assert!(n <= 19);
                 ids[i] = done;
                 pending = output[..n].to_vec();
                 for event in node.events() {
@@ -773,7 +1125,7 @@ mod tests {
         let ip = Ipv4Addr::LOCALHOST;
         let start = Instant::now();
         std::thread::scope(|scope| {
-            let listener = scope.spawn(|| pair.host.direct_open_at(h, ip, ip, 0));
+            let listener = scope.spawn(|| pair.host.direct_open_at(h, ip, ip, 0, 0));
             while !pair
                 .host
                 .inner
@@ -805,6 +1157,80 @@ mod tests {
     #[test]
     fn saved_network_carries_authenticated_traffic_after_settings() {
         verify_transfer(true);
+    }
+
+    #[test]
+    fn a_lan_route_takes_new_transfers_while_the_direct_link_stays_open() {
+        use crate::{Capability, SightSource};
+        let pair = Pair::new();
+        let (h, c, proof) = pair.challenge();
+        let answer = pair.client.direct_step(c, &proof).unwrap();
+        let ready = pair.host.direct_step(h, &answer).unwrap();
+        pair.client.direct_step(c, &ready).unwrap();
+        for (node, id) in [(&pair.host, h), (&pair.client, c)] {
+            node.direct_credentials(id).unwrap();
+            node.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard]);
+            node.start().unwrap();
+        }
+        let ip = Ipv4Addr::LOCALHOST;
+        let port = std::net::TcpListener::bind((ip, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        std::thread::scope(|s| {
+            let accept = s.spawn(|| pair.host.direct_open_at(h, ip, ip, port, 0));
+            std::thread::sleep(Duration::from_millis(50));
+            pair.client.direct_open_at(c, ip, ip, port, 0).unwrap();
+            accept.join().unwrap().unwrap();
+        });
+
+        let peer = pair.client.identity();
+        let lan_port = pair.client.listening_port();
+        assert_ne!(lan_port, 0);
+        pair.host.note_observed(
+            peer.device_id,
+            &peer.device_name,
+            &peer.platform,
+            &peer.public_key_fingerprint,
+            "127.0.0.1",
+            lan_port,
+            SightSource::Lan,
+        );
+        assert!(pair.host.direct_active(peer.device_id));
+        let found = pair.host.discover().unwrap();
+        let listed = found
+            .iter()
+            .find(|item| item.device_id == peer.device_id)
+            .expect("device is still listed");
+        assert!(listed.lan && listed.host == "127.0.0.1" && listed.port == lan_port);
+        assert_eq!(pair.host.direct_plan(peer.device_id), Route::Lan as i32);
+
+        let file = pair.host.inner.config.data_dir.join("lan-after-direct.txt");
+        std::fs::write(&file, b"new transfer goes over LAN").unwrap();
+        pair.host.send_file(peer.device_id, &file).unwrap();
+        assert_eq!(
+            std::fs::read(pair.client.inner.config.save_dir.join("lan-after-direct.txt")).unwrap(),
+            b"new transfer goes over LAN"
+        );
+        assert!(
+            pair.host.direct_active(peer.device_id),
+            "the existing direct session stays open"
+        );
+        pair.host.ping(peer.device_id).unwrap();
+        let sender = pair.host.identity().device_id;
+        assert!(pair.client.direct_active(sender), "a received file must not replace Direct");
+        pair.client.ping(sender).unwrap();
+        // Simulate a background LAN connection racing with the Direct handshake.
+        pair.host.connect("127.0.0.1", lan_port).unwrap();
+        assert!(pair.host.direct_active(peer.device_id));
+        pair.host.ping(peer.device_id).unwrap();
+        pair.client.ping(sender).unwrap();
+        let quality = pair.host.quality(peer.device_id);
+        assert!(quality.direct && quality.lan && quality.session && quality.online);
+        assert_eq!(quality.route, Route::Lan as i32);
+        assert!(quality.rtt_ms >= 0);
+        assert_eq!((quality.resumes, quality.resume_failures), (0, 0));
     }
 
     fn verify_transfer(saved: bool) {
@@ -842,9 +1268,17 @@ mod tests {
             .unwrap()
             .port();
         std::thread::scope(|s| {
-            let accept = s.spawn(|| pair.host.direct_open_at(h, ip, ip, port));
-            std::thread::sleep(Duration::from_millis(80));
-            pair.client.direct_open_at(c, ip, ip, port).unwrap();
+            let accept = s.spawn(|| {
+                // In saved mode the phone may already have an address before the listener binds.
+                if saved {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                pair.host.direct_open_at(h, ip, ip, port, 0)
+            });
+            if !saved {
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            pair.client.direct_open_at(c, ip, ip, port, 0).unwrap();
             accept.join().unwrap().unwrap();
         });
         for (a, b) in [(&pair.host, &pair.client), (&pair.client, &pair.host)] {
@@ -852,6 +1286,10 @@ mod tests {
             assert!(a.direct_active(peer));
             assert_eq!(a.connect_device(peer).unwrap(), peer);
             a.ping(peer).unwrap();
+            let quality = a.quality(peer);
+            assert!(quality.direct && quality.session && quality.online && !quality.lan);
+            assert_eq!(quality.route, Route::Connected as i32);
+            assert!(quality.rtt_ms >= 0);
             let found = a.discover().unwrap();
             assert!(found
                 .iter()
@@ -882,7 +1320,26 @@ mod tests {
             })
             .unwrap();
         }
-        pair.host.direct_close(pair.client.identity().device_id);
+        let peer = pair.client.identity().device_id;
+        assert_eq!(pair.host.direct_plan(peer), Route::Connected as i32);
+        let age = || {
+            pair.host
+                .inner
+                .active_direct
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .last_used -= IDLE;
+        };
+        age();
+        pair.host.send_clipboard(peer, "last activity").unwrap();
+        assert!(pair.host.direct_poll(peer, false));
+        age();
+        assert!(pair.host.direct_poll(peer, true));
+        assert!(pair.host.direct_poll(peer, false));
+        age();
+        assert!(!pair.host.direct_poll(peer, false));
         for (node, peer) in [
             (&pair.host, pair.client.identity().device_id),
             (&pair.client, pair.host.identity().device_id),

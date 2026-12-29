@@ -77,6 +77,7 @@ pub struct LocalNetworkDiscovery {
     probe: Option<UdpSocket>,
     lan_probe: Vec<PinnedProbe>,
     probed_at: Option<Instant>,
+    mesh_candidates: Vec<Ipv4Addr>,
     /// Peers learned from a direct probe. An mDNS removal must not forget them:
     /// an exit node drops multicast while the Tailscale address still answers.
     fresh_probe: BTreeMap<Uuid, Instant>,
@@ -146,6 +147,7 @@ impl LocalNetworkDiscovery {
             probe: None,
             lan_probe: Vec::new(),
             probed_at: None,
+            mesh_candidates: Vec::new(),
             fresh_probe: BTreeMap::new(),
             tailscale: Arc::new(Mutex::new(Vec::new())),
             tailscale_busy: Arc::new(AtomicBool::new(false)),
@@ -262,6 +264,12 @@ impl LocalNetworkDiscovery {
         self.exchange_probe();
     }
 
+    /// When this peer last answered a probe (or was resolved by mDNS). The device list uses this
+    /// time instead of the poll time, so a cached entry does not stay on LAN after the peer is gone.
+    pub fn last_heard(&self, id: &Uuid) -> Option<Instant> {
+        self.fresh_probe.get(id).copied()
+    }
+
     fn exchange_probe(&mut self) {
         let mut incoming = Vec::new();
         let mut dead = self.probe.is_none();
@@ -303,8 +311,15 @@ impl LocalNetworkDiscovery {
         }
     }
 
+    /// BLE can suggest a mesh address even when the OS hides the local VPN interface.
+    /// Only incoming network traffic can add a peer to `seen` or refresh `fresh_probe`.
+    pub fn set_mesh_candidates(&mut self, addresses: impl Iterator<Item = Ipv4Addr>) {
+        self.mesh_candidates.clear();
+        self.mesh_candidates.extend(addresses.filter(|ip| overlay_id(*ip).is_some()).take(64));
+    }
+
     fn known_addresses(&self) -> Vec<Ipv4Addr> {
-        let mut ips = Vec::new();
+        let mut ips = self.mesh_candidates.clone();
         for peer in self.seen.values() {
             if let Ok(ip) = peer.host.parse::<Ipv4Addr>() {
                 ips.push(ip);
@@ -618,7 +633,7 @@ fn peer_from_info(info: &mdns_sd::ResolvedService) -> Option<DiscoveredPeer> {
     })
 }
 
-/// A mesh address this device can actually reach: one on a mesh this device is on, or a Tailscale address.
+/// A mesh address worth probing: one on a mesh this device is on, or a Tailscale address.
 /// Tailscale on a phone hides its own interface, so the phone cannot see that it is on the mesh. Hamachi,
 /// Radmin VPN, and the others have no such phone client: an address of theirs on a device that is not on
 /// that mesh is not a route, and a phone away from home used to show the PC as on the LAN through it.
@@ -1547,6 +1562,23 @@ mod tests {
         let tailscale: IpAddr = "100.70.0.13".parse().unwrap();
         let ranked = rank_with([mac_lan, tailscale], &phone);
         assert_eq!(ranked, vec!["100.70.0.13".to_string(), "192.168.1.140".to_string()]);
+    }
+
+    #[test]
+    fn a_mesh_candidate_is_only_a_probe_target_until_network_contact() {
+        let mut discovery = LocalNetworkDiscovery::new();
+        let id = Uuid::new_v4();
+        let ip = Ipv4Addr::new(100, 70, 0, 11);
+        discovery.set_mesh_candidates([ip, Ipv4Addr::new(192, 168, 1, 2)].into_iter());
+        assert_eq!(discovery.known_addresses(), vec![ip]);
+        assert!(discovery.seen.is_empty() && discovery.last_heard(&id).is_none());
+        discovery.set_mesh_candidates(std::iter::empty());
+        assert!(discovery.known_addresses().is_empty());
+        discovery.set_mesh_candidates(std::iter::once(ip));
+        let reply = encode_probe_reply(id, 54321, "Mac", "macos", "", "", &ip.to_string());
+        discovery.handle_probe(&reply, SocketAddr::from((ip, OVERLAY_PORT)));
+        assert!(discovery.last_heard(&id).is_some());
+        assert_eq!(discovery.seen[&id].port, 54321);
     }
 
     #[test]

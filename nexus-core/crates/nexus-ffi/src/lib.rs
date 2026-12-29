@@ -2077,6 +2077,38 @@ mod tests {
         assert_eq!(std::mem::offset_of!(NexusPeer, fingerprint), 48);
         assert_eq!(std::mem::offset_of!(NexusPeer, bluetooth), 72);
         assert_eq!(std::mem::offset_of!(NexusPeer, lan), 76);
+        assert_eq!(std::mem::size_of::<direct::NexusQuality>(), 36);
+        assert_eq!(std::mem::offset_of!(direct::NexusQuality, rtt_ms), 24);
+        assert_eq!(std::mem::offset_of!(direct::NexusQuality, resume_failures), 32);
+    }
+
+    #[test]
+    fn quality_snapshot_crosses_the_c_abi() {
+        unsafe {
+            let (dir_a, a) = temp("ffi-quality-a");
+            let (dir_b, b) = temp("ffi-quality-b");
+            let mut port = 0u16;
+            assert_eq!(nexus_core_start(b, &mut port).status, NEXUS_OK);
+            let mut id = NexusUuid { bytes: [0; 16] };
+            let host = CString::new("127.0.0.1").unwrap();
+            assert_eq!(nexus_connect(a, host.as_ptr(), port, &mut id).status, NEXUS_OK);
+            let mut quality = direct::NexusQuality::default();
+            assert_eq!(direct::nexus_quality(a, &id, &mut quality).status, NEXUS_OK);
+            assert_eq!(quality.session, 1);
+            assert_eq!(quality.rtt_ms, -1);
+            assert_eq!(quality.resumes, 0);
+            assert_eq!(direct::nexus_quality_measure(a, &id, &mut quality).status, NEXUS_OK);
+            assert_eq!(quality.session, 1);
+            assert!(quality.rtt_ms >= 0, "rtt {}", quality.rtt_ms);
+            let bad = direct::nexus_quality(a, ptr::null(), &mut quality);
+            assert_eq!(bad.status, NEXUS_INVALID_ARGUMENT);
+            nexus_string_free(bad.message);
+            nexus_core_stop(b);
+            finish(a);
+            finish(b);
+            let _ = std::fs::remove_dir_all(dir_a);
+            let _ = std::fs::remove_dir_all(dir_b);
+        }
     }
 
     /// Destroys a test core and takes its device key out of the keychain.

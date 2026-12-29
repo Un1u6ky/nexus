@@ -145,6 +145,9 @@ pub struct FileTransferRequestBody {
     /// Older peers leave the field out and older receivers ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drag_id: Option<Uuid>,
+    /// The sender can continue a single file after a connection loss.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -403,6 +406,9 @@ impl MediaAssembler {
 pub struct FileTransferCompleteBody {
     pub transfer_id: Uuid,
     pub sha256: String,
+    /// On an accept of a resumable transfer: bytes already held for each file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resume_offsets: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -585,9 +591,15 @@ mod tests {
         assert_eq!(body.drag_id, None);
         let plain = serde_json::to_string(&body).unwrap();
         assert!(!plain.contains("dragId"));
-        let drag = FileTransferRequestBody { drag_id: Some(Uuid::nil()), ..body };
+        assert!(!body.resume);
+        let drag = FileTransferRequestBody { drag_id: Some(Uuid::nil()), resume: true, ..body };
         let back: FileTransferRequestBody = serde_json::from_str(&serde_json::to_string(&drag).unwrap()).unwrap();
         assert_eq!(back, drag);
+        let old_accept: FileTransferCompleteBody = serde_json::from_str(r#"{"transferId":"00000000-0000-0000-0000-000000000000","sha256":""}"#).unwrap();
+        assert!(old_accept.resume_offsets.is_empty());
+        let resumed = FileTransferCompleteBody { resume_offsets: vec![4096], ..old_accept };
+        let back: FileTransferCompleteBody = serde_json::from_str(&serde_json::to_string(&resumed).unwrap()).unwrap();
+        assert_eq!(back, resumed);
     }
 
     #[test]

@@ -114,6 +114,20 @@ typedef struct NexusPeerList {
     size_t count;
 } NexusPeerList;
 
+/* Route and measured quality for one device. route uses the nexus_direct_plan codes.
+   rtt_ms is -1 until a ping over an open session succeeds and while no session is open. */
+typedef struct NexusQuality {
+    int32_t route;
+    int32_t direct;
+    int32_t lan;
+    int32_t bluetooth;
+    int32_t online;
+    int32_t session;
+    int32_t rtt_ms;
+    int32_t resumes;
+    int32_t resume_failures;
+} NexusQuality;
+
 NexusCore *nexus_core_create(
     const char *data_dir,
     const char *device_name,
@@ -176,7 +190,12 @@ NexusResult nexus_reply_device_status(NexusCore *core, const NexusUuid *peer, co
 NexusResult nexus_send_clipboard_image(NexusCore *core, const NexusUuid *peer, const uint8_t *bytes, size_t len);
 NexusResult nexus_set_capabilities(NexusCore *core, const char *names);
 void nexus_cancel(NexusCore *core);
+/* Sends a ping over the open session and records its round-trip for nexus_quality. */
 NexusResult nexus_ping(NexusCore *core, const NexusUuid *peer);
+/* Reads route and measured quality without blocking. */
+NexusResult nexus_quality(NexusCore *core, const NexusUuid *peer, NexusQuality *out_quality);
+/* Connects the session if needed, pings, and returns the updated quality. Blocks; call off the UI thread. */
+NexusResult nexus_quality_measure(NexusCore *core, const NexusUuid *peer, NexusQuality *out_quality);
 NexusResult nexus_decide_pairing(NexusCore *core, const NexusUuid *device, int accept);
 NexusResult nexus_identity_text(NexusCore *core, char **out_text);
 NexusResult nexus_capabilities(NexusCore *core, NexusStringList *out_list);
@@ -208,7 +227,15 @@ NexusResult nexus_direct_credentials(NexusCore *core, const NexusUuid *attempt, 
    Open blocks on a worker thread. IPv4 addresses are in network byte order. */
 NexusResult nexus_direct_pair_begin(NexusCore *core, const NexusUuid *seen, int32_t outgoing, NexusUuid *attempt);
 NexusResult nexus_direct_pair_io(NexusCore *core, const NexusUuid *attempt, const uint8_t *input, size_t len, uint8_t output[128], size_t *count, NexusUuid *out_peer);
+/* As nexus_direct_pair_io, with an explicit output buffer capacity (1..512); writes at most output_len bytes. */
+NexusResult nexus_direct_pair_io_limited(NexusCore *core, const NexusUuid *attempt, const uint8_t *input, size_t len, uint8_t *output, size_t output_len, size_t *count, NexusUuid *out_peer);
 NexusResult nexus_direct_open(NexusCore *core, const NexusUuid *attempt, const uint8_t local[4], const uint8_t host[4], NexusUuid *peer);
+/* Outgoing: 0 unavailable, 1 LAN, 2 Apple P2P, 3 host, 4 join, 5 join Windows, 6 already connected. */
+int32_t nexus_direct_plan(NexusCore *core, const NexusUuid *peer);
+/* Android/Linux: requested is true only when answering a peer's request to host. */
+int32_t nexus_direct_plan_wifi(NexusCore *core, const NexusUuid *peer, int32_t can_host, int32_t prefer_join, int32_t requested);
+/* Poll temporary Wi-Fi with local activity. Release the reservation on zero. */
+int32_t nexus_direct_poll(NexusCore *core, const NexusUuid *peer, int32_t busy);
 int32_t nexus_direct_active(NexusCore *core, const NexusUuid *peer);
 void nexus_direct_close(NexusCore *core, const NexusUuid *peer);
 void nexus_direct_cancel(NexusCore *core, const NexusUuid *attempt);

@@ -54,6 +54,22 @@ impl NodeConfig {
     }
 }
 
+/// Route and measured quality for one device. `route` uses the direct route codes
+/// (0 unavailable, 1 LAN, 2 Apple P2P, 3 host, 4 join, 5 join Windows, 6 connected).
+/// `rtt_ms` is -1 until a ping over an open session succeeds and while no session is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectionQuality {
+    pub route: i32,
+    pub direct: bool,
+    pub lan: bool,
+    pub bluetooth: bool,
+    pub online: bool,
+    pub session: bool,
+    pub rtt_ms: i32,
+    pub resumes: u32,
+    pub resume_failures: u32,
+}
+
 #[derive(Debug, Clone)]
 pub struct PeerInfo {
     pub device_id: Uuid,
@@ -147,6 +163,9 @@ struct Inner {
     history: Mutex<History>,
     hook: Mutex<Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>>,
     links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
+    resume_wait: Arc<Mutex<HashMap<Uuid, session::ResumeWait>>>,
+    resume_stats: Arc<Mutex<HashMap<Uuid, session::ResumeStats>>>,
+    ping_rtt: Arc<Mutex<HashMap<Uuid, i32>>>,
     peers: Arc<Mutex<HashMap<Uuid, PeerInfo>>>,
     pairing_wait: session::PairingWaits,
     pair_refused: Arc<Mutex<HashMap<Uuid, (String, Instant)>>>,
@@ -311,6 +330,14 @@ impl Inner {
     }
 
     fn emit(self: &Arc<Self>, event: NexusEvent) {
+        // A short transfer can start and finish between two UI activity polls.
+        match &event {
+            NexusEvent::TransferRequested { device_id, .. }
+            | NexusEvent::TransferProgress { device_id, .. }
+            | NexusEvent::ClipboardReceived { device_id, .. }
+            | NexusEvent::ClipboardImageReceived { device_id, .. } => self.touch_direct(*device_id),
+            _ => {}
+        }
         if self.config.keep_history {
             self.history.lock().unwrap_or_else(PoisonError::into_inner).push(event.clone());
         }
@@ -374,6 +401,10 @@ impl Inner {
                 let inner = Arc::clone(self);
                 Arc::new(move || inner.presence_ids())
             },
+            publish_link: {
+                let inner = Arc::clone(self);
+                Arc::new(move |peer, tx| inner.publish_link(peer, tx))
+            },
             pairing_wait: Arc::clone(&self.pairing_wait),
             presence_key: Arc::clone(&self.presence_key),
             pair_refused: Arc::clone(&self.pair_refused),
@@ -387,6 +418,9 @@ impl Inner {
             break_link: Arc::clone(&self.break_link),
             advertised: Arc::clone(&self.advertised),
             links: Arc::clone(&self.links),
+            resume_wait: Arc::clone(&self.resume_wait),
+            resume_stats: Arc::clone(&self.resume_stats),
+            ping_rtt: Arc::clone(&self.ping_rtt),
             clipboard_images: Arc::new(Mutex::new(HashMap::new())),
             clipboard_texts: Arc::new(Mutex::new(HashMap::new())),
             media: Arc::clone(&self.media),
@@ -448,6 +482,9 @@ impl NexusNode {
                 history: Mutex::new(History::default()),
                 hook: Mutex::new(None),
                 links: Arc::new(Mutex::new(HashMap::new())),
+                resume_wait: Arc::new(Mutex::new(HashMap::new())),
+                resume_stats: Arc::new(Mutex::new(HashMap::new())),
+                ping_rtt: Arc::new(Mutex::new(HashMap::new())),
                 peers: Arc::new(Mutex::new(HashMap::new())),
                 pairing_wait: Arc::new(Mutex::new(HashMap::new())),
                 pair_refused: Arc::new(Mutex::new(HashMap::new())),
@@ -574,9 +611,17 @@ impl NexusNode {
                     every.tick().await;
                     let id = inner.presence_id().to_string();
                     let pending = inner.trust.lock().unwrap_or_else(PoisonError::into_inner).has_pending_revocations();
+                    let candidates: Vec<_> = inner.nearby.lock().unwrap_or_else(PoisonError::into_inner)
+                        .values()
+                        .filter_map(|record| record.bluetooth.as_ref())
+                        .filter(|obs| obs.seen.elapsed() < BLUETOOTH_FRESH)
+                        .flat_map(|obs| obs.hosts.iter().filter_map(|host| host.parse().ok()))
+                        .take(64)
+                        .collect();
                     let peers = {
                         let mut discovery = inner.discovery.lock().unwrap_or_else(PoisonError::into_inner);
                         let Some(discovery) = discovery.as_mut() else { continue };
+                        discovery.set_mesh_candidates(candidates.into_iter());
                         let _ = discovery.reannounce(&id);
                         if pending {
                             discovery.poll().unwrap_or_default()
@@ -699,9 +744,12 @@ impl NexusNode {
     }
 
     /// `source` says which radio produced this report. A Bluetooth report does not
-    /// write a LAN address. A mesh address in it is kept when this device can reach it:
-    /// that is the Tailscale address an exit node would otherwise hide.
+    /// write a LAN address. A mesh address in it is only a target for presence probes.
     pub fn note_observed(&self, id: Uuid, name: &str, platform: &str, fingerprint: &str, hosts: &str, port: u16, source: SightSource) {
+        self.note_observed_at(id, name, platform, fingerprint, hosts, port, source, Instant::now());
+    }
+
+    fn note_observed_at(&self, id: Uuid, name: &str, platform: &str, fingerprint: &str, hosts: &str, port: u16, source: SightSource, seen: Instant) {
         let id = self.inner.resolve_presence(id);
         if id == self.inner.identity.device_id {
             return;
@@ -714,24 +762,34 @@ impl NexusNode {
             .filter(|host| source == SightSource::Lan || nexus_discovery::reachable_mesh_host_from(host, &mine))
             .map(str::to_string)
             .collect();
+        let mut nearby = self.inner.nearby.lock().unwrap_or_else(PoisonError::into_inner);
+        let record = nearby.entry(id).or_default();
+        // A short advertisement only inherits display data, never a fingerprint or route.
+        let mut previous = record.bluetooth.iter().chain(record.lan.iter());
+        let name = if name.is_empty() && source == SightSource::Bluetooth {
+            previous.clone().find(|o| !o.name.is_empty()).map_or(name, |o| o.name.as_str())
+        } else { name };
+        let platform = if platform.is_empty() && source == SightSource::Bluetooth {
+            previous.find(|o| !o.platform.is_empty()).map_or(platform, |o| o.platform.as_str())
+        } else { platform };
         let observation = Observation {
             name: name.to_string(),
             platform: platform.to_string(),
             fingerprint: fingerprint.to_string(),
-            seen: Instant::now(),
+            seen,
             hosts: reported.clone(),
             port: if source == SightSource::Lan || !reported.is_empty() { port } else { 0 },
             announced_hosts: hosts.split(',').map(str::trim).filter(|host| !host.is_empty()).map(str::to_string).collect(),
         };
-        let mut nearby = self.inner.nearby.lock().unwrap_or_else(PoisonError::into_inner);
-        let record = nearby.entry(id).or_default();
         match source {
             SightSource::Lan => record.lan = Some(observation),
             SightSource::Bluetooth => record.bluetooth = Some(observation),
         }
         prune_nearby(&mut nearby, Instant::now());
         drop(nearby);
-        self.inner.retry_revocation(self.runtime.handle(), id, &reported, port);
+        if source == SightSource::Lan {
+            self.inner.retry_revocation(self.runtime.handle(), id, &reported, port);
+        }
     }
 
     pub fn cancel_transfer(&self, id: Uuid) {
@@ -753,7 +811,6 @@ impl NexusNode {
     }
 
     fn send_paths(&self, peer: Uuid, paths: Vec<PathBuf>, drag: Option<Uuid>) -> Result<String, NexusError> {
-        if self.direct_active(peer) { return self.send_on_link(peer, paths, drag); }
         let Some((hosts, port)) = self.lan_endpoints(peer) else {
             return self.send_on_link(peer, paths, drag);
         };
@@ -781,6 +838,11 @@ impl NexusNode {
                 hosts.extend(item.endpoints.into_iter().filter(|host| !host.is_empty() && *host != item.host));
                 return Some((hosts, item.port));
             }
+        }
+        // While a direct link is open, only a fresh LAN discovery moves new
+        // file transfers to the LAN; an old remembered address would delay or fail them.
+        if self.direct_active(peer) {
+            return None;
         }
         // The list only keeps a device for a few seconds. A file dropped on a
         // row that was just online still has an address to try.
@@ -810,7 +872,7 @@ impl NexusNode {
         self.runtime.block_on(async move {
             let transport = TlsTransport::new(material);
             let (link, fp) = transport.connect(addr).await.map_err(|e| (true, NexusError::Io(e.to_string())))?;
-            session::transfer_session(link, fp, inner.shared(), host, port, paths, drag, Some(peer))
+            session::transfer_session(link, fp, inner.shared(), host, port, addr, paths, drag, Some(peer))
                 .await
                 .map_err(|err| (session::is_other_device(&err), err))
         })
@@ -841,6 +903,7 @@ impl NexusNode {
         if text.is_empty() || text.len() > session::MAX_CLIPBOARD_TEXT {
             return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
         }
+        self.inner.touch_direct(peer);
         let tx = self
             .inner
             .links
@@ -864,6 +927,7 @@ impl NexusNode {
         if bytes.is_empty() || bytes.len() > session::MAX_CLIPBOARD_IMAGE {
             return Err(NexusError::InvalidArgument("clipboard photo is empty or too large".into()));
         }
+        self.inner.touch_direct(peer);
         let tx = self
             .inner
             .links
@@ -893,8 +957,18 @@ impl NexusNode {
             .cloned()
             .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
         let (ack_tx, ack_rx) = oneshot::channel();
+        let started = std::time::Instant::now();
         tx.send(Command::Ping { ack: ack_tx }).map_err(|_| NexusError::Io("session closed".into()))?;
-        self.runtime.block_on(ack_rx).map_err(|_| NexusError::Io("session closed".into()))?
+        self.runtime
+            .block_on(ack_rx)
+            .map_err(|_| NexusError::Io("session closed".into()))??;
+        let rtt_ms = started.elapsed().as_millis().min(i32::MAX as u128) as i32;
+        self.inner
+            .ping_rtt
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(peer, rtt_ms);
+        Ok(())
     }
 
     pub fn request_device_status(&self, peer: Uuid) -> Result<(), NexusError> {
@@ -1012,7 +1086,10 @@ impl NexusNode {
                         };
                         let (ack_tx, ack_rx) = oneshot::channel();
                         if tx.send(Command::SendFeature { json: json.clone(), ack: ack_tx }).is_err() {
-                            inner.links.lock().unwrap_or_else(PoisonError::into_inner).remove(&peer);
+                            let mut links = inner.links.lock().unwrap_or_else(PoisonError::into_inner);
+                            if links.get(&peer).is_some_and(|current| current.same_channel(&tx)) {
+                                links.remove(&peer);
+                            }
                             continue;
                         }
                         ack_rx
@@ -1389,7 +1466,12 @@ impl NexusNode {
                 max_height,
                 max_fps,
             };
-            let connected = tokio::time::timeout(Duration::from_secs(5), async { match source { Some(local) => transport.connect_bound(local, addr).await, None => transport.connect(addr).await } }).await;
+            let connected = tokio::time::timeout(Duration::from_secs(5), async {
+                match source {
+                    Some((local, network)) => transport.connect_bound(local, addr, network).await,
+                    None => transport.connect(addr).await,
+                }
+            }).await;
             match connected {
                 Ok(Ok((link, fp))) => {
                     session::media_client_session(link, fp, shared, host, port, open, generation).await;
@@ -1464,7 +1546,12 @@ impl NexusNode {
         let host = host.to_string();
         self.runtime.spawn(async move {
             let transport = TlsTransport::new(material);
-            match tokio::time::timeout(Duration::from_secs(5), async { match source { Some(local) => transport.connect_bound(local, addr).await, None => transport.connect(addr).await } }).await {
+            match tokio::time::timeout(Duration::from_secs(5), async {
+                match source {
+                    Some((local, network)) => transport.connect_bound(local, addr, network).await,
+                    None => transport.connect(addr).await,
+                }
+            }).await {
                 Ok(Ok((link, fp))) => session::stream_client_session(link, fp, shared, host, port, open, generation, tx, rx, backlog).await,
                 failed => {
                     let mut slot = shared.stream.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1597,7 +1684,12 @@ impl NexusNode {
         let mut found = self.peers();
         if let Some(discovery) = self.inner.discovery.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
             let peers = discovery.poll().map_err(|e| NexusError::Io(e.to_string()))?;
+            let polled = Instant::now();
             for mut peer in peers {
+                let heard = discovery.last_heard(&peer.device_id).unwrap_or(polled);
+                if polled.saturating_duration_since(heard) >= LAN_FRESH {
+                    continue;
+                }
                 peer.device_id = self.inner.resolve_presence(peer.device_id);
                 if peer.device_id == myself {
                     continue;
@@ -1606,7 +1698,7 @@ impl NexusNode {
                     continue;
                 }
                 let hosts = if peer.endpoints.is_empty() { peer.host.clone() } else { peer.endpoints.join(",") };
-                self.note_observed(peer.device_id, &peer.name, &peer.platform, &peer.fingerprint, &hosts, peer.port, SightSource::Lan);
+                self.note_observed_at(peer.device_id, &peer.name, &peer.platform, &peer.fingerprint, &hosts, peer.port, SightSource::Lan, heard);
                 if let Some(existing) = found.iter_mut().find(|item| item.device_id == peer.device_id) {
                     existing.lan = true;
                     existing.host = peer.host;
@@ -1819,8 +1911,7 @@ async fn open_command_link(
     let shared = inner.shared();
     tokio::spawn(session::client_session(link, fp, shared, cmd_rx, host.to_string(), port, expect, ready_tx));
     let id = ready_rx.await.map_err(|_| NexusError::Io("session ended".into()))??;
-    inner.links.lock().unwrap_or_else(PoisonError::into_inner).insert(id, cmd_tx.clone());
-    Ok((id, cmd_tx))
+    Ok((id, inner.publish_link(id, cmd_tx)))
 }
 
 fn parse_socket(host: &str, port: u16) -> Result<SocketAddr, NexusError> {
@@ -1910,16 +2001,8 @@ fn observed_peer(id: Uuid, record: &NearbyRecord, now: Instant) -> Option<(Uuid,
             .cloned()
             .unwrap_or_default()
     };
-    let mut hosts = lan.map(|obs| obs.hosts.clone()).unwrap_or_default();
-    if let Some(radio) = radio {
-        for host in &radio.hosts {
-            if !hosts.iter().any(|have| have == host) {
-                hosts.push(host.clone());
-            }
-        }
-    }
-    let port = lan.map(|obs| obs.port).filter(|port| *port != 0).unwrap_or_else(|| radio.map(|obs| obs.port).unwrap_or(0));
-    let reachable = lan.is_some() || radio.is_some_and(|obs| !obs.hosts.is_empty() && obs.port != 0);
+    let hosts = lan.map(|obs| obs.hosts.clone()).unwrap_or_default();
+    let port = lan.map_or(0, |obs| obs.port);
     Some((
         id,
         text(|obs| &obs.name),
@@ -1927,7 +2010,7 @@ fn observed_peer(id: Uuid, record: &NearbyRecord, now: Instant) -> Option<(Uuid,
         text(|obs| &obs.fingerprint),
         hosts,
         port,
-        reachable,
+        lan.is_some(),
         radio.is_some(),
     ))
 }
@@ -1946,7 +2029,7 @@ const CLIPBOARD_DIR: &str = "clipboard-in";
 /// TLS handshakes that may run at once on the listening port. A connection beyond them is closed at once.
 const MAX_HANDSHAKES: usize = 32;
 
-fn material_of(identity: &Identity) -> TlsMaterial {
+pub(crate) fn material_of(identity: &Identity) -> TlsMaterial {
     TlsMaterial {
         cert_der: identity.certificate_der.clone(),
         key_pkcs8: identity.key_pkcs8.clone(),
@@ -2210,6 +2293,31 @@ mod tests {
     }
 
     #[test]
+    fn a_short_bluetooth_presence_keeps_the_known_name() {
+        let node = temp_node("short-presence", false);
+        let id = Uuid::new_v4();
+        let now = Instant::now();
+        node.note_observed_at(
+            id,
+            "Redmi Note 9 Pro",
+            "android",
+            "abc",
+            "192.168.1.9",
+            47622,
+            SightSource::Lan,
+            now - LAN_FRESH - Duration::from_millis(10),
+        );
+        node.note_observed(id, "", "android", "", "", 47622, SightSource::Bluetooth);
+        let peer = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
+        assert!(peer.bluetooth);
+        assert!(!peer.lan);
+        assert_eq!(peer.name, "Redmi Note 9 Pro");
+        assert_eq!(peer.platform, "android");
+        assert!(peer.fingerprint.is_empty());
+        let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+    }
+
+    #[test]
     fn a_bluetooth_sighting_read_every_20_seconds_stays_between_reads() {
         let now = Instant::now();
         let seen = now - Duration::from_secs(20);
@@ -2237,17 +2345,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
     }
 
+    #[test]
+    fn a_lan_sighting_keeps_the_time_it_was_heard() {
+        let node = temp_node("lan-heard", false);
+        let id = Uuid::new_v4();
+        let heard = Instant::now() - LAN_FRESH - Duration::from_millis(50);
+        node.note_observed_at(id, "Mac", "macos", "", "192.168.1.9", 47622, SightSource::Lan, heard);
+        assert!(node.discover().unwrap().iter().all(|peer| peer.device_id != id));
+        let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+    }
+
     /// The adapters are given, not read from the machine: a PC with Radmin VPN or Hamachi, or with Tailscale
     /// off, used to fail this test.
     #[test]
-    fn a_radio_mesh_address_is_reachable() {
+    fn a_radio_mesh_address_needs_network_confirmation() {
         let lan: std::net::Ipv4Addr = "192.168.2.36".parse().unwrap();
         let cases: [(&str, Vec<std::net::Ipv4Addr>, bool); 3] = [
             ("no mesh here: Tailscale may be hidden", vec![lan], true),
             ("on Tailscale", vec![lan, "100.80.1.2".parse().unwrap()], true),
             ("on Radmin VPN only", vec![lan, "26.12.0.4".parse().unwrap()], false),
         ];
-        for (case, adapters, reachable) in cases {
+        for (case, adapters, probe) in cases {
             let node = temp_node("ble-mesh", false);
             *node.inner.adapters.lock().unwrap() = Some(adapters);
             let id = Uuid::new_v4();
@@ -2255,9 +2373,17 @@ mod tests {
             let peer = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
             assert!(peer.bluetooth, "{case}");
             assert!(peer.endpoints.iter().all(|host| host != "192.168.1.140"), "{case}: a LAN address from Bluetooth is not used");
-            assert_eq!(peer.lan, reachable, "{case}");
-            assert_eq!(peer.endpoints.iter().any(|host| host == "100.70.0.11"), reachable, "{case}");
-            assert_eq!(peer.port, if reachable { 47622 } else { 0 }, "{case}");
+            assert!(!peer.lan && peer.endpoints.is_empty() && peer.host.is_empty() && peer.port == 0, "{case}");
+            let candidates = node.inner.nearby.lock().unwrap()[&id].bluetooth.as_ref().unwrap().hosts.clone();
+            assert_eq!(candidates.iter().any(|host| host == "100.70.0.11"), probe, "{case}");
+            if probe {
+                node.note_observed(id, "Mac", "macos", "", "100.70.0.11", 54321, SightSource::Lan);
+                let confirmed = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
+                assert!(confirmed.lan && confirmed.bluetooth && confirmed.host == "100.70.0.11" && confirmed.port == 54321);
+                node.inner.nearby.lock().unwrap().get_mut(&id).unwrap().lan.as_mut().unwrap().seen = Instant::now() - LAN_FRESH;
+                let expired = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
+                assert!(expired.bluetooth && !expired.lan && expired.host.is_empty() && expired.port == 0);
+            }
             let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
         }
     }
@@ -2600,6 +2726,46 @@ mod tests {
     }
 
     #[test]
+    fn connection_quality_measures_route_and_latency() {
+        use crate::{Capability, SightSource};
+        let server = temp_node("quality-s", true);
+        server.set_capabilities(vec![Capability::FileTransfer]);
+        let port = server.start().unwrap();
+        let client = temp_node("quality-c", true);
+        client.set_capabilities(vec![Capability::FileTransfer]);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let fresh = client.quality(id);
+        assert!(fresh.session);
+        assert!(!fresh.direct);
+        assert_eq!(fresh.rtt_ms, -1);
+        assert_eq!(fresh.resumes, 0);
+        assert_eq!(fresh.resume_failures, 0);
+        let peer = server.identity();
+        client.note_observed(
+            id,
+            &peer.device_name,
+            &peer.platform,
+            &peer.public_key_fingerprint,
+            "127.0.0.1",
+            port,
+            SightSource::Lan,
+        );
+        let measured = client.measure_quality(id).unwrap();
+        assert!(measured.online);
+        assert!(measured.lan);
+        assert!(measured.session);
+        assert!(!measured.direct);
+        assert_eq!(measured.route, 1);
+        assert!(measured.rtt_ms >= 0, "rtt {}", measured.rtt_ms);
+        client.stop();
+        let gone = client.quality(id);
+        assert!(!gone.session);
+        assert_eq!(gone.rtt_ms, -1);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
     fn cancel_removes_the_partial_file() {
         let server = temp_node("recv", true);
         let port = server.start().unwrap();
@@ -2677,6 +2843,99 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(remaining_files(), 0, "receiver did not clean up the cancelled transfer");
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_single_file_resumes_after_a_dropped_connection() {
+        let server = temp_node("resume-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("resume-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let file = client.inner.config.data_dir.join("resume.bin");
+        let bytes: Vec<u8> = (0..(2 * 1024 * 1024 + 37)).map(|index| (index % 251) as u8).collect();
+        std::fs::write(&file, &bytes).unwrap();
+        let flag = Arc::clone(&client.inner.break_link);
+        let armed = Arc::new(AtomicBool::new(false));
+        client.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::TransferProgress { bytes_done, .. } = event {
+                if bytes_done > 0 && !armed.swap(true, Ordering::Relaxed) {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            }
+        })));
+        let hash = client
+            .send_direct("127.0.0.1", port, vec![file], None, id)
+            .map_err(|(_, err)| err)
+            .unwrap();
+        assert_eq!(hash, nexus_transfer::sha256_hex(&bytes));
+        let saved = server.inner.config.save_dir.join("resume.bin");
+        assert_eq!(std::fs::read(&saved).unwrap(), bytes);
+        assert!(client.events().iter().any(|event| matches!(event, NexusEvent::TransferProgress { bytes_done, .. } if *bytes_done > 0)));
+        assert_eq!(
+            client.events().iter().filter(|event| matches!(event, NexusEvent::TransferProgress { bytes_done: 0, .. })).count(),
+            1,
+            "the retry resumed from the receiver's offset instead of starting from zero again"
+        );
+        assert!(server.events().iter().any(|event| matches!(event, NexusEvent::TransferCompleted { .. })));
+        assert!(client.events().iter().all(|event| !matches!(event, NexusEvent::TransferFailed { .. })), "a resumed retry is not a failed transfer");
+        assert!(server.events().iter().all(|event| !matches!(event, NexusEvent::TransferFailed { .. })), "the receiver waited for the retry without failing it");
+        let leftovers = std::fs::read_dir(&server.inner.config.save_dir)
+            .map(|items| {
+                items
+                    .flatten()
+                    .filter(|item| item.file_name().to_string_lossy().ends_with(".nexuspart"))
+                    .count()
+            })
+            .unwrap_or(0);
+        assert_eq!(leftovers, 0);
+        let sender_quality = client.quality(id);
+        assert_eq!(sender_quality.resumes, 1);
+        assert_eq!(sender_quality.resume_failures, 0);
+        let receiver_quality = server.quality(client.identity().device_id);
+        assert_eq!(receiver_quality.resumes, 1);
+        assert_eq!(receiver_quality.resume_failures, 0);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_folder_resumes_after_a_dropped_connection() {
+        let server = temp_node("folder-resume-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("folder-resume-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let root = client.inner.config.data_dir.join("bundle");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let first: Vec<u8> = (0..(1024 * 1024 + 11)).map(|i| (i % 199) as u8).collect();
+        let second: Vec<u8> = (0..700_000).map(|i| (i % 211) as u8).collect();
+        std::fs::write(root.join("one.bin"), &first).unwrap();
+        std::fs::write(root.join("sub/two.bin"), &second).unwrap();
+        let flag = Arc::clone(&client.inner.break_link);
+        let armed = Arc::new(AtomicBool::new(false));
+        client.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::TransferProgress { bytes_done, .. } = event {
+                if bytes_done > 0 && !armed.swap(true, Ordering::Relaxed) {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            }
+        })));
+        client
+            .send_direct("127.0.0.1", port, vec![root], None, id)
+            .map_err(|(_, err)| err)
+            .unwrap();
+        assert_eq!(std::fs::read(server.inner.config.save_dir.join("bundle/one.bin")).unwrap(), first);
+        assert_eq!(std::fs::read(server.inner.config.save_dir.join("bundle/sub/two.bin")).unwrap(), second);
+        assert_eq!(
+            client.events().iter().filter(|event| matches!(event, NexusEvent::TransferProgress { bytes_done: 0, .. })).count(),
+            1,
+            "the retry resumed the folder instead of starting every file over"
+        );
+        assert!(client.events().iter().all(|event| !matches!(event, NexusEvent::TransferFailed { .. })));
+        assert!(server.events().iter().all(|event| !matches!(event, NexusEvent::TransferFailed { .. })));
+        assert_eq!(client.quality(id).resumes, 1);
+        assert_eq!(server.quality(client.identity().device_id).resumes, 1);
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
@@ -3280,6 +3539,32 @@ mod tests {
         assert!(!server.trusted().iter().any(|r| r.device_id == client.identity().device_id));
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_trusted_reconnect_recognizes_an_unresolved_ble_sighting_after_key_rotation() {
+        let phone = temp_node("ble-phone", true);
+        let tablet = temp_node("ble-tablet", true);
+        let port = phone.start().unwrap();
+        let id = tablet.connect("127.0.0.1", port).unwrap();
+        assert_eq!(tablet.resolve_presence(phone.presence_id()), id);
+
+        // While the tablet was offline the phone removed another device.
+        phone.stop();
+        phone.rotate_presence_key().unwrap();
+        let advertised = phone.presence_id();
+        tablet.note_nearby(advertised, "ble-phone", "android", "");
+        assert_eq!(tablet.resolve_presence(advertised), advertised, "a matching name cannot confer trust");
+        assert!(tablet.discover().unwrap().iter().any(|peer| peer.device_id == advertised && peer.bluetooth));
+
+        let port = phone.start().unwrap();
+        assert_eq!(tablet.connect_expecting("127.0.0.1", port, Some(id)).unwrap(), id);
+        assert_eq!(tablet.resolve_presence(advertised), id);
+        let peers = tablet.discover().unwrap();
+        assert!(peers.iter().any(|peer| peer.device_id == id && peer.bluetooth));
+        assert!(!peers.iter().any(|peer| peer.device_id == advertised));
+        forget_node(&phone);
+        forget_node(&tablet);
     }
 
     #[test]

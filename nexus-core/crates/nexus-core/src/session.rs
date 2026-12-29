@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,7 +19,7 @@ use nexus_protocol::{
 use nexus_transfer::{
     bundle_hash, collect_tree, hash_file, place_file, sanitize_relative, ChunkWriter, OutgoingItem, CHUNK, MAX_FILES,
 };
-use nexus_transport::{read_frame, TlsLink, HANDSHAKE_TIMEOUT, PAIR_TIMEOUT};
+use nexus_transport::{read_frame, TlsLink, TlsTransport, HANDSHAKE_TIMEOUT, PAIR_TIMEOUT};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
@@ -26,7 +27,7 @@ use crate::capability::{capability_names, intersection, signed_bits_of_names, Ca
 use crate::error::NexusError;
 use crate::events::NexusEvent;
 use crate::identity::Identity;
-use crate::node::PeerInfo;
+use crate::node::{material_of, PeerInfo};
 use crate::trust::{TrustDecision, TrustStore};
 
 const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024 * 1024;
@@ -70,6 +71,13 @@ pub struct Shared {
     pub break_link: Arc<AtomicBool>,
     pub advertised: Arc<Mutex<Vec<Capability>>>,
     pub links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
+    pub publish_link: Arc<dyn Fn(Uuid, mpsc::UnboundedSender<Command>) -> mpsc::UnboundedSender<Command> + Send + Sync>,
+    /// Interrupted resumable transfers waiting for a second connection, with a token per wait.
+    pub resume_wait: Arc<Mutex<HashMap<Uuid, ResumeWait>>>,
+    /// Completed and failed automatic resumes per peer, for connection diagnostics.
+    pub resume_stats: Arc<Mutex<HashMap<Uuid, ResumeStats>>>,
+    /// Last measured ping round-trip per peer; cleared when its session changes.
+    pub ping_rtt: Arc<Mutex<HashMap<Uuid, i32>>>,
     /// The photo each device is sending to this clipboard. One per device: a new one replaces the unfinished one.
     pub clipboard_images: Arc<Mutex<HashMap<Uuid, ClipboardImagePart>>>,
     pub clipboard_texts: Arc<Mutex<HashMap<Uuid, ClipboardTextPart>>>,
@@ -269,6 +277,19 @@ pub async fn client_session(
     retain(&shared, peer.info.device_id);
     let _ = ready.send(Ok(peer.info.device_id));
     run_session(&mut link, &shared, &peer, &mut commands, true, false).await;
+    let live = shared
+        .links
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&peer.info.device_id)
+        .is_some_and(|tx| !tx.is_closed());
+    if !live {
+        shared
+            .ping_rtt
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&peer.info.device_id);
+    }
     release(&shared, peer.info.device_id);
 }
 
@@ -326,7 +347,7 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
         }
         Ok(Some(message)) => {
             if !published && !peer.guest {
-                shared.links.lock().unwrap_or_else(PoisonError::into_inner).insert(peer.info.device_id, cmd_tx.clone());
+                (shared.publish_link)(peer.info.device_id, cmd_tx.clone());
             }
             file_server(&mut link, &shared, &peer, &cmd_tx, &mut cmd_rx, Some(message)).await;
         }
@@ -355,9 +376,21 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
 }
 
 fn unpublish_link(shared: &Shared, id: Uuid, tx: &mpsc::UnboundedSender<Command>) {
-    let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
-    if links.get(&id).is_some_and(|current| current.same_channel(tx)) {
-        links.remove(&id);
+    let removed = {
+        let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
+        if links.get(&id).is_some_and(|current| current.same_channel(tx)) {
+            links.remove(&id);
+            true
+        } else {
+            false
+        }
+    };
+    if removed {
+        shared
+            .ping_rtt
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
     }
 }
 
@@ -855,9 +888,21 @@ fn peer_went_away(err: &NexusError) -> bool {
 }
 
 fn drop_link(shared: &Shared, id: Uuid, ours: &mpsc::UnboundedSender<Command>) {
-    let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
-    if links.get(&id).is_some_and(|current| current.same_channel(ours)) {
-        links.remove(&id);
+    let removed = {
+        let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
+        if links.get(&id).is_some_and(|current| current.same_channel(ours)) {
+            links.remove(&id);
+            true
+        } else {
+            false
+        }
+    };
+    if removed {
+        shared
+            .ping_rtt
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
     }
 }
 
@@ -1048,7 +1093,17 @@ async fn handle_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer
                 lane.waiting.push_back(Command::SendFile { paths, drag, ack });
                 return false;
             }
-            match begin_file(link, shared, peer, &paths, drag).await {
+            let mut plan = match plan_file(shared, &paths, drag).await {
+                Ok(plan) => plan,
+                Err(err) => {
+                    let broken = link_closed(&err);
+                    let _ = ack.send(Err(err));
+                    return broken;
+                }
+            };
+            // The persistent session does not reconnect itself; a fresh connection resumes.
+            plan.resumable = false;
+            match begin_file(link, shared, peer, &mut plan, drag, false).await {
                 Ok(mut file) => {
                     file.ack = Some(ack);
                     lane.file = Some(file);
@@ -1462,15 +1517,66 @@ pub async fn transfer_session(
     shared: Arc<Shared>,
     host: String,
     port: u16,
+    addr: SocketAddr,
     paths: Vec<PathBuf>,
     drag: Option<Uuid>,
     expect: Option<Uuid>,
 ) -> Result<String, NexusError> {
-    let peer = handshake(&mut link, tls_fp, &shared, true, expect, true).await?;
+    let mut peer = handshake(&mut link, tls_fp, &shared, true, expect, true).await?;
     remember(&shared, &peer, &host, port);
     retain(&shared, peer.info.device_id);
-    let result = send_path(&mut link, &shared, &peer, &paths, drag).await;
-    release(&shared, peer.info.device_id);
+    let peer_id = peer.info.device_id;
+    let mut plan: Option<FilePlan> = None;
+    let mut retries = 0usize;
+    let delays = [
+        Duration::from_millis(250),
+        Duration::from_secs(1),
+        Duration::from_secs(3),
+    ];
+    let result = loop {
+        match send_attempt(&mut link, &shared, &peer, &paths, drag, &mut plan, retries > 0).await {
+            Ok(seal) => break Ok(seal),
+            Err(err) => {
+                let can_retry = retries < delays.len()
+                    && plan.as_ref().is_some_and(|p| {
+                        p.started
+                            && p.resumable
+                            && !stop_requested(&shared, p.transfer_id, p.epoch)
+                    })
+                    && resume_error_waiting(&err);
+                if !can_retry {
+                    break Err(finish_send_error(&shared, plan.as_ref(), err));
+                }
+                let (transfer_id, epoch) = plan.as_ref().map(|p| (p.transfer_id, p.epoch)).unwrap_or_default();
+                tokio::time::sleep(delays[retries]).await;
+                if stop_requested(&shared, transfer_id, epoch) {
+                    (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
+                    break Err(NexusError::Cancelled);
+                }
+                retries += 1;
+                let tls = TlsTransport::new(material_of(&shared.identity));
+                let (next_link, fp) = match tls.connect(addr).await {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        break Err(finish_send_error(&shared, plan.as_ref(), NexusError::Io(err.to_string())));
+                    }
+                };
+                link = next_link;
+                match handshake(&mut link, fp, &shared, true, Some(peer_id), true).await {
+                    Ok(next_peer) if next_peer.info.device_id == peer_id => {
+                        peer = next_peer;
+                        remember(&shared, &peer, &host, port);
+                    }
+                    Ok(_) => break Err(finish_send_error(&shared, plan.as_ref(), NexusError::Rejected)),
+                    Err(err) => break Err(finish_send_error(&shared, plan.as_ref(), err)),
+                }
+            }
+        }
+    };
+    if retries > 0 {
+        note_resume(&shared.resume_stats, peer_id, result.is_ok());
+    }
+    release(&shared, peer_id);
     result
 }
 
@@ -2524,6 +2630,19 @@ async fn ping(link: &mut TlsLink) -> Result<(), NexusError> {
     }
 }
 
+struct FilePlan {
+    transfer_id: Uuid,
+    epoch: u64,
+    items: Vec<OutgoingItem>,
+    sizes: Vec<u64>,
+    hashes: Vec<String>,
+    seal: String,
+    label: String,
+    total: u64,
+    resumable: bool,
+    started: bool,
+}
+
 struct FileSend {
     transfer_id: Uuid,
     /// The cancel generation when this send started.
@@ -2539,98 +2658,170 @@ struct FileSend {
     reported: Option<std::time::Instant>,
     index: usize,
     offset: u64,
+    offsets: Vec<u64>,
     reader: Option<File>,
     ack: Option<oneshot::Sender<Result<String, NexusError>>>,
 }
 
-async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, paths: &[PathBuf], drag: Option<Uuid>) -> Result<String, NexusError> {
-    let mut sending = begin_file(link, shared, peer, paths, drag).await?;
-    let transfer_id = sending.transfer_id;
-    loop {
-        match step_file(link, shared, peer, &mut sending).await {
-            Ok(Some(seal)) => return Ok(seal),
-            Ok(None) => {}
-            Err(NexusError::Cancelled) => return Err(NexusError::Cancelled),
-            Err(err) if peer_went_away(&err) => {
-                (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
-                return Err(NexusError::Cancelled);
-            }
-            Err(err) => {
-                send_failed(shared, transfer_id, &err);
-                return Err(err);
-            }
-        }
+fn resume_error_waiting(err: &NexusError) -> bool {
+    match err {
+        NexusError::Timeout => true,
+        NexusError::Io(message) => message != FILE_CHANGED,
+        _ => false,
     }
 }
 
-async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, paths: &[PathBuf], drag: Option<Uuid>) -> Result<FileSend, NexusError> {
+fn finish_send_error(shared: &Shared, plan: Option<&FilePlan>, err: NexusError) -> NexusError {
+    let Some(plan) = plan.filter(|plan| plan.started) else {
+        return err;
+    };
+    if matches!(err, NexusError::Cancelled) {
+        return err;
+    }
+    if peer_went_away(&err) {
+        (shared.emit)(NexusEvent::TransferCancelled { transfer_id: plan.transfer_id });
+        return NexusError::Cancelled;
+    }
+    send_failed(shared, plan.transfer_id, &err);
+    err
+}
+
+async fn plan_file(shared: &Shared, paths: &[PathBuf], drag: Option<Uuid>) -> Result<FilePlan, NexusError> {
     // Read before anything about this send is announced: a cancel that follows its first event stops it.
     let epoch = shared.cancel.load(Ordering::Relaxed);
-    if !peer.info.common.iter().any(|c| c == "file-transfer") {
-        return Err(NexusError::Unsupported);
-    }
     // Walking a folder and hashing 50 GB takes minutes: that runs on a blocking thread, so the other sessions,
     // the camera, and new connections keep their worker threads meanwhile.
     let paths = paths.to_vec();
     let (items, sizes, hashes, total) = tokio::task::spawn_blocking(move || survey(&paths))
         .await
         .map_err(|e| NexusError::Io(e.to_string()))??;
-    let transfer_id = Uuid::new_v4();
+    let resumable = drag.is_none();
     let seal = bundle_hash(&hashes);
+    let label = items.first().map(|item| item.relative.split('/').next().unwrap_or(&item.relative).to_string()).unwrap_or_else(|| "File".into());
+    Ok(FilePlan {
+        transfer_id: Uuid::new_v4(),
+        epoch,
+        items,
+        sizes,
+        hashes,
+        seal,
+        label,
+        total,
+        resumable,
+        started: false,
+    })
+}
+
+async fn send_attempt(
+    link: &mut TlsLink,
+    shared: &Shared,
+    peer: &VerifiedPeer,
+    paths: &[PathBuf],
+    drag: Option<Uuid>,
+    plan_slot: &mut Option<FilePlan>,
+    retrying: bool,
+) -> Result<String, NexusError> {
+    if !peer.info.common.iter().any(|c| c == "file-transfer") {
+        return Err(NexusError::Unsupported);
+    }
+    if plan_slot.is_none() {
+        *plan_slot = Some(plan_file(shared, paths, drag).await?);
+    }
+    let plan = plan_slot.as_mut().expect("plan");
+    let mut sending = begin_file(link, shared, peer, plan, drag, retrying).await?;
+    loop {
+        match step_file(link, shared, peer, &mut sending).await {
+            Ok(Some(seal)) => return Ok(seal),
+            Ok(None) => {}
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+async fn begin_file(
+    link: &mut TlsLink,
+    shared: &Shared,
+    peer: &VerifiedPeer,
+    plan: &mut FilePlan,
+    drag: Option<Uuid>,
+    retrying: bool,
+) -> Result<FileSend, NexusError> {
+    if !peer.info.common.iter().any(|c| c == "file-transfer") {
+        return Err(NexusError::Unsupported);
+    }
     send_msg(
         link,
         ProtocolMessage::FileTransferRequest(FileTransferRequestBody {
-            transfer_id,
-            file_count: items.len() as u32,
-            total_bytes: total,
+            transfer_id: plan.transfer_id,
+            file_count: plan.items.len() as u32,
+            total_bytes: plan.total,
             drag_id: drag,
+            resume: plan.resumable,
         }),
     )
     .await?;
-    for (index, item) in items.iter().enumerate() {
+    for (index, item) in plan.items.iter().enumerate() {
         send_msg(
             link,
             ProtocolMessage::FileMetadata(FileMetadataBody {
-                transfer_id,
+                transfer_id: plan.transfer_id,
                 file_index: index as u32,
                 filename: item.relative.clone(),
-                size: sizes[index],
+                size: plan.sizes[index],
                 mime_type: if item.directory { "inode/directory".into() } else { "application/octet-stream".into() },
-                sha256: hashes[index].clone(),
+                sha256: plan.hashes[index].clone(),
             }),
         )
         .await?;
     }
-    match recv_skipping_side(link, shared, peer).await? {
-        ProtocolMessage::FileTransferAccept(_) => {}
+    let accept = match recv_skipping_side(link, shared, peer).await? {
+        ProtocolMessage::FileTransferAccept(body) => body,
         ProtocolMessage::FileTransferReject(_) => return Err(NexusError::Rejected),
         _ => return Err(NexusError::Protocol("expected accept".into())),
+    };
+    let offsets = if plan.resumable && !accept.resume_offsets.is_empty() {
+        if accept.resume_offsets.len() != plan.sizes.len() {
+            return Err(NexusError::Protocol("bad resume offsets".into()));
+        }
+        if accept.resume_offsets.iter().zip(&plan.sizes).any(|(offset, size)| offset > size) {
+            return Err(NexusError::Protocol("bad resume offset".into()));
+        }
+        accept.resume_offsets
+    } else {
+        vec![0u64; plan.sizes.len()]
+    };
+    let done: u64 = offsets.iter().sum();
+    plan.started = true;
+    if !retrying {
+        (shared.emit)(NexusEvent::TransferStarted {
+            transfer_id: plan.transfer_id,
+            name: plan.label.clone(),
+        });
     }
-    let label = items.first().map(|item| item.relative.split('/').next().unwrap_or(&item.relative).to_string()).unwrap_or_else(|| "File".into());
-    (shared.emit)(NexusEvent::TransferStarted { transfer_id, name: label.clone() });
     let pace = std::time::Instant::now();
     (shared.emit)(NexusEvent::TransferProgress {
         device_id: peer.info.device_id,
-        transfer_id,
-        name: label.clone(),
-        bytes_done: 0,
-        bytes_total: total,
+        transfer_id: plan.transfer_id,
+        name: plan.label.clone(),
+        bytes_done: done,
+        bytes_total: plan.total,
         speed_bps: 0,
-        eta_ms: if total == 0 { 0 } else { -1 },
+        eta_ms: if plan.total == 0 { 0 } else { -1 },
     });
     Ok(FileSend {
-        transfer_id,
-        epoch,
-        items,
-        sizes,
-        seal,
-        label,
-        total,
-        done: 0,
+        transfer_id: plan.transfer_id,
+        epoch: plan.epoch,
+        items: plan.items.clone(),
+        sizes: plan.sizes.clone(),
+        seal: plan.seal.clone(),
+        label: plan.label.clone(),
+        total: plan.total,
+        done,
         pace,
         reported: None,
         index: 0,
         offset: 0,
+        offsets,
         reader: None,
         ack: None,
     })
@@ -2702,9 +2893,18 @@ async fn step_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, sen
                 sending.index += 1;
                 continue;
             }
+            let resume = sending.offsets[sending.index];
+            if resume == sending.sizes[sending.index] {
+                sending.index += 1;
+                continue;
+            }
             let path = sending.items[sending.index].path.clone();
-            sending.reader = Some(blocking(|| File::open(&path)).map_err(|e| NexusError::Io(e.to_string()))?);
-            sending.offset = 0;
+            let mut file = blocking(|| File::open(&path)).map_err(|e| NexusError::Io(e.to_string()))?;
+            if resume > 0 {
+                blocking(|| file.seek(SeekFrom::Start(resume))).map_err(|e| NexusError::Io(e.to_string()))?;
+            }
+            sending.reader = Some(file);
+            sending.offset = resume;
         }
         // Only the bytes that were hashed. A file that grew since is sent as it was; one that shrank or was
         // rewritten ends the transfer here. It used to end early with COMPLETE, and the receiver saw a hash mismatch.
@@ -2756,6 +2956,7 @@ async fn finish_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, s
         ProtocolMessage::FileTransferComplete(FileTransferCompleteBody {
             transfer_id: sending.transfer_id,
             sha256: sending.seal.clone(),
+            resume_offsets: Vec::new(),
         }),
     )
     .await?;
@@ -2782,7 +2983,15 @@ pub const FILE_CHANGED: &str = "The file changed while it was being sent.";
 
 /// Tells the receiver the transfer is off, so it removes the partial file, and fails the send.
 async fn changed_while_sending(link: &mut TlsLink, transfer_id: Uuid) -> Result<Option<String>, NexusError> {
-    let _ = send_msg(link, ProtocolMessage::FileTransferCancel(FileTransferCompleteBody { transfer_id, sha256: String::new() })).await;
+    let _ = send_msg(
+        link,
+        ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
+            transfer_id,
+            sha256: String::new(),
+            resume_offsets: Vec::new(),
+        }),
+    )
+    .await;
     Err(NexusError::Io(FILE_CHANGED.into()))
 }
 
@@ -2793,6 +3002,96 @@ fn send_failed(shared: &Shared, transfer_id: Uuid, err: &NexusError) {
         return;
     }
     (shared.emit)(NexusEvent::TransferFailed { transfer_id, message: err.to_string() });
+}
+
+const RESUME_FAILURE_WAIT: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResumeStats {
+    pub resumes: u32,
+    pub resume_failures: u32,
+}
+
+pub(crate) fn note_resume(stats: &Arc<Mutex<HashMap<Uuid, ResumeStats>>>, peer: Uuid, completed: bool) {
+    let mut stats = stats.lock().unwrap_or_else(PoisonError::into_inner);
+    let entry = stats.entry(peer).or_default();
+    if completed {
+        entry.resumes = entry.resumes.saturating_add(1);
+    } else {
+        entry.resume_failures = entry.resume_failures.saturating_add(1);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResumeWait {
+    Active(Uuid),
+    Waiting(Uuid),
+}
+
+fn begin_resume_attempt(shared: &Shared, transfer_id: Uuid) -> Uuid {
+    let token = Uuid::new_v4();
+    shared
+        .resume_wait
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(transfer_id, ResumeWait::Active(token));
+    token
+}
+
+fn finish_resume_attempt(shared: &Shared, transfer_id: Uuid, token: Uuid) {
+    let mut map = shared.resume_wait.lock().unwrap_or_else(PoisonError::into_inner);
+    if map.get(&transfer_id) == Some(&ResumeWait::Active(token)) {
+        map.remove(&transfer_id);
+    }
+}
+
+/// A resumable file was cut off. Keep its partial file quiet until the sender reconnects;
+/// if no retry arrives, report the original failure then.
+fn arm_resume_wait(
+    shared: &Shared,
+    transfer_id: Uuid,
+    attempt: Uuid,
+    peer: Uuid,
+    partials: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+    message: String,
+) {
+    let token = Uuid::new_v4();
+    {
+        let mut map = shared.resume_wait.lock().unwrap_or_else(PoisonError::into_inner);
+        if map.get(&transfer_id) != Some(&ResumeWait::Active(attempt)) {
+            return;
+        }
+        map.insert(transfer_id, ResumeWait::Waiting(token));
+    }
+    let wait = Arc::clone(&shared.resume_wait);
+    let stats = Arc::clone(&shared.resume_stats);
+    let emit = Arc::clone(&shared.emit);
+    tokio::spawn(async move {
+        tokio::time::sleep(RESUME_FAILURE_WAIT).await;
+        let still_waiting = {
+            let mut map = wait.lock().unwrap_or_else(PoisonError::into_inner);
+            if map.get(&transfer_id) == Some(&ResumeWait::Waiting(token)) {
+                map.remove(&transfer_id);
+                true
+            } else {
+                false
+            }
+        };
+        if still_waiting {
+            let _ = tokio::task::spawn_blocking(move || {
+                for path in partials {
+                    let _ = fs::remove_file(path);
+                }
+                for dir in dirs.iter().rev() {
+                    let _ = fs::remove_dir(dir);
+                }
+            })
+            .await;
+            note_resume(&stats, peer, false);
+            emit(NexusEvent::TransferFailed { transfer_id, message });
+        }
+    });
 }
 
 fn stop_requested(shared: &Shared, id: Uuid, epoch: u64) -> bool {
@@ -2833,6 +3132,7 @@ async fn cancel_send(link: &mut TlsLink, shared: &Shared, transfer_id: Uuid, _se
         ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
             transfer_id,
             sha256: String::new(),
+            resume_offsets: Vec::new(),
         }),
     )
     .await;
@@ -2974,6 +3274,12 @@ async fn receive_one(
     if sizes != request.total_bytes {
         return Err(NexusError::Protocol("the file sizes do not add up to the transfer".into()));
     }
+    let save_dir = match request.drag_id {
+        Some(drag) => shared.drag_dir.join(drag.to_string()),
+        None => shared.save_dir.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+    };
+    let resumable = request.resume;
+    let resume_attempt = resumable.then(|| begin_resume_attempt(shared, request.transfer_id));
     let label = metas.first().map(|m| m.filename.clone()).unwrap_or_default();
     let decision = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint);
     // A guest's files always ask the person here, even from a device trusted here.
@@ -3014,6 +3320,7 @@ async fn receive_one(
             ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
                 transfer_id: request.transfer_id,
                 sha256: String::new(),
+                resume_offsets: Vec::new(),
             }),
         )
         .await;
@@ -3031,27 +3338,42 @@ async fn receive_one(
         .await?;
         return Ok(());
     }
+    blocking(|| fs::create_dir_all(&save_dir)).map_err(|e| NexusError::Io(e.to_string()))?;
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
+    let mut resume_offsets = vec![0u64; metas.len()];
+    let mut resume_paths: Vec<Option<PathBuf>> = vec![None; metas.len()];
+    if resumable {
+        for (index, meta) in metas.iter().enumerate() {
+            if meta.mime_type == "inode/directory" {
+                continue;
+            }
+            let path = blocking(|| staging_file(&save_dir, &meta.filename, request.transfer_id, meta.file_index, &mut created_dirs))?;
+            let existing = blocking(|| fs::metadata(&path).map(|item| item.len())).unwrap_or(0);
+            if existing > 0 && existing <= meta.size {
+                resume_offsets[index] = existing;
+                resume_paths[index] = Some(path);
+            } else if existing > meta.size {
+                let _ = blocking(|| fs::remove_file(&path));
+            }
+        }
+    }
+    let resumed = resume_offsets.iter().any(|&offset| offset > 0);
     send_msg(
         link,
         ProtocolMessage::FileTransferAccept(FileTransferCompleteBody {
             transfer_id: request.transfer_id,
             sha256: metas.first().map(|m| m.sha256.clone()).unwrap_or_default(),
+            resume_offsets: resume_offsets.clone(),
         }),
     )
     .await?;
     let label = metas.first().map(|meta| meta.filename.split(['/', '\\']).next().unwrap_or(&meta.filename).to_string()).unwrap_or_else(|| "File".into());
     (shared.emit)(NexusEvent::TransferStarted { transfer_id: request.transfer_id, name: label.clone() });
-    let save_dir = match request.drag_id {
-        Some(drag) => shared.drag_dir.join(drag.to_string()),
-        None => shared.save_dir.lock().unwrap_or_else(PoisonError::into_inner).clone(),
-    };
     let pace = std::time::Instant::now();
-    blocking(|| fs::create_dir_all(&save_dir)).map_err(|e| NexusError::Io(e.to_string()))?;
     let mut partials: Vec<Option<PathBuf>> = Vec::with_capacity(metas.len());
     let mut writers: Vec<Option<ChunkWriter>> = Vec::with_capacity(metas.len());
     let mut sealed: Vec<Option<String>> = Vec::with_capacity(metas.len());
     let mut published: Vec<PathBuf> = Vec::new();
-    let mut created_dirs: Vec<PathBuf> = Vec::new();
     for meta in &metas {
         if meta.mime_type == "inode/directory" {
             let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
@@ -3061,11 +3383,35 @@ async fn receive_one(
             sealed.push(None);
             continue;
         }
-        partials.push(Some(blocking(|| staging_file(&save_dir, &meta.filename, request.transfer_id, meta.file_index, &mut created_dirs))?));
-        writers.push(None);
+        let index = partials.len();
+        let resumed = resume_offsets[index] > 0;
+        let partial = if resumed {
+            resume_paths[index].clone().ok_or_else(|| NexusError::Protocol("missing partial file".into()))?
+        } else {
+            blocking(|| staging_file(&save_dir, &meta.filename, request.transfer_id, meta.file_index, &mut created_dirs))?
+        };
+        let writer = if resumed {
+            let bytes = resume_offsets[index];
+            Some(blocking(|| ChunkWriter::resume(&partial, meta.size, bytes)).map_err(|e| NexusError::Io(e.to_string()))?)
+        } else {
+            None
+        };
+        partials.push(Some(partial));
+        writers.push(writer);
         sealed.push(None);
     }
-    let mut done = 0u64;
+    let mut done: u64 = resume_offsets.iter().sum();
+    if done > 0 {
+        (shared.emit)(NexusEvent::TransferProgress {
+            device_id: peer.info.device_id,
+            transfer_id: request.transfer_id,
+            name: label.clone(),
+            bytes_done: done,
+            bytes_total: request.total_bytes,
+            speed_bps: 0,
+            eta_ms: -1,
+        });
+    }
     let mut reported = None;
     let outcome = async {
         let mut quiet = std::time::Instant::now();
@@ -3077,6 +3423,7 @@ async fn receive_one(
                     ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
                         transfer_id: request.transfer_id,
                         sha256: String::new(),
+                        resume_offsets: Vec::new(),
                     }),
                 )
                 .await;
@@ -3133,8 +3480,10 @@ async fn receive_one(
                     if finished {
                         let writer = writers[index].take().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
                         let hex = blocking(|| writer.finish(&metas[index].sha256)).map_err(|_| NexusError::HashMismatch)?;
-                        let partial = partials[index].take().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
-                        published.push(blocking(|| publish_file(&save_dir, &metas[index].filename, &partial, &mut created_dirs))?);
+                        if !resumable {
+                            let partial = partials[index].take().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
+                            published.push(blocking(|| publish_file(&save_dir, &metas[index].filename, &partial, &mut created_dirs))?);
+                        }
                         sealed[index] = Some(hex);
                     }
                     if progress_due(&mut reported, done, request.total_bytes) {
@@ -3193,6 +3542,7 @@ async fn receive_one(
                         ProtocolMessage::FileTransferComplete(FileTransferCompleteBody {
                             transfer_id: request.transfer_id,
                             sha256: hex.clone(),
+                            resume_offsets: Vec::new(),
                         }),
                     )
                     .await?;
@@ -3209,6 +3559,12 @@ async fn receive_one(
                             paths: dragged_roots(&save_dir, &metas),
                         });
                     }
+                    if resumed {
+                        note_resume(&shared.resume_stats, peer.info.device_id, true);
+                    }
+                    if let Some(token) = resume_attempt {
+                        finish_resume_attempt(shared, request.transfer_id, token);
+                    }
                     return Ok(());
                 }
                 ProtocolMessage::FileTransferCancel(_) => {
@@ -3217,6 +3573,7 @@ async fn receive_one(
                         ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
                             transfer_id: request.transfer_id,
                             sha256: String::new(),
+                            resume_offsets: Vec::new(),
                         }),
                     )
                     .await?;
@@ -3231,17 +3588,37 @@ async fn receive_one(
         }
     }
     .await;
-    if outcome.is_err() {
-        for path in partials.iter().flatten() {
-            let _ = fs::remove_file(path);
-        }
-        for path in &published {
-            let _ = fs::remove_file(path);
-        }
-        for dir in created_dirs.iter().rev() {
-            let _ = fs::remove_dir(dir);
-        }
-        if let Err(err) = &outcome {
+    if let Err(err) = outcome {
+        let keep = resumable
+            && !partials.is_empty()
+            && published.is_empty()
+            && matches!(err, NexusError::Io(_) | NexusError::Timeout)
+            && !stop_requested(shared, request.transfer_id, epoch);
+        if keep {
+            if let Some(token) = resume_attempt {
+                arm_resume_wait(
+                    shared,
+                    request.transfer_id,
+                    token,
+                    peer.info.device_id,
+                    partials.iter().flatten().cloned().collect(),
+                    created_dirs.clone(),
+                    err.to_string(),
+                );
+            }
+        } else {
+            for path in partials.iter().flatten() {
+                let _ = fs::remove_file(path);
+            }
+            for path in &published {
+                let _ = fs::remove_file(path);
+            }
+            for dir in created_dirs.iter().rev() {
+                let _ = fs::remove_dir(dir);
+            }
+            if let Some(token) = resume_attempt {
+                finish_resume_attempt(shared, request.transfer_id, token);
+            }
             if !matches!(err, NexusError::Cancelled) {
                 (shared.emit)(NexusEvent::TransferFailed {
                     transfer_id: request.transfer_id,
@@ -3249,8 +3626,9 @@ async fn receive_one(
                 });
             }
         }
+        return Err(err);
     }
-    outcome
+    Ok(())
 }
 
 async fn send_msg(link: &mut TlsLink, message: ProtocolMessage) -> Result<(), NexusError> {
