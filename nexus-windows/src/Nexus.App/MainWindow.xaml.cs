@@ -31,10 +31,10 @@ using Nexus.RemoteAudio;
 using Nexus.RemoteCamera;
 using Nexus.RemoteDesktop;
 using Nexus.VirtualDisplay;
+using Microsoft.Windows.Storage.Pickers;
 using WinRT;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
-using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using WinRT.Interop;
 
@@ -818,18 +818,67 @@ public sealed partial class MainWindow : Window
         CopyFeedbackButton.Content = L.T("Address copied");
     }
 
-    private async void SendFiles(object sender, RoutedEventArgs e)
+    /// WinUI 3 pickers can complete on a worker thread. Results and the model belong to the window thread.
+    private Task<T> OnUiThread<T>(Func<T> action)
     {
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-        var files = await picker.PickMultipleFilesAsync();
-        if (files is null || files.Count == 0)
+        if (DispatcherQueue.HasThreadAccess)
         {
-            return;
+            try
+            {
+                return Task.FromResult(action());
+            }
+            catch (Exception exception)
+            {
+                return Task.FromException<T>(exception);
+            }
         }
 
-        await model.SendAsync(files.Select(file => file.Path).ToArray());
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                completion.TrySetResult(action());
+            }
+            catch (Exception exception)
+            {
+                completion.TrySetException(exception);
+            }
+        }))
+        {
+            completion.TrySetCanceled();
+        }
+
+        return completion.Task;
+    }
+
+    private async void SendFiles(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FileOpenPicker(AppWindow.Id);
+            var files = await picker.PickMultipleFilesAsync();
+            await OnUiThread(() =>
+            {
+                if (files is null || files.Count == 0)
+                {
+                    return false;
+                }
+
+                var paths = files.Select(file => file.Path).Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+                if (paths.Length == 0)
+                {
+                    return false;
+                }
+
+                _ = model.SendAsync(paths);
+                return true;
+            });
+        }
+        catch (Exception)
+        {
+            DispatcherQueue.TryEnqueue(() => ErrorText.Text = L.T("The files could not be sent."));
+        }
     }
 
     private bool paneResizing;
@@ -925,18 +974,28 @@ public sealed partial class MainWindow : Window
 
     private async void ChooseSaveFolder(object sender, RoutedEventArgs e)
     {
-        var picker = new FolderPicker();
-        picker.SuggestedStartLocation = PickerLocationId.Downloads;
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is null)
+        try
         {
-            return;
-        }
+            var picker = new FolderPicker(AppWindow.Id)
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads,
+            };
+            var folder = await picker.PickSingleFolderAsync();
+            await OnUiThread(() =>
+            {
+                if (folder is null)
+                {
+                    return false;
+                }
 
-        model.SaveDirectory = folder.Path;
-        RefreshSaveFolder();
+                model.SaveDirectory = folder.Path;
+                RefreshSaveFolder();
+                return true;
+            });
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private void RefreshSaveFolder()
@@ -1309,7 +1368,8 @@ public sealed partial class MainWindow : Window
             return parts;
         }
 
-        if (device.Transports.Contains(TransportKind.LocalNetwork)) parts.Add(device.Transports.Contains(TransportKind.Direct) ? "Nexus Direct" : "LAN");
+        if (device.Transports.Contains(TransportKind.Direct)) parts.Add("Nexus Direct");
+        else if (device.Transports.Contains(TransportKind.LocalNetwork)) parts.Add("LAN");
         if (device.Transports.Contains(TransportKind.Bluetooth)) parts.Add("BLE");
         return parts;
     }
