@@ -28,6 +28,10 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
     public var confirmIncoming: ((UUID, @escaping (Bool) -> Void) -> Void)?
     public var appleApprove: ((UUID, @escaping (Bool) -> Void) -> Void)?
     public var appleAccepted: ((UUID) -> Void)?
+    /// A pairing over this GATT peripheral finished; the device is trusted now.
+    public var paired: ((UUID) -> Void)?
+    /// False while this device is already setting up or using a direct link.
+    public var canPair: (() -> Bool)?
     private var completion: ((Result<Credentials, Error>) -> Void)?
     public var onAdvertising: (() -> Void)?
     var requested: UUID?
@@ -177,6 +181,20 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
         switch kind {
         case 0x10, 0x11, 0x13, 0x14, 0x15, 0x16:
             try probe(value)
+        case 0x17:
+            guard value.count == 17, pair == nil, attempt == nil, canPair?() != false else {
+                reply = Data([0])
+                return nil
+            }
+            let seen = value.dropFirst().prefix(16).withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+            guard let local = core.presenceID(), seen != local, core.resolvePresence(seen) == seen else {
+                reply = Data([0])
+                return nil
+            }
+            pair = try core.beginDirectPair(seen, outgoing: false)
+            peer = nil
+            reply = Data([0x02])
+            expires = Date().addingTimeInterval(150)
         case 0x20:
             guard value.count <= 129 else { throw Failure.rejected }
             if let pair {
@@ -185,12 +203,17 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
                     self.pair = nil
                     peer = done
                     reply = Data([0x21])
+                    expires = Date().addingTimeInterval(5)
+                    DispatchQueue.main.async { [weak self] in self?.paired?(done) }
                 } else {
                     reply = Data([0x20]) + output
+                    expires = Date().addingTimeInterval(150)
                 }
             } else if reply != Data([0x21]) || value.count != 1 { throw Failure.rejected }
         case 1, 3, 5:
-            guard let peer, value.count == (kind == 5 && !apple ? 21 : 17) else { throw Failure.rejected }
+            guard let peer, value.count == (kind == 5 && !apple ? 21 : 17) else {
+                throw Failure.rejected
+            }
             if attempt == nil {
                 #if os(iOS)
                 attempt = try core.beginDirectClient(peer, saved: !apple && !HotspotDirect.enabled)
@@ -199,7 +222,9 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
                 #endif
             }
             guard let attempt else { throw Failure.rejected }
-            if kind == 5 && reply == Data([0x12]) { throw Failure.rejected }
+            if kind == 5 && reply == Data([0x12]) {
+                throw Failure.rejected
+            }
             let result = try core.directStep(attempt, packet: Data(value.prefix(17)))
             if kind == 3 && testPeer == nil {
                 // Return the ATT write immediately, even if consent takes several seconds.
@@ -293,6 +318,196 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
         request.value = Data(data.dropFirst(request.offset))
         peripheral.respond(to: request, withResult: .success)
         if reply == Data([0]) { reset() }
+    }
+}
+
+/// First-contact pairing as the BLE central: probe 0x17, then 0x20 chunks and the 0x21 end marker.
+public final class DirectPairingCentral: NSObject, CBPeripheralDelegate {
+    private enum Stage { case presence, probeWrite, probeReply, pairWrite, pairReply }
+    private static let nearbyService = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757301")
+    private let core: NexusClient
+    private let central: CBCentralManager
+    public let peripheral: CBPeripheral
+    private let expected: UUID
+    private let queue: DispatchQueue
+    private let done: (Bool, UUID?) -> Void
+    private let exchange = DirectClient.exchange
+    private var stage = Stage.presence
+    private var characteristic: CBCharacteristic?
+    private var candidates = 0
+    private var seen: UUID?
+    private var attempt: UUID?
+    private var localPeer: UUID?
+    private var remoteDone = false
+    private var pendingInput = Data()
+    private var finished = false
+    private var timeout: DispatchWorkItem?
+
+    public init(core: NexusClient, central: CBCentralManager, peripheral: CBPeripheral, expected: UUID,
+                queue: DispatchQueue, done: @escaping (Bool, UUID?) -> Void) {
+        self.core = core
+        self.central = central
+        self.peripheral = peripheral
+        self.expected = expected
+        self.queue = queue
+        self.done = done
+    }
+
+    public func start() {
+        guard !finished else { return }
+        peripheral.delegate = self
+        let token = DispatchWorkItem { [weak self] in self?.fail() }
+        timeout = token
+        queue.asyncAfter(deadline: .now() + 150, execute: token)
+        if peripheral.state == .connected {
+            discover()
+        } else {
+            central.connect(peripheral)
+        }
+    }
+
+    public func connected() {
+        guard !finished else { return }
+        discover()
+    }
+
+    public func connectionLost() {
+        guard !finished else { return }
+        fail()
+    }
+
+    private func discover() {
+        guard !finished else { return }
+        peripheral.discoverServices([DirectClient.service, Self.nearbyService])
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard !finished, peripheral === self.peripheral else { return }
+        if error != nil { fail(); return }
+        let services = (peripheral.services ?? []).filter {
+            $0.uuid == DirectClient.service || $0.uuid == Self.nearbyService
+        }
+        guard !services.isEmpty else { fail(); return }
+        candidates = services.count
+        for service in services {
+            peripheral.discoverCharacteristics([exchange], for: service)
+        }
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard !finished, peripheral === self.peripheral else { return }
+        if characteristic == nil, let found = service.characteristics?.first(where: { $0.uuid == exchange }) {
+            characteristic = found
+            stage = .presence
+            peripheral.readValue(for: found)
+            return
+        }
+        candidates -= 1
+        if candidates <= 0 && characteristic == nil { fail() }
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard !finished, peripheral === self.peripheral, characteristic.uuid == exchange else { return }
+        if error != nil { fail(); return }
+        switch stage {
+        case .probeWrite:
+            stage = .probeReply
+            peripheral.readValue(for: characteristic)
+        case .pairWrite:
+            stage = .pairReply
+            peripheral.readValue(for: characteristic)
+        default:
+            fail()
+        }
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard !finished, peripheral === self.peripheral, characteristic.uuid == exchange else { return }
+        if error != nil || characteristic.value == nil { fail(); return }
+        let value = characteristic.value ?? Data()
+        switch stage {
+        case .presence:
+            guard value.count == 16 else { fail(); return }
+            let id = value.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+            guard id == expected || core.resolvePresence(id) == expected else { fail(); return }
+            guard let local = core.presenceID(), local != id else { fail(); return }
+            seen = id
+            stage = .probeWrite
+            let probe = Data([0x17]) + withUnsafeBytes(of: local.uuid) { Data($0) }
+            peripheral.writeValue(probe, for: characteristic, type: .withResponse)
+        case .probeReply:
+            guard value == Data([0x02]), let seen else { fail(); return }
+            do { attempt = try core.beginDirectPair(seen, outgoing: true) } catch { fail(); return }
+            pendingInput = Data()
+            localPeer = nil
+            remoteDone = false
+            pump(characteristic)
+        case .pairReply:
+            if value == Data([0x21]) {
+                remoteDone = true
+                pendingInput = Data()
+            } else if value.first == 0x20 {
+                remoteDone = false
+                pendingInput = Data(value.dropFirst())
+            } else {
+                fail(); return
+            }
+            if localPeer != nil && !pendingInput.isEmpty { fail(); return }
+            pump(characteristic)
+        default:
+            fail()
+        }
+    }
+
+    private func pump(_ characteristic: CBCharacteristic) {
+        guard !finished else { return }
+        if remoteDone, let localPeer {
+            finish(localPeer)
+            return
+        }
+        var output = Data()
+        if localPeer == nil {
+            guard let attempt, let result = try? core.pairDirect(attempt, input: pendingInput) else {
+                fail(); return
+            }
+            pendingInput = Data()
+            output = result.0
+            localPeer = result.1
+        }
+        if remoteDone, let localPeer {
+            finish(localPeer)
+            return
+        }
+        stage = .pairWrite
+        if output.isEmpty && pendingInput.isEmpty {
+            queue.asyncAfter(deadline: .now() + 0.1) { [weak self, weak peripheral] in
+                guard let self, !self.finished, self.stage == .pairWrite, let peripheral else { return }
+                peripheral.writeValue(Data([0x20]), for: characteristic, type: .withResponse)
+            }
+        } else {
+            peripheral.writeValue(Data([0x20]) + output, for: characteristic, type: .withResponse)
+        }
+    }
+
+    private func finish(_ peer: UUID) {
+        guard !finished else { return }
+        finished = true
+        timeout?.cancel()
+        attempt = nil
+        peripheral.delegate = nil
+        central.cancelPeripheralConnection(peripheral)
+        done(true, peer)
+    }
+
+    private func fail() {
+        guard !finished else { return }
+        finished = true
+        timeout?.cancel()
+        if let attempt { core.cancelDirect(attempt) }
+        attempt = nil
+        peripheral.delegate = nil
+        central.cancelPeripheralConnection(peripheral)
+        done(false, nil)
     }
 }
 

@@ -7,14 +7,16 @@ public struct DesktopComputer: Equatable {
     public var online: Bool
     public var phone: Bool
     public var tablet: Bool
+    public var directPort: UInt16?
 
-    public init(id: UUID, name: String, host: String, online: Bool, phone: Bool, tablet: Bool = false) {
+    public init(id: UUID, name: String, host: String, online: Bool, phone: Bool, tablet: Bool = false, directPort: UInt16? = nil) {
         self.id = id
         self.name = name
         self.host = host
         self.online = online
         self.phone = phone
         self.tablet = tablet
+        self.directPort = directPort
     }
 }
 
@@ -60,6 +62,11 @@ public enum DesktopTarget {
         discovered.compactMap { peer in
             guard let computer = computers.first(where: { $0.id == peer.id }), !computer.phone else { return nil }
             let name = computer.name.isEmpty ? peer.name : computer.name
+            if computer.host == "127.0.0.1" {
+                guard let port = computer.directPort else { return nil }
+                return DesktopPeer(id: peer.id, name: name, host: computer.host, port: port, mode: peer.mode)
+            }
+            guard peer.host != "127.0.0.1" else { return nil }
             let host = computer.online
                 ? (choose(sessionHost: computer.host, mdnsHost: peer.host, online: true, computer: true) ?? peer.host)
                 : peer.host

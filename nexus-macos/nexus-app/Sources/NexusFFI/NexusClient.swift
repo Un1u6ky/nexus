@@ -529,10 +529,10 @@ public final class NexusClient: @unchecked Sendable {
     public func pairDirect(_ id: UUID, input: Data) throws -> (Data, UUID?) {
         var attempt = NexusUuid(bytes: id.uuid)
         var peer = NexusUuid()
-        var output = [UInt8](repeating: 0, count: 128)
+        var output = [UInt8](repeating: 0, count: 19)
         var count = 0
         try input.withUnsafeBytes {
-            try check(nexus_direct_pair_io(core, &attempt, $0.bindMemory(to: UInt8.self).baseAddress, input.count, &output, &count, &peer))
+            try check(nexus_direct_pair_io_limited(core, &attempt, $0.bindMemory(to: UInt8.self).baseAddress, input.count, &output, output.count, &count, &peer))
         }
         let done = UUID(uuid: peer.bytes)
         return (Data(output.prefix(count)), done == UUID(uuid: NexusUuid().bytes) ? nil : done)

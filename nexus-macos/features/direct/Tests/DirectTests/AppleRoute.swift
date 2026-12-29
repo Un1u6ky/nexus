@@ -1,8 +1,38 @@
 import Foundation
 import NexusDirect
 import NexusFFI
+import Network
 
-/// Two isolated cores on this Mac. Only the simulated BLE observation is injected.
+/// Exercise both directions through the real P2P service and a loopback-only
+/// echo socket in place of the desktop host. No display permissions required.
+private func testDesktopRoute(_ port: UInt16, presence: UUID) throws {
+    let options = NWParameters.udp
+    options.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 47623)
+    let host = try NWListener(using: options)
+    let viewer = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .udp)
+    defer { viewer.cancel(); host.cancel() }
+    let header = Data([78, 88, 82, 68, 2, 14] + Array(repeating: UInt8(0), count: 22))
+    let probe = header + Data(presence.uuidString.utf8) + Data(count: 65)
+    var received = false
+    host.newConnectionHandler = { connection in
+        connection.start(queue: .main)
+        connection.receiveMessage { data, _, _, _ in
+            connection.send(content: data, completion: .contentProcessed { _ in connection.cancel() })
+        }
+    }
+    host.stateUpdateHandler = { state in
+        guard case .ready = state else { return }
+        viewer.start(queue: .main)
+        viewer.receiveMessage { data, _, _, _ in received = data == probe }
+        viewer.send(content: probe, completion: .idempotent)
+    }
+    host.start(queue: .main)
+    let end = Date().addingTimeInterval(6)
+    while !received && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+    guard received else { throw NSError(domain: "AppleDirectTest", code: 4) }
+}
+
+/// Two isolated cores on this Mac. Simulate BLE discovery and carry the real pairing packets in memory.
 /// Bonjour, both TCP bridges, the TLS handshake and the file transfer are real.
 func testAppleRoute() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -42,6 +72,21 @@ func testAppleRoute() throws {
         default: break
         }
     }
+    let outgoing = try sender.beginDirectPair(receiver.presenceID()!, outgoing: true)
+    let incoming = try receiver.beginDirectPair(sender.presenceID()!, outgoing: false)
+    var pending = Data()
+    var paired = [UUID?](repeating: nil, count: 2)
+    let pairingDeadline = Date().addingTimeInterval(10)
+    while paired.contains(nil) {
+        guard Date() < pairingDeadline else { throw NSError(domain: "AppleDirectTest", code: 3) }
+        for (index, item) in [(sender, outgoing), (receiver, incoming)].enumerated() where paired[index] == nil {
+            (pending, paired[index]) = try item.0.pairDirect(item.1, input: pending)
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+    }
+    precondition(paired == [target, source])
+    a.allow(target)
+    b.allow(source)
     let end = Date().addingTimeInterval(25)
     var started = false
     let done = DispatchSemaphore(value: 0)
@@ -51,7 +96,8 @@ func testAppleRoute() throws {
         let devices = try sender.devices()
         a.update(devices)
         b.update(try receiver.devices())
-        if !started, let peer = devices.first(where: a.owns) {
+        if !started, let peer = devices.first(where: a.owns), let port = a.desktopPort(target) {
+            try testDesktopRoute(port, presence: sender.presenceID()!)
             started = true
             DispatchQueue.global().async {
                 defer { done.signal() }

@@ -45,6 +45,7 @@
 	<array>
 		<string>_nexus._tcp</string>
 		<string>_nxs-direct._tcp</string>
+		<string>_nxs-rd._udp</string>
 		<string>_nexusrd._udp</string>
 		<string>_nexus-web._tcp</string>
 	</array>

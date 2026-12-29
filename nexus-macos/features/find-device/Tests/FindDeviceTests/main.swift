@@ -28,6 +28,9 @@ check(FindTone.pick([], defaultOutput: 7) == 7, "with no outputs listed the defa
 check(RadioTiming.rescanSeconds <= 20, "the scan starts over at least as often as devices are read")
 check(RadioTiming.rescanSeconds * 2 < RadioTiming.sightingSeconds, "a device heard by every other scan still stays listed")
 check(RadioTiming.readAgainSeconds < RadioTiming.rescanSeconds, "a PC read a few seconds late is read again on the next scan")
+check(RadioTiming.linuxRefreshSeconds > RadioTiming.rescanSeconds &&
+      RadioTiming.linuxRefreshSeconds + RadioTiming.readLinkSeconds < RadioTiming.sightingSeconds,
+      "a Linux Link write covers a scan and leaves time to resume reads")
 check(RadioTiming.rescanSeconds + RadioTiming.readLinkSeconds < RadioTiming.sightingSeconds, "a PC stays on BLE across one slow read")
 check(RadioTiming.readsAdvertised(due: true, reading: false), "a device advertised without addresses is read when due")
 check(!RadioTiming.readsAdvertised(due: true, reading: true), "not while a read of it is under way")

@@ -72,11 +72,22 @@ struct MediaPage: View {
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
         .onAppear { model.microphoneDriver = MicrophoneDriver.currentStatus() }
+        .onDisappear { model.cancelMediaStart() }
+        .onChange(of: phone?.deviceId) { _, _ in model.cancelMediaStart() }
+        .onChange(of: area) { _, _ in model.cancelMediaStart() }
+        .onChange(of: model.trusting) { _, current in
+            if current == nil { model.cancelMediaStart() }
+        }
     }
 
     /// Camera and microphone are one more tab away, but they still share one session with this one.
     @ViewBuilder
     private var sharedSessionNote: some View {
+        if let id = phone?.deviceId, model.pendingMedia == id ||
+            model.devices.contains(where: { $0.deviceId == id && $0.canTryDirect }),
+           let message = model.statusMessage {
+            Text(verbatim: message)
+        }
         let other: AppArea = area == .remoteCamera ? .remoteAudio : .remoteCamera
         if pageVisibility.shows(other) {
             Text("Camera and microphone share one session: stopping one leaves the other running.")
@@ -114,7 +125,7 @@ struct MediaPage: View {
                 }
                 Button("Stop", action: model.stopRemoteCamera)
             } else {
-                Button("Start", action: model.startRemoteCamera)
+                startButton(camera: true)
             }
         }
     }
@@ -153,8 +164,21 @@ struct MediaPage: View {
             } else if model.canStopAudio {
                 Button("Stop", action: model.stopRemoteAudio)
             } else {
-                Button("Start", action: model.startRemoteAudio)
+                startButton(camera: false)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func startButton(camera: Bool) -> some View {
+        if let id = phone?.deviceId, model.pendingMedia == id {
+            ProgressView().controlSize(.small)
+            Button("Cancel", action: model.cancelMediaStart)
+        } else {
+            Button("Start") {
+                if let id = phone?.deviceId { model.startRemoteMedia(from: id, camera: camera) }
+            }
+            .disabled(phone == nil || model.trusting != nil)
         }
     }
 

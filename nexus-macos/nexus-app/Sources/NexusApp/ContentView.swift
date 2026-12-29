@@ -673,17 +673,40 @@ struct ContentView: View {
                     watchPaste: model.watchFilePaste
                 )
             case .remoteDesktop:
-                RemoteDesktopView(desktop: desktop, identity: { model.localIdentity() }, only: target.map { ($0.deviceId, $0.deviceName) })
-            case .virtualDisplay:
-                VirtualDisplayView(model: virtualDisplay, identity: { model.localIdentity() }, only: target.map { ($0.deviceId, $0.deviceName) }) { id in
-                    let record = model.trusted.first { $0.deviceId == id }
-                    return AnyView(DeviceTileIcon(
-                        platform: record?.platform ?? .ios,
-                        size: 30,
-                        online: nil,
-                        isIPad: record.map { model.isIPad($0) } ?? false
+                RemoteDesktopView(
+                    desktop: desktop,
+                    identity: { model.localIdentity() },
+                    only: target.map { ($0.deviceId, $0.deviceName) },
+                    directSection: AnyView(DirectScreenSection(
+                        model: model,
+                        desktop: desktop,
+                        virtual: false,
+                        only: target?.deviceId,
+                        open: { desktop.view($0) }
                     ))
-                }
+                )
+            case .virtualDisplay:
+                VirtualDisplayView(
+                    model: virtualDisplay,
+                    identity: { model.localIdentity() },
+                    only: target.map { ($0.deviceId, $0.deviceName) },
+                    phoneIcon: { id in
+                        let record = model.trusted.first { $0.deviceId == id }
+                        return AnyView(DeviceTileIcon(
+                            platform: record?.platform ?? .ios,
+                            size: 30,
+                            online: nil,
+                            isIPad: record.map { model.isIPad($0) } ?? false
+                        ))
+                    },
+                    directSection: AnyView(DirectScreenSection(
+                        model: model,
+                        desktop: virtualDisplay.desktop,
+                        virtual: true,
+                        only: target?.deviceId,
+                        open: { virtualDisplay.use($0) }
+                    ))
+                )
             case .clipboardSync:
                 ClipboardSyncView(
                     peers: model.devices.filter { $0.trust == .trusted && hub.permissions.allows(.clipboard, $0.deviceId) }.map { ClipboardPeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) },
@@ -732,9 +755,123 @@ struct ContentView: View {
                 host: device.lanService?.host ?? "",
                 online: device.online,
                 phone: device.platform == .ios || device.platform == .android,
-                tablet: (device.platform == .ios || device.platform == .android) && device.capabilities.contains(Capability(rawValue: "phone-client"))
+                tablet: (device.platform == .ios || device.platform == .android) && device.capabilities.contains(Capability(rawValue: "phone-client")),
+                directPort: model.desktopPorts[device.deviceId]
             )
         }
+    }
+}
+
+/// Starts Nexus Direct from a Screen page for a trusted computer that is
+/// nearby over Bluetooth but has no network route yet. Switching pages or
+/// changing the chosen device drops the wait and never opens a later answer.
+private struct DirectScreenSection: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var desktop: DesktopController
+    let virtual: Bool
+    let only: UUID?
+    let open: (DesktopPeer) -> Void
+    @State private var pending: UUID?
+    @State private var connected: UUID?
+    @State private var message: String?
+
+    private var nearby: [NearbyDevice] {
+        model.devices.filter { device in
+            device.trust == .trusted && device.online && device.transports.contains(.bluetooth) &&
+                device.lanService == nil && [.macos, .windows, .linux].contains(device.platform) &&
+                (only == nil || device.deviceId == only) &&
+                !desktop.peers.contains(where: { $0.id == device.deviceId })
+        }
+    }
+
+    var body: some View {
+        if pending != nil || message != nil || !nearby.isEmpty {
+            Section("Nexus Direct") {
+                if let pending {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(virtual
+                            ? String(localized: "Waiting for the computer to offer itself as a display…")
+                            : String(localized: "Waiting for the computer to share its screen…"))
+                        Spacer()
+                        Button("Cancel") {
+                            self.pending = nil
+                            connected = nil
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .task(id: pending) { await wait(for: pending) }
+                    .onDisappear {
+                        if self.pending == pending {
+                            self.pending = nil
+                            connected = nil
+                        }
+                    }
+                } else {
+                    ForEach(nearby, id: \.deviceId) { device in
+                        Button {
+                            start(device.deviceId)
+                        } label: {
+                            Label("Connect to \(device.deviceName)", systemImage: "wifi")
+                        }
+                        .disabled(model.trusting != nil)
+                    }
+                    if let message {
+                        Text(verbatim: message).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onChange(of: only) { _, _ in
+                pending = nil
+                connected = nil
+                message = nil
+            }
+        }
+    }
+
+    private func start(_ id: UUID) {
+        guard pending == nil, model.trusting == nil else { return }
+        message = nil
+        connected = nil
+        pending = id
+        model.requestDirect(id, then: { peer in
+            guard pending == id, peer == id else { return }
+            connected = id
+        }, failed: {
+            guard pending == id else { return }
+            pending = nil
+            connected = nil
+            message = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+        })
+    }
+
+    @MainActor
+    private func wait(for id: UUID) async {
+        let deadline = ContinuousClock.now + .seconds(140)
+        var probeDeadline: ContinuousClock.Instant?
+        while !Task.isCancelled && pending == id && .now < deadline {
+            if let peer = desktop.peers.first(where: { $0.id == id && (only == nil || only == id) }) {
+                pending = nil
+                connected = nil
+                open(peer)
+                return
+            }
+            let routeReady = connected == id || model.devices.first(where: { $0.deviceId == id })?.lanService != nil
+            if routeReady {
+                if probeDeadline == nil { probeDeadline = .now + .seconds(12) }
+                if let probeDeadline, .now >= probeDeadline { break }
+            } else if model.trusting == nil && connected != id {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        guard !Task.isCancelled && pending == id else { return }
+        pending = nil
+        let ready = connected == id || probeDeadline != nil
+        connected = nil
+        message = ready
+            ? String(localized: "Connected. Start screen sharing or Add Display on the computer.")
+            : String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
     }
 }
 

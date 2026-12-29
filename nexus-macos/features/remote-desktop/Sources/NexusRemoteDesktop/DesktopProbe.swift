@@ -19,10 +19,10 @@ final class DesktopProbe {
     /// Sends one probe to every address of every target. The socket opens on the first call.
     /// `localID` is this computer's rotating id and `publicKey` 65 zero bytes: a probe that reaches a stranger
     /// at an old address names nothing.
-    func send(_ targets: [(id: UUID, host: String)], localID: UUID, publicKey: Data) {
+    func send(_ targets: [(id: UUID, host: String, port: UInt16)], localID: UUID, publicKey: Data) {
         guard publicKey.count == 65 else { return }
         lock.lock()
-        expected = Dictionary(targets.map { ($0.host, $0.id) }, uniquingKeysWith: { first, _ in first })
+        expected = Dictionary(targets.map { ("\($0.host):\($0.port)", $0.id) }, uniquingKeysWith: { first, _ in first })
         let wanted = Set(targets.map(\.id))
         seen = seen.filter { wanted.contains($0.key) && Date().timeIntervalSince($0.value.at) < Self.lifetime }
         lock.unlock()
@@ -30,7 +30,7 @@ final class DesktopProbe {
         guard !targets.isEmpty, let socket = open() else { return }
         let packet = DesktopPacket(kind: .probe, payload: DesktopProbeMessage.request(id: localID, publicKey: publicKey))
         for target in targets {
-            if let address = DesktopSocket.address(host: target.host, port: DesktopTarget.port) {
+            if let address = DesktopSocket.address(host: target.host, port: target.port) {
                 socket.send(packet, to: address)
             }
         }
@@ -77,11 +77,12 @@ final class DesktopProbe {
         let host = DesktopSocket.host(address)
         lock.lock()
         // Only the computer that was asked at this address may answer for it.
-        guard expected[host] == id else {
+        let port = UInt16(bigEndian: address.sin_port)
+        guard expected["\(host):\(port)"] == id else {
             lock.unlock()
             return
         }
-        seen[id] = (DesktopPeer(id: id, name: "", host: host, port: DesktopTarget.port, mode: answer.mode), Date())
+        seen[id] = (DesktopPeer(id: id, name: "", host: host, port: port, mode: answer.mode), Date())
         lock.unlock()
         publish()
     }
@@ -116,12 +117,13 @@ public enum DesktopProbeMessage {
     }
 
     /// Each IPv4 address the file session knows for a trusted computer that is online.
-    public static func targets(_ computers: [DesktopComputer]) -> [(id: UUID, host: String)] {
+    public static func targets(_ computers: [DesktopComputer]) -> [(id: UUID, host: String, port: UInt16)] {
         computers.filter { $0.online && !$0.phone }.flatMap { computer in
             computer.host.split(separator: ",")
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter(DesktopTarget.ipv4)
-                .map { (id: computer.id, host: $0) }
+                .filter { $0 != "127.0.0.1" || computer.directPort != nil }
+                .map { (id: computer.id, host: $0, port: $0 == "127.0.0.1" ? computer.directPort ?? DesktopTarget.port : DesktopTarget.port) }
         }
     }
 

@@ -9,13 +9,16 @@ public struct VirtualDisplayView: View {
     var only: (id: UUID, name: String)?
     /// The phone's tile as on the Devices page, from the window: the iPhone and Android in their own colours.
     var phoneIcon: (UUID) -> AnyView
+    /// An optional section built by the window, such as Nexus Direct buttons for nearby computers.
+    var directSection: AnyView?
 
-    public init(model: VirtualDisplayController, identity: @escaping () -> (id: UUID, name: String)?, only: (id: UUID, name: String)? = nil, phoneIcon: @escaping (UUID) -> AnyView) {
+    public init(model: VirtualDisplayController, identity: @escaping () -> (id: UUID, name: String)?, only: (id: UUID, name: String)? = nil, phoneIcon: @escaping (UUID) -> AnyView, directSection: AnyView? = nil) {
         self.model = model
         self.desktop = model.desktop
         self.identity = identity
         self.only = only
         self.phoneIcon = phoneIcon
+        self.directSection = directSection
     }
 
     private var shown: [DesktopPeer] {
@@ -45,6 +48,9 @@ public struct VirtualDisplayView: View {
 
     public var body: some View {
         Form {
+            if let directSection {
+                directSection
+            }
             if !onlyPhone {
                 Section {
                     if shown.isEmpty {

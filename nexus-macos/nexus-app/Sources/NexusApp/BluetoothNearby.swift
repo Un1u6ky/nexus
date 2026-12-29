@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import OSLog
 import NexusCore
+import NexusFFI
 import NexusFindDevice
 import NexusDirect
 
@@ -58,6 +59,30 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var reading: [UUID: UUID] = [:]
     weak var direct: DirectClient?
     private var wake: (peripheral: CBPeripheral, service: CBUUID, request: DirectRequest, token: UUID, done: (Bool) -> Void)?
+    private var pairer: DirectPairingCentral?
+
+    /// First-contact pairing with an unconfirmed device nearby over BLE.
+    func requestPair(_ id: UUID, core: NexusClient, done: @escaping (Bool, UUID?) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let central = self.central, central.state == .poweredOn,
+                  let peripheral = self.peripheralOf[id], self.pairer == nil, self.wake == nil else {
+                DispatchQueue.main.async { done(false, nil) }
+                return
+            }
+            self.reading[peripheral.identifier] = nil
+            let helper = DirectPairingCentral(core: core, central: central, peripheral: peripheral,
+                                              expected: id, queue: .main) { [weak self] ok, peer in
+                guard let self else { done(ok, peer); return }
+                self.pairer = nil
+                self.seen[peripheral.identifier] = nil
+                self.reading[peripheral.identifier] = nil
+                peripheral.delegate = self
+                DispatchQueue.main.async { done(ok, peer) }
+            }
+            self.pairer = helper
+            helper.start()
+        }
+    }
 
     func requestDirect(_ request: DirectRequest, windows: Bool, done: @escaping (Bool) -> Void) {
         DispatchQueue.main.async { [weak self] in
@@ -89,6 +114,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     private let bluetoothLog = Logger(subsystem: "local.nexus.macos", category: "Bluetooth")
     private var infoAt: [UUID: Date] = [:]
+    private var linuxPresenceAt: [UUID: Date] = [:]
     private var infoFailed: [UUID: Date] = [:]
 
     func ring(device: UUID, packet: Data) {
@@ -238,6 +264,13 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         }
         guard ours || services.contains(Self.service) else { return }
         guard seen[peripheral.identifier] == nil else { return }
+        if let known = nexusOf[peripheral.identifier], pending[known] == nil,
+           let received = linuxPresenceAt[known],
+           Date().timeIntervalSince(received) < RadioTiming.linuxRefreshSeconds {
+            // Keep the peripheral for a user-initiated Direct connection or confirmation.
+            peripheralOf[known] = peripheral
+            return
+        }
         // A Windows PC advertises only the service. Reading its info on every advertisement kept a link to it
         // open nearly all the time, and the PC stopped answering both this Mac and its own reads.
         if let known = nexusOf[peripheral.identifier], pending[known] == nil,
@@ -270,10 +303,18 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        if let pairer, pairer.peripheral === peripheral {
+            pairer.connected()
+            return
+        }
         peripheral.discoverServices([wake.flatMap { $0.peripheral === peripheral ? $0.service : nil } ?? Self.service])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if let pairer, pairer.peripheral === peripheral {
+            pairer.connectionLost()
+            return
+        }
         reading[peripheral.identifier] = nil
         if let nexus = nexusOf[peripheral.identifier] {
             infoFailed[nexus] = Date()
@@ -283,6 +324,10 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     /// A phone whose Bluetooth went off and on drops the link without an answer. It is read again when it is back.
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        if let pairer, pairer.peripheral === peripheral {
+            pairer.connectionLost()
+            return
+        }
         reading[peripheral.identifier] = nil
         seen[peripheral.identifier] = nil
     }
@@ -379,6 +424,13 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             peripheral.respond(to: first, withResult: sighting == nil ? .invalidAttributeValueLength : .success)
             if let sighting {
                 bluetoothLog.info("Received desktop presence over GATT")
+                if sighting.platform == "linux" {
+                    // Linux writes back over its short Info connection. Connecting
+                    // back for the same data can block other peers on older radios.
+                    nexusOf[first.central.identifier] = sighting.id
+                    linuxPresenceAt[sighting.id] = Date()
+                    linuxPresenceAt = linuxPresenceAt.filter { Date().timeIntervalSince($0.value) < RadioTiming.linuxRefreshSeconds }
+                }
                 if sighting.platform == "windows",
                    linkCharacteristic?.subscribedCentrals?.contains(where: { $0.identifier == first.central.identifier }) == true {
                     // This PC already sent the info we would connect back to read.

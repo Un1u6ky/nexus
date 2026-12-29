@@ -153,6 +153,7 @@ final class AppModel: ObservableObject {
     }
     @Published var cameraSelection: UUID?
     @Published var audioSelection: UUID?
+    @Published private(set) var pendingMedia: UUID?
     @Published var cameraConnection = String(localized: "Not connected")
     @Published var audioConnection = String(localized: "Not connected")
     private var mediaAttempt = 0
@@ -226,6 +227,7 @@ final class AppModel: ObservableObject {
     private var direct: DirectSession?
     var desktopBusy: () -> Bool = { false }
     private var appleDirect: AppleDirect?
+    @Published private(set) var desktopPorts: [UUID: UInt16] = [:]
     private var radio: BluetoothNearby?
     private var selfId = UUID()
     private let findAlarm = FindAlarm()
@@ -460,6 +462,15 @@ final class AppModel: ObservableObject {
             direct.radio.confirmIncoming = { [weak self] id, decision in self?.confirmDirect(id, decision) ?? decision(false) }
             direct.radio.appleApprove = { [weak self] id, decision in self?.confirmDirect(id, decision) ?? decision(false) }
             direct.radio.appleAccepted = { [weak self] id in self?.appleDirect?.allow(id); self?.refresh() }
+            direct.radio.paired = { [weak self] peer in
+                DispatchQueue.main.async {
+                    if self?.trusting == peer {
+                        self?.trusting = nil
+                        self?.statusMessage = nil
+                    }
+                    self?.refresh()
+                }
+            }
             appleDirect = AppleDirect(core: client)
             radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
@@ -468,7 +479,8 @@ final class AppModel: ObservableObject {
                 return self.updateWouldInterrupt || self.desktopBusy() || self.pointerAway ||
                     self.sharedPointerEnabled && !self.pointerNeighbors.isEmpty ||
                     self.features.streaming.playing != nil || self.features.streaming.hearing != nil ||
-                    !self.pendingFileNames.isEmpty || self.incomingOffer != nil
+                    !self.pendingFileNames.isEmpty || self.incomingOffer != nil ||
+                    self.transfers.values.contains { !$0.phase.isTerminal }
             }
             direct.status = { [weak self] message in self?.statusMessage = message }
             self.direct = direct
@@ -621,15 +633,15 @@ final class AppModel: ObservableObject {
     }
 
     private var cameraTarget: NearbyDevice? {
-        if let cameraSelection, let target = mediaTargets.first(where: { $0.deviceId == cameraSelection }) {
-            return target
+        if let cameraSelection {
+            return mediaTargets.first { $0.deviceId == cameraSelection }
         }
         return mediaTargets.count == 1 ? mediaTargets[0] : nil
     }
 
     private var audioTarget: NearbyDevice? {
-        if let audioSelection, let target = mediaTargets.first(where: { $0.deviceId == audioSelection }) {
-            return target
+        if let audioSelection {
+            return mediaTargets.first { $0.deviceId == audioSelection }
         }
         return mediaTargets.count == 1 ? mediaTargets[0] : nil
     }
@@ -687,7 +699,37 @@ final class AppModel: ObservableObject {
         return String(localized: "The other device is not on this network.")
     }
 
-    func startRemoteCamera() {
+    /// Keep the request tied to the device the user picked. In particular, a
+    /// different phone becoming reachable must not start its microphone.
+    func startRemoteMedia(from id: UUID, camera: Bool) {
+        guard let device = devices.first(where: { $0.deviceId == id && $0.online && $0.trust == .trusted }) else { return }
+        if camera { cameraSelection = id; cameraError = nil }
+        else { audioSelection = id; microphoneError = nil }
+        if device.canTryDirect {
+            guard trusting == nil, pendingMedia == nil else { return }
+            pendingMedia = id
+            requestDirect(id, then: { [weak self] peer in
+                guard let self else { return }
+                let wasPending = self.pendingMedia == id
+                self.pendingMedia = nil
+                guard wasPending, peer == id,
+                      self.area == (camera ? .remoteCamera : .remoteAudio),
+                      (camera ? self.cameraSelection : self.audioSelection) == id,
+                      self.mediaTargets.contains(where: { $0.deviceId == id }) else { return }
+                if camera { self.startRemoteCamera() } else { self.startRemoteAudio() }
+            }, failed: { [weak self] in
+                if self?.pendingMedia == id { self?.pendingMedia = nil }
+            })
+        } else if camera {
+            startRemoteCamera()
+        } else {
+            startRemoteAudio()
+        }
+    }
+
+    func cancelMediaStart() { pendingMedia = nil }
+
+    private func startRemoteCamera() {
         guard let phone = cameraTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else {
             cameraError = awayMessage(cameraSelection)
             return
@@ -714,7 +756,7 @@ final class AppModel: ObservableObject {
         reconcileMedia()
     }
 
-    func startRemoteAudio() {
+    private func startRemoteAudio() {
         guard let phone = audioTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else {
             microphoneError = awayMessage(audioSelection)
             return
@@ -1780,19 +1822,24 @@ final class AppModel: ObservableObject {
         let deviceName = device.deviceName
         for url in urls {
             let client = client
+            let name = url.lastPathComponent
             Task.detached {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let client else { return }
+                await MainActor.run {
+                    self.pendingFileNames.append(name)
+                    self.peerNames[deviceId] = deviceName
+                }
                 do {
-                    guard let client else { return }
-                    await MainActor.run {
-                        self.pendingFileNames.append(url.lastPathComponent)
-                        self.peerNames[deviceId] = deviceName
-                    }
                     let peer = try client.connectDevice(deviceId)
                     _ = try client.sendFile(path: url.path, to: peer)
-                    await MainActor.run { self.refresh() }
+                    await MainActor.run {
+                        self.forgetPendingFile(name)
+                        self.refresh()
+                    }
                 } catch {
+                    await MainActor.run { self.forgetPendingFile(name) }
                     let message = (error as? NexusError)?.userMessage ?? String(localized: "The file could not be sent.")
                     if message == "cancelled" { return }
                     await MainActor.run { self.statusMessage = message }
@@ -1809,19 +1856,37 @@ final class AppModel: ObservableObject {
         let client = client
         let names = paths.map { URL(fileURLWithPath: $0).lastPathComponent }
         Task.detached {
+            guard let client else { return }
+            await MainActor.run {
+                self.pendingFileNames.append(contentsOf: names)
+                self.peerNames[id] = deviceName
+            }
             do {
-                guard let client else { return }
-                await MainActor.run {
-                    self.pendingFileNames.append(contentsOf: names)
-                    self.peerNames[id] = deviceName
-                }
                 let peer = try client.connectDevice(id)
                 try client.sendDrag(paths: paths, drag: UUID(), to: peer)
-                await MainActor.run { self.refresh() }
+                await MainActor.run {
+                    self.forgetPendingFiles(names)
+                    self.refresh()
+                }
             } catch {
+                await MainActor.run { self.forgetPendingFiles(names) }
                 let message = (error as? NexusError)?.userMessage ?? String(localized: "The files could not be sent.")
                 if message == "cancelled" { return }
                 await MainActor.run { self.statusMessage = message }
+            }
+        }
+    }
+
+    /// A send that ended, failed or was cancelled must not leave the pending name behind:
+    /// `busy` treats a non-empty queue as a transfer in progress and blocks Nexus Direct.
+    private func forgetPendingFile(_ name: String) {
+        forgetPendingFiles([name])
+    }
+
+    private func forgetPendingFiles(_ names: [String]) {
+        for name in names {
+            if let index = pendingFileNames.firstIndex(of: name) {
+                pendingFileNames.remove(at: index)
             }
         }
     }
@@ -1869,13 +1934,37 @@ final class AppModel: ObservableObject {
         record("[TRANSFER] cancelled")
     }
 
-    private func requestDirect(_ id: UUID, then action: ((UUID) -> Void)? = nil) {
+    func requestDirect(_ id: UUID, then action: ((UUID) -> Void)? = nil, failed: (() -> Void)? = nil) {
         guard trusting == nil, let direct, let client, let radio,
-              let device = devices.first(where: { $0.deviceId == id }) else { return }
+              let device = devices.first(where: { $0.deviceId == id }) else {
+            failed?()
+            return
+        }
+        let plan = client.directPlan(id)
+        if plan == .lan || plan == .connected {
+            refresh()
+            let live = devices.first(where: { $0.deviceId == id })
+            let ready = plan == .connected
+                ? live?.online == true && live?.transports.contains(.direct) == true
+                : live?.lanService != nil
+            guard ready else {
+                statusMessage = String(localized: "The device is no longer available for Nexus Direct.")
+                failed?()
+                return
+            }
+            if let action { action(id) }
+            else if device.trust == .unknown { trustDevice(id) }
+            else { selectedID = id }
+            return
+        }
+        guard [.apple, .join, .joinWindows].contains(plan) else {
+            statusMessage = String(localized: "The device is no longer available for Nexus Direct.")
+            failed?()
+            return
+        }
         trusting = id
-        let apple = device.platform == .macos || device.platform == .ios
         statusMessage = String(localized: "Waiting for the other device to allow this connection.")
-        if apple {
+        if plan == .apple {
             radio.requestDirect(DirectRequest(core: client, peer: id, apple: true), windows: false) { [weak self] ok in
                 guard let self else { return }
                 if ok {
@@ -1884,6 +1973,7 @@ final class AppModel: ObservableObject {
                 } else {
                     self.trusting = nil
                     self.statusMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+                    failed?()
                 }
             }
             return
@@ -1898,24 +1988,27 @@ final class AppModel: ObservableObject {
                 action?(peer)
             } else {
                 self.statusMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+                failed?()
             }
         }
         if device.trust == .trusted {
-            radio.requestDirect(DirectRequest(core: client, peer: id, apple: false), windows: device.platform == .windows) { _ in }
+            radio.requestDirect(DirectRequest(core: client, peer: id, apple: false), windows: plan == .joinWindows) { [weak direct] ok in
+                if !ok { direct?.requestFailed(id) }
+            }
         }
     }
 
     private func waitForAppleDirect(_ id: UUID, deadline: Date, then action: ((UUID) -> Void)?) {
         guard trusting == id else { return }
         refresh()
-        if devices.first(where: { $0.deviceId == id })?.transports.contains(.direct) == true {
+        if devices.first(where: { $0.deviceId == id })?.lanService != nil {
             trusting = nil
             statusMessage = nil
             selectedID = id
             action?(id)
         } else if Date() >= deadline {
             trusting = nil
-            statusMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+            statusMessage = String(localized: "The peer-to-peer Wi-Fi connection timed out. Keep Nexus open on both devices.")
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.waitForAppleDirect(id, deadline: deadline, then: action)
@@ -1929,6 +2022,24 @@ final class AppModel: ObservableObject {
             return
         }
         guard trusting == nil else { return }
+        let device = devices.first(where: { $0.deviceId == id })
+        let bleOnly = device?.trust == .unknown && device?.online == true &&
+            device?.transports.contains(.bluetooth) == true && device?.lanService == nil
+        if bleOnly, let client, let radio {
+            trusting = id
+            statusMessage = String(localized: "Waiting for the other device to allow this connection.")
+            radio.requestPair(id, core: client) { [weak self] ok, _ in
+                guard let self else { return }
+                self.trusting = nil
+                if ok {
+                    self.statusMessage = nil
+                    self.refresh()
+                } else {
+                    self.statusMessage = String(localized: "The device could not be confirmed.")
+                }
+            }
+            return
+        }
         trusting = id
         statusMessage = String(localized: "Waiting for the other device to allow this connection.")
         let client = client
@@ -2072,6 +2183,10 @@ final class AppModel: ObservableObject {
         // and on the Clipboard page every such redraw leaves a tracking record behind in SwiftUI.
         if let found = try? client.devices() {
             appleDirect?.update(found)
+            let ports = Dictionary(uniqueKeysWithValues: found.compactMap { device in
+                appleDirect?.desktopPort(device.id).map { (device.id, $0) }
+            })
+            if ports != desktopPorts { desktopPorts = ports }
             let next = retainDevices(found.map(nearbyDevice))
             if !Self.sameDevices(devices, next) {
                 devices = next

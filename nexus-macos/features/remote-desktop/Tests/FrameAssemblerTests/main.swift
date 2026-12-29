@@ -118,6 +118,11 @@ check(DesktopTarget.choose(sessionHost: "", mdnsHost: "192.168.1.20", online: tr
 check(DesktopTarget.choose(sessionHost: "100.64.1.8", mdnsHost: "192.168.1.20", online: false, computer: true) == nil, "an offline computer is not a desktop target")
 check(DesktopTarget.choose(sessionHost: "100.64.1.8", mdnsHost: "", online: true, computer: false) == nil, "a phone is not a desktop target")
 check(DesktopTarget.port == 47623, "the desktop listens on the fixed port")
+let loopback = DesktopComputer(id: UUID(), name: "Direct", host: "127.0.0.1", online: true, phone: false)
+check(DesktopProbeMessage.targets([loopback]).isEmpty, "never probe the viewer's own screen through a TCP bridge")
+var bridged = loopback
+bridged.directPort = 51023
+check(DesktopProbeMessage.targets([bridged]).first?.port == 51023, "probe the peer-specific UDP port")
 
 check(DesktopTarget.admitsWithoutPrompt(known: false, mobile: true, tablet: true, virtual: false), "a trusted tablet joins a shared desktop")
 check(!DesktopTarget.admitsWithoutPrompt(known: true, mobile: true, tablet: false, virtual: false), "an ordinary phone still needs desktop consent")

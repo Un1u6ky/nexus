@@ -6,11 +6,14 @@ public struct RemoteDesktopView: View {
     var identity: () -> (id: UUID, name: String)?
     /// The computer chosen in the toolbar: only it is listed. Nil lists every computer found.
     var only: (id: UUID, name: String)?
+    /// An optional section built by the window, such as Nexus Direct buttons for nearby computers.
+    var directSection: AnyView?
 
-    public init(desktop: DesktopController, identity: @escaping () -> (id: UUID, name: String)?, only: (id: UUID, name: String)? = nil) {
+    public init(desktop: DesktopController, identity: @escaping () -> (id: UUID, name: String)?, only: (id: UUID, name: String)? = nil, directSection: AnyView? = nil) {
         self.desktop = desktop
         self.identity = identity
         self.only = only
+        self.directSection = directSection
     }
 
     private var shown: [DesktopPeer] {
@@ -48,6 +51,9 @@ public struct RemoteDesktopView: View {
 
     private var detail: some View {
         Form {
+            if let directSection {
+                directSection
+            }
             Section {
                 if shown.isEmpty {
                     HStack(spacing: 12) {

@@ -7,13 +7,27 @@ import NexusFFI
 /// A saved network name is used only for the duration of the association.
 /// Never read the old password or pass a Direct password on a command line.
 private final class WiFiLease {
+    enum Failure: Error {
+        case scan, missing, changed, association, address
+
+        var message: String {
+            switch self {
+            case .scan: return String(localized: "Could not scan for Wi-Fi networks. Check Location Services.")
+            case .missing: return String(localized: "The temporary Wi-Fi network did not appear. Keep both devices nearby and try again.")
+            case .changed: return String(localized: "Wi-Fi changed during setup. Try connecting again.")
+            case .association: return String(localized: "Could not join the temporary Wi-Fi network.")
+            case .address: return String(localized: "The temporary network did not assign an IP address.")
+            }
+        }
+    }
+
     let wifi: CWInterface
     let name: String
     let previous: String?
     private var joined: String?
     private var local: [UInt8]?
 
-    static func address(_ name: String) -> [UInt8]? {
+    static func address(_ name: String, matching host: [UInt8]? = nil) -> [UInt8]? {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let list else { return nil }
         defer { freeifaddrs(list) }
@@ -22,16 +36,27 @@ private final class WiFiLease {
             current = item.ifa_next
             guard String(cString: item.ifa_name) == name, let address = item.ifa_addr,
                   address.pointee.sa_family == AF_INET else { continue }
-            return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+            let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
                 withUnsafeBytes(of: $0.pointee.sin_addr) { Array($0) }
             }
+            if let host {
+                guard host.count == 4, ip != host, let netmask = item.ifa_netmask else { continue }
+                let mask = netmask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                    withUnsafeBytes(of: $0.pointee.sin_addr) { Array($0) }
+                }
+                guard mask.contains(where: { $0 != 0 }),
+                      ip.indices.allSatisfy({ (ip[$0] & mask[$0]) == (host[$0] & mask[$0]) }) else { continue }
+            }
+            return ip
         }
         return nil
     }
 
     static func connected(_ wifi: CWInterface) -> Bool {
-        guard let name = wifi.interfaceName else { return true }
-        return wifi.wlanChannel() != nil || wifi.ssid() != nil || address(name) != nil
+        // wlanChannel() and an old IPv4 address can stay behind after a network is gone.
+        // SSID (when Location is allowed) and RSSI are zero/absent only while not associated.
+        guard wifi.interfaceName != nil else { return true }
+        return wifi.ssid() != nil || wifi.rssiValue() != 0
     }
 
     init?(_ wifi: CWInterface) {
@@ -43,21 +68,31 @@ private final class WiFiLease {
     }
 
     func connect(_ credentials: DirectClient.Credentials, host: [UInt8], allowed: () -> Bool) throws -> [UInt8] {
-        let found = try wifi.scanForNetworks(withSSID: Data(credentials.ssid.utf8))
-        guard let network = found.first(where: { $0.ssid == credentials.ssid }),
-              wifi.ssid() == previous, previous != nil || !Self.connected(wifi), allowed() else {
-            throw DirectClient.Failure.rejected
+        let start = ProcessInfo.processInfo.systemUptime
+        var network: CWNetwork?
+        var scanned = false
+        for delay in [0.0, 0.5, 1, 2, 3] {
+            guard ProcessInfo.processInfo.systemUptime - start + delay < 12 else { break }
+            Thread.sleep(forTimeInterval: delay)
+            guard allowed() else { throw Failure.changed }
+            guard let found = try? wifi.scanForNetworks(withSSID: Data(credentials.ssid.utf8)) else { continue }
+            scanned = true
+            network = found.first { $0.ssid == credentials.ssid }
+            if network != nil { break }
         }
+        guard let network else { throw scanned ? Failure.missing : Failure.scan }
+        guard wifi.ssid() == previous, previous != nil || !Self.connected(wifi), allowed() else { throw Failure.changed }
         joined = credentials.ssid
-        try wifi.associate(to: network, password: credentials.password)
+        do { try wifi.associate(to: network, password: credentials.password) }
+        catch { throw Failure.association }
         for _ in 0..<50 {
-            if let ip = Self.address(name), ip.prefix(3) == host.prefix(3), ip != host {
+            if let ip = Self.address(name, matching: host) {
                 local = ip
                 return ip
             }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        throw DirectClient.Failure.timeout
+        throw Failure.address
     }
 
     func restore() -> Bool {
@@ -91,7 +126,6 @@ public final class DirectSession {
     private var terminator: NSObjectProtocol?
     private var generation = UUID()
     private let location = CLLocationManager()
-    private var idleSince = Date()
     private var stopping = false
     public var busy: () -> Bool = { true }
     public var status: (String) -> Void = { _ in }
@@ -106,6 +140,10 @@ public final class DirectSession {
         radio.approve = { [weak self] id, manual in self?.prepare(id, manual: manual) == true }
         radio.join = { [weak self] attempt, credentials, host in self?.join(attempt, credentials, host) }
         radio.failed = { [weak self] in self?.complete(nil) }
+        radio.canPair = { [weak self] in
+            guard let self else { return false }
+            return self.pending == nil && self.active == nil && !self.opening
+        }
         terminator = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.stop()
         }
@@ -121,6 +159,12 @@ public final class DirectSession {
         radio.requested = id
     }
 
+    public func requestFailed(_ id: UUID) {
+        guard radio.requested == id, pending != nil, !opening, lease == nil else { return }
+        complete(nil)
+        status(String(localized: "Could not negotiate Nexus Direct over Bluetooth."))
+    }
+
     private func complete(_ id: UUID?) {
         let done = pending
         pending = nil
@@ -129,8 +173,12 @@ public final class DirectSession {
     }
 
     private func prepare(_ id: UUID, manual: Bool) -> Bool {
-        guard !stopping, !opening, active == nil, let wifi = CWWiFiClient.shared().interface(), wifi.powerOn(),
-              let device = try? core.devices().first(where: { $0.id == id && $0.trust == .trusted && !$0.lan }) else { return false }
+        guard !stopping, !opening, active == nil, let wifi = CWWiFiClient.shared().interface() else { return false }
+        guard wifi.powerOn() else {
+            if manual { status(String(localized: "Turn on Wi-Fi to connect through Nexus Direct.")) }
+            return false
+        }
+        guard let device = try? core.devices().first(where: { $0.id == id && $0.trust == .trusted && !$0.lan }) else { return false }
         let hadNetwork = WiFiLease.connected(wifi)
         let oldName = wifi.ssid()
         if hadNetwork {
@@ -176,13 +224,17 @@ public final class DirectSession {
                 let peer = try core.openDirect(attempt, local: local, host: host)
                 DispatchQueue.main.async {
                     guard let self, self.generation == token else { core.closeDirect(peer); return }
-                    self.idleSince = Date()
                     self.active = peer
                     self.opening = false
                     self.complete(peer)
                 }
             } catch {
-                DispatchQueue.main.async { self?.release() }
+                let message = (error as? WiFiLease.Failure)?.message ?? String(localized: "Wi-Fi connected, but the secure session could not be established.")
+                DispatchQueue.main.async {
+                    guard let self, self.generation == token else { return }
+                    self.release()
+                    self.status(message)
+                }
             }
         }
     }
@@ -190,13 +242,7 @@ public final class DirectSession {
     public func poll() {
         if pending != nil && !opening && Date() > deadline { complete(nil) }
         guard let active else { return }
-        if !core.directActive(active) { release(); return }
-        // An explicitly borrowed interface goes back to the previous network
-        // once the user has finished with the device.
-        if busy() { idleSince = Date() }
-        if lease?.previous != nil && Date().timeIntervalSince(idleSince) >= 120 {
-            core.closeDirect(active)
-        }
+        if !core.pollDirect(active, busy: busy()) { release() }
     }
 
     private func release() {

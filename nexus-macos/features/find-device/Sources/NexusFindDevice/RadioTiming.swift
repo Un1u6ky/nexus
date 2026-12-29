@@ -11,6 +11,8 @@ public enum RadioTiming {
     /// the read a few seconds late was not due yet, it fell to every other scan, about 40 seconds, and one slow
     /// or failed read took the PC past the core's 45 seconds and off BLE. The same 15 seconds as on Linux.
     public static let readAgainSeconds: TimeInterval = 15
+    /// Linux refreshes Link every 20 s. Allow for jitter, then resume Info reads before expiry.
+    public static let linuxRefreshSeconds: TimeInterval = 30
     /// How long a ring waits for its link before the device is looked for anew.
     public static let ringLinkSeconds: TimeInterval = 3
     /// How long a read of a device's info may take, link included. A connect never times out on its own, and a
