@@ -104,7 +104,12 @@ struct ContentView: View {
             desktop.setComputers(desktopComputers)
             virtualDisplay.desktop.setComputers(desktopComputers)
         }
-        .task { model.start() }
+        .task {
+            // Let the splash's title-bar chrome attach first. Starting the core can block the main
+            // thread on a Keychain prompt, and the title bar would then stay visible over the splash.
+            try? await Task.sleep(for: .milliseconds(60))
+            model.start()
+        }
         .sheet(item: $model.pairingPrompt) { prompt in
             PairingSheet(prompt: prompt, allow: model.allowPairing, reject: model.rejectPairing)
         }
