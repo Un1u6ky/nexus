@@ -97,10 +97,13 @@ final class LanBrowser {
     private let selfId: UUID
     private var browseService: DNSServiceRef?
     private var browseSource: DispatchSourceRead?
-    private var names: [String: BonjourName] = [:]
-    private var queries: [String: PeerResolve] = [:]
-    private var resolved: [String: (UUID, String, String, String, String, UInt16)] = [:]
+    private var names: Set<BonjourName> = []
+    private var queries: [BonjourName: PeerResolve] = [:]
+    private var resolved: [BonjourName: (UUID, String, String, String, String, UInt16)] = [:]
     private var timer: DispatchSourceTimer?
+    private var monitor: NWPathMonitor?
+    private var path: NWPath?
+    private var networkKey: [String]?
     private var ticks = 0
 
     init(selfId: UUID) {
@@ -133,6 +136,15 @@ final class LanBrowser {
         timer?.cancel()
         timer = nil
         ticks = 0
+        monitor?.pathUpdateHandler = nil
+        monitor?.cancel()
+        monitor = nil
+        path = nil
+        networkKey = nil
+        clearBrowseOnQueue()
+    }
+
+    private func clearBrowseOnQueue() {
         browseSource?.setEventHandler {}
         browseSource?.cancel()
         browseSource = nil
@@ -151,6 +163,28 @@ final class LanBrowser {
 
     private func startOnQueue() {
         guard browseService == nil else { return }
+        if timer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: bonjourQueue)
+            timer.schedule(deadline: .now() + 2, repeating: 2)
+            timer.setEventHandler { [weak self] in
+                self?.tick()
+            }
+            timer.resume()
+            self.timer = timer
+        }
+        if monitor == nil {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                self?.pathChanged(path)
+            }
+            monitor.start(queue: bonjourQueue)
+            self.monitor = monitor
+        }
+        openBrowse()
+    }
+
+    private func openBrowse() {
+        guard browseService == nil else { return }
         var service: DNSServiceRef?
         let context = Unmanaged.passUnretained(self).toOpaque()
         let error = DNSServiceBrowse(&service, 0, 0, "_nexus._tcp", nil, { _, flags, interfaceIndex, errorCode, name, regtype, domain, context in
@@ -168,26 +202,56 @@ final class LanBrowser {
         guard error == kDNSServiceErr_NoError, let service else { return }
         browseService = service
         browseSource = watch(service)
-        let timer = DispatchSource.makeTimerSource(queue: bonjourQueue)
-        timer.schedule(deadline: .now() + 2, repeating: 2)
-        timer.setEventHandler { [weak self] in
-            self?.tick()
+    }
+
+    /// Wi-Fi off or a change to another network drops every LAN sighting at once: a Bonjour browse
+    /// result from the old interface does not always get a remove callback and would otherwise be
+    /// re-emitted every two seconds forever, keeping a stale LAN route alive next to Bluetooth.
+    private func pathChanged(_ path: NWPath) {
+        self.path = path
+        updateNetwork(path)
+    }
+
+    private func updateNetwork(_ path: NWPath) {
+        let interfaces = path.availableInterfaces.map(\.name)
+        var addresses: [String] = []
+        var head: UnsafeMutablePointer<ifaddrs>?
+        if getifaddrs(&head) == 0, let head {
+            defer { freeifaddrs(head) }
+            var cursor: UnsafeMutablePointer<ifaddrs>? = head
+            while let entry = cursor {
+                let info = entry.pointee
+                cursor = info.ifa_next
+                let name = String(cString: info.ifa_name)
+                guard interfaces.contains(name), let address = ipv4Text(info.ifa_addr) else { continue }
+                addresses.append("\(name):\(address)/\(ipv4Text(info.ifa_netmask) ?? "")")
+            }
         }
-        timer.resume()
-        self.timer = timer
+        let key = [String(describing: path.status)] + interfaces.sorted() + addresses.sorted()
+        guard networkKey != key else { return }
+        networkKey = key
+        clearBrowseOnQueue()
+        if path.status == .satisfied { openBrowse() }
     }
 
     private func note(added: Bool, interfaceIndex: UInt32, name: String, type: String, domain: String) {
+        let sight = BonjourName(name: name, type: type, domain: domain, interfaceIndex: interfaceIndex)
         if !added {
-            names[name] = nil
-            resolved[name] = nil
+            names.remove(sight)
+            resolved[sight] = nil
+            if let query = queries.removeValue(forKey: sight) {
+                query.onDone = nil
+                query.close()
+            }
             return
         }
-        names[name] = BonjourName(name: name, type: type, domain: domain, interfaceIndex: interfaceIndex)
-        resolve(name)
+        names.insert(sight)
+        resolve(sight)
     }
 
     private func tick() {
+        // A switch between Wi-Fi networks can leave the available interface names unchanged.
+        if let path { updateNetwork(path) }
         ticks += 1
         reemit()
         if ticks % 8 == 1 {
@@ -198,35 +262,45 @@ final class LanBrowser {
     /// A Bonjour answer is not repeated. The device list forgets a peer a few
     /// seconds after the last report, so keep handing the last answer across.
     private func reemit() {
-        for (name, peer) in resolved where names[name] != nil {
+        for (sight, peer) in resolved where names.contains(sight) {
             onPeer?(peer.0, peer.1, peer.2, peer.3, peer.4, peer.5)
         }
     }
 
     private func refresh() {
-        for name in names.keys where queries[name] == nil {
-            resolve(name)
+        for sight in names {
+            resolve(sight)
         }
     }
 
-    private func resolve(_ name: String) {
-        guard queries[name] == nil, let sight = names[name] else { return }
-        let query = PeerResolve(key: name, sight: sight)
-        queries[name] = query
+    private func resolve(_ sight: BonjourName) {
+        guard queries[sight] == nil else { return }
+        let query = PeerResolve(sight: sight)
+        queries[sight] = query
         query.onDone = { [weak self] query in
             self?.finish(query)
         }
         query.start()
+        bonjourQueue.asyncAfter(deadline: .now() + 5) { [weak self, weak query] in
+            guard let self, let query, self.queries[sight] === query else { return }
+            query.onDone = nil
+            self.queries[sight] = nil
+            query.close()
+            self.resolved[sight] = nil
+        }
     }
 
     private func finish(_ query: PeerResolve) {
-        queries[query.key] = nil
+        queries[query.sight] = nil
         bonjourQueue.async {
             query.close()
         }
-        guard query.port != 0, !query.hosts.isEmpty, let id = UUID(uuidString: query.deviceId), id != selfId else { return }
+        guard query.port != 0, !query.hosts.isEmpty, let id = UUID(uuidString: query.deviceId), id != selfId else {
+            resolved[query.sight] = nil
+            return
+        }
         let peer = (id, query.displayName, query.platform, query.fingerprint, query.hosts.joined(separator: ","), query.port)
-        resolved[query.key] = peer
+        resolved[query.sight] = peer
         onPeer?(peer.0, peer.1, peer.2, peer.3, peer.4, peer.5)
     }
 
@@ -242,7 +316,7 @@ final class LanBrowser {
     }
 }
 
-private struct BonjourName {
+private struct BonjourName: Hashable {
     var name: String
     var type: String
     var domain: String
@@ -250,7 +324,6 @@ private struct BonjourName {
 }
 
 private final class PeerResolve {
-    let key: String
     let sight: BonjourName
     var onDone: ((PeerResolve) -> Void)?
     var deviceId = ""
@@ -267,8 +340,7 @@ private final class PeerResolve {
     private var addressStarted = false
     private var finished = false
 
-    init(key: String, sight: BonjourName) {
-        self.key = key
+    init(sight: BonjourName) {
         self.sight = sight
     }
 
@@ -308,17 +380,18 @@ private final class PeerResolve {
         addressStarted = true
         let pairs = txtPairs(txt, length)
         deviceId = pairs["id"] ?? ""
-        displayName = pairs["name"].flatMap { $0.isEmpty ? nil : $0 } ?? key
+        displayName = pairs["name"].flatMap { $0.isEmpty ? nil : $0 } ?? sight.name
         platform = pairs["platform"] ?? ""
         fingerprint = pairs["fp"] ?? ""
         self.port = port
         var service: DNSServiceRef?
         let context = Unmanaged.passUnretained(self).toOpaque()
         let error = host.withCString { host in
-            DNSServiceGetAddrInfo(&service, 0, 0, DNSServiceProtocol(kDNSServiceProtocol_IPv4), host, { _, flags, _, errorCode, _, address, _, context in
+            DNSServiceGetAddrInfo(&service, 0, sight.interfaceIndex, DNSServiceProtocol(kDNSServiceProtocol_IPv4), host, { _, flags, _, errorCode, _, address, _, context in
                 guard let context else { return }
                 let query = Unmanaged<PeerResolve>.fromOpaque(context).takeUnretainedValue()
-                if errorCode == kDNSServiceErr_NoError, let text = ipv4Text(address), !query.hosts.contains(text) {
+                if errorCode == kDNSServiceErr_NoError, flags & DNSServiceFlags(kDNSServiceFlagsAdd) != 0,
+                   let text = ipv4Text(address), !query.hosts.contains(text) {
                     query.hosts.append(text)
                 }
                 if flags & DNSServiceFlags(kDNSServiceFlagsMoreComing) == 0 {
