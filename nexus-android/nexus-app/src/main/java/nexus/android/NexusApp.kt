@@ -1161,7 +1161,8 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit, tablet: B
                         selected = model.languageChoice == value,
                         onClick = { model.chooseLanguage(value) },
                         shape = SegmentedButtonDefaults.itemShape(index, choices.size),
-                    ) { Text(label, maxLines = 1) }
+                        icon = {},
+                    ) { Text(label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                 }
             }
             SectionTitle(L.t("Access for this phone"))
