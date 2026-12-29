@@ -6,6 +6,7 @@
 #include <QStackedWidget>
 #include <QString>
 
+#include <functional>
 #include <map>
 
 class QComboBox;
@@ -20,6 +21,7 @@ class DesktopHost;
 class DesktopViewer;
 class Mdns;
 class Session;
+struct Device;
 
 // Virtual display: this computer gets a new monitor that another computer shows full screen,
 // or this computer's screen becomes the monitor of another one. The picture and input go over NXRD.
@@ -28,6 +30,10 @@ class VirtualDisplayPage : public Page {
 
 public:
     VirtualDisplayPage(Session* session, Mdns* mdns, QWidget* parent);
+    bool viewing() const { return !viewer_.isNull(); }
+    std::function<void(const QString&, std::function<void(bool)>)> connectDirect;
+    std::function<void(const QString&)> cancelDirect;
+    void cancelPending();
 
     QString title() const override { return "Virtual display"; }
     Glyph glyph() const override { return Glyph::Screens; }
@@ -35,7 +41,7 @@ public:
     QString tab() const override { return "display"; }
     // Phones too: a phone can be this computer's display, asked for from its own Nexus.
     Pick pick() const override { return Pick::Any; }
-    void select(const QString& id) override { selected_ = id; }
+    void select(const QString& id) override;
     QWidget* detail() override { return page_; }
     void shown() override;
     void render() override;
@@ -48,6 +54,10 @@ private:
         QString host;
     };
     void use();
+    bool canDirect(const Device* device) const;
+    void requestDirect();
+    void finishDirect(const QString& id, unsigned token, bool ok);
+    void failDirect(const QString& message);
     int rate() const;
     // In an X11 session: the Wayland session to switch to, read again whenever the page shows.
     void readSession();
@@ -81,6 +91,9 @@ private:
     QPointer<DesktopViewer> viewer_;
     MonitorModes* modes_ = nullptr;
     bool wasSharing_ = false;
+    QString pendingDirect_;
+    bool directReady_ = false;
+    unsigned directGeneration_ = 0;
 };
 
 }

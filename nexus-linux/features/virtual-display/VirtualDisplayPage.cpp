@@ -5,6 +5,7 @@
 #include "DesktopHost.hpp"
 #include "DesktopProbe.hpp"
 #include "DesktopViewer.hpp"
+#include "DirectPolicy.hpp"
 #include "DisplaySize.hpp"
 #include "L.hpp"
 #include "Mdns.hpp"
@@ -98,7 +99,18 @@ VirtualDisplayPage::VirtualDisplayPage(Session* session, Mdns* mdns, QWidget* pa
     column->addWidget(wayland_, 0, Qt::AlignLeft);
     column->addStretch();
     connect(wayland_, &QPushButton::clicked, this, &VirtualDisplayPage::switchToWayland);
-    connect(useButton_, &QPushButton::clicked, this, &VirtualDisplayPage::use);
+    connect(useButton_, &QPushButton::clicked, this, [this] {
+        if (!pendingDirect_.isEmpty()) {
+            cancelPending();
+            render();
+            return;
+        }
+        const bool asking = std::any_of(offers_.begin(), offers_.end(), [this](const auto& entry) {
+            return entry.second.id == selected_;
+        });
+        if (asking) this->use();
+        else requestDirect();
+    });
     // GNOME has no saved layout for the monitors with the new virtual one and puts the real ones on their
     // preferred modes; MonitorModes puts the modes they had back while the virtual monitor is there.
     modes_ = new MonitorModes(this);
@@ -243,6 +255,78 @@ int VirtualDisplayPage::rate() const {
     return rate_->currentIndex() == 1 ? 120 : 60;
 }
 
+void VirtualDisplayPage::select(const QString& id) {
+    if (!pendingDirect_.isEmpty() && pendingDirect_ != id) cancelPending();
+    if (selected_ != id) error_->hide();
+    selected_ = id;
+}
+
+void VirtualDisplayPage::cancelPending() {
+    if (pendingDirect_.isEmpty()) return;
+    ++directGeneration_;
+    const QString id = pendingDirect_;
+    pendingDirect_.clear();
+    directReady_ = false;
+    if (cancelDirect) cancelDirect(id);
+    error_->hide();
+}
+
+bool VirtualDisplayPage::canDirect(const Device* device) const {
+    if (!connectDirect || !device || device->platform == "ios" || device->platform == "android") return false;
+    const bool hasRoute = !device->host.empty() && device->port > 0;
+    return direct::canRouteDirect(device->platform, device->trust, device->online, device->bluetooth,
+                                  device->lan, device->direct, hasRoute);
+}
+
+void VirtualDisplayPage::requestDirect() {
+    if (!pendingDirect_.isEmpty() || selected_.isEmpty() || !connectDirect) return;
+    const Device* device = session_->device(selected_);
+    if (!canDirect(device)) return;
+    pendingDirect_ = selected_;
+    directReady_ = false;
+    error_->hide();
+    const QString id = selected_;
+    const unsigned token = ++directGeneration_;
+    render();
+    QPointer<VirtualDisplayPage> self(this);
+    connectDirect(id, [self, id, token](bool ok) {
+        if (!self) return;
+        QMetaObject::invokeMethod(self.data(), [self, id, token, ok] {
+            if (self) self->finishDirect(id, token, ok);
+        }, Qt::QueuedConnection);
+    });
+    QTimer::singleShot(140000, this, [this, id, token] {
+        if (token == directGeneration_ && pendingDirect_ == id && !directReady_)
+            failDirect("Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.");
+    });
+}
+
+void VirtualDisplayPage::finishDirect(const QString& id, unsigned token, bool ok) {
+    if (token != directGeneration_ || pendingDirect_ != id) return;
+    if (!ok) {
+        failDirect("Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.");
+        return;
+    }
+    directReady_ = true;
+    error_->hide();
+    render();
+    QTimer::singleShot(12000, this, [this, id, token] {
+        if (token == directGeneration_ && pendingDirect_ == id && directReady_)
+            failDirect("Connected. Start screen sharing or Add Display on the computer.");
+    });
+}
+
+void VirtualDisplayPage::failDirect(const QString& message) {
+    const QString id = pendingDirect_;
+    ++directGeneration_;
+    pendingDirect_.clear();
+    directReady_ = false;
+    if (!id.isEmpty() && cancelDirect) cancelDirect(id);
+    error_->setText(L::t(message));
+    error_->setVisible(!message.isEmpty());
+    render();
+}
+
 void VirtualDisplayPage::use() {
     const auto found = std::find_if(offers_.begin(), offers_.end(), [this](const auto& entry) { return entry.second.id == selected_; });
     if (found == offers_.end()) {
@@ -334,6 +418,18 @@ void VirtualDisplayPage::render() {
         rows.push_back({offer.id, QString::fromStdString(record->name), "Wants a display", QString::fromStdString(shown)});
     }
     std::sort(rows.begin(), rows.end(), [](const ListRow& a, const ListRow& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+    // A direct route is up: wait long enough for the NXRD probe to hear the offer.
+    if (!pendingDirect_.isEmpty() && pendingDirect_ == selected_ && directReady_ &&
+        std::any_of(offers_.begin(), offers_.end(), [this](const auto& entry) { return entry.second.id == selected_; })) {
+        ++directGeneration_;
+        pendingDirect_.clear();
+        directReady_ = false;
+        error_->hide();
+        const QString id = selected_;
+        QTimer::singleShot(0, this, [this, id] {
+            if (selected_ == id) use();
+        });
+    }
     // The row stays in place whether the computer asks or not, so nothing jumps when it comes and goes.
     const TrustedRecord* record = session_->trustedRecord(selected_);
     const bool asking = std::any_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; });
@@ -359,8 +455,18 @@ void VirtualDisplayPage::render() {
         useButton_->hide();
         return;
     }
-    peerState_->setText(asking ? L::t("Wants a display") : L::f("Waiting for %@ to offer itself as a display…", QString::fromStdString(record->name)));
-    useButton_->setVisible(asking);
+    const QString name = QString::fromStdString(record->name);
+    if (!pendingDirect_.isEmpty() && pendingDirect_ == selected_) {
+        peerState_->setText(directReady_ ? L::f("Waiting for %@ to offer itself as a display…", name) : L::t("Connecting"));
+        useButton_->setText(L::t("Cancel"));
+        useButton_->setVisible(true);
+        return;
+    }
+    const bool canConnect = canDirect(live);
+    peerState_->setText(asking ? L::t("Wants a display") : L::f("Waiting for %@ to offer itself as a display…", name));
+    useButton_->setVisible(asking || canConnect);
+    if (asking) useButton_->setText(L::t("Use as display"));
+    else if (canConnect) useButton_->setText(L::t("Connect"));
 }
 
 }

@@ -25,6 +25,7 @@ using Ipv4 = std::array<std::uint8_t, 4>;
 
 // Presence payload version 2: [2][platform][id 16][port BE][n][n IPv4][UTF-8 name].
 std::vector<std::uint8_t> encodePresence(const std::array<std::uint8_t, 16>& id, std::uint16_t port, const std::vector<Ipv4>& addresses, const std::string& name, std::uint8_t platform = kLinuxPlatform);
+std::vector<std::uint8_t> shortPresence(const std::vector<std::uint8_t>& payload);
 
 struct Presence {
     std::array<std::uint8_t, 16> id{};

@@ -5,8 +5,10 @@
 #include <QString>
 
 #include <functional>
+#include <memory>
 
 class QLabel;
+class QScrollArea;
 class QStackedWidget;
 class QVBoxLayout;
 class QTimer;
@@ -15,6 +17,7 @@ namespace nexus {
 
 class CardGrid;
 class DevicePage;
+struct DeviceView;
 class ExpanderRow;
 class FindPage;
 class PresenceCenter;
@@ -29,6 +32,7 @@ class DevicesPage : public Page {
 
 public:
     DevicesPage(Session* session, PresenceCenter* presence, DevicePage* details, FindPage* find, QWidget* parent);
+    ~DevicesPage() override;
 
     QString title() const override { return "Devices"; }
     QString section() const override { return "devices"; }
@@ -58,6 +62,7 @@ private:
     void renderHome();
     void renderDevice();
     void ringTile();
+    void checkQuality();
 
     Session* session_;
     PresenceCenter* presence_;
@@ -77,12 +82,16 @@ private:
     // Not empty at first: an empty list must still draw its "nothing here" rows the first time.
     QString homeKey_ = "\x01";
     int waitingCount_ = -1;
-    // The device page.
+    // The device page. Its widgets stay in place while only their state changes.
+    QScrollArea* deviceScroll_ = nullptr;
     QVBoxLayout* device_ = nullptr;
+    std::unique_ptr<DeviceView> deviceView_;
     QString deviceKey_ = "\x01";
     QString open_;
     QString ringing_;
     QString findError_;
+    bool qualityChecking_ = false;
+    bool qualityFailed_ = false;
     QTimer* ringReset_ = nullptr;
     bool onScreen_ = false;
 };

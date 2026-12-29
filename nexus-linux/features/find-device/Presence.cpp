@@ -34,6 +34,14 @@ std::vector<std::uint8_t> encodePresence(const std::array<std::uint8_t, 16>& id,
     return out;
 }
 
+std::vector<std::uint8_t> shortPresence(const std::vector<std::uint8_t>& payload) {
+    if (payload.size() < 21 || payload[0] != 2 || payload[1] != kLinuxPlatform ||
+        std::all_of(payload.begin() + 2, payload.begin() + 18, [](auto byte) { return byte == 0; })) return {};
+    std::vector<std::uint8_t> brief(payload.begin(), payload.begin() + 21);
+    brief[20] = 0;
+    return brief;
+}
+
 std::string platformFromCode(std::uint8_t code) {
     switch (code) {
     case 1: return "macos";

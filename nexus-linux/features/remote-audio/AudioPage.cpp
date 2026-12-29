@@ -116,20 +116,22 @@ void AudioPage::resetWebMicrophone() {
 void AudioPage::render() {
     const QString& connection = media_->audioConnection;
     const bool sending = media_->sendingMicrophone();
-    const bool on = connection == "Connected" && !sending;
-    QString state = sending ? L::f("Sending to %@", media_->sendingName()) : on ? L::t(media_->microphoneState) : L::t(connection == "Connecting" ? "Connecting" : "Off");
+    const bool pending = media_->audioPending();
+    const bool on = connection == "Connected" && !sending && !pending;
+    QString state = sending ? L::f("Sending to %@", media_->sendingName()) :
+        pending || connection == "Connecting" ? L::t("Connecting") : on ? L::t(media_->microphoneState) : L::t("Off");
     // Linux has its own Nexus Microphone through PipeWire: nothing to install.
     if (on && microphone_->isOpen()) {
         state += " · " + L::f("System input: %@", "Nexus Microphone");
     }
     row_.state->setText(state);
-    const bool running = sending || connection != "Not connected";
+    const bool running = sending || pending || connection != "Not connected";
     start_->setVisible(!running);
     stop_->setVisible(running);
     if (running) {
         error_.clear();
     }
-    const QString notice = !error_.isEmpty() ? error_ : !media_->microphoneSendingError.isEmpty() ? media_->microphoneSendingError : media_->noticeFor == "audio" ? media_->notice : QString();
+    const QString notice = !error_.isEmpty() ? error_ : !media_->microphoneDirectError.isEmpty() ? media_->microphoneDirectError : !media_->microphoneSendingError.isEmpty() ? media_->microphoneSendingError : media_->noticeFor == "audio" ? media_->notice : QString();
     setRowError(row_, notice.isEmpty() ? QString() : L::t(notice));
     meter_->setVisible(on);
 }

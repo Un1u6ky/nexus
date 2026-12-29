@@ -12,14 +12,15 @@ namespace {
 using Settings = QMap<QString, QVariantMap>;
 constexpr auto service = "org.freedesktop.NetworkManager";
 constexpr auto root = "/org/freedesktop/NetworkManager";
+constexpr auto wireless = "org.freedesktop.NetworkManager.Device.Wireless";
 
 QDBusMessage request(const QString& method) {
     return QDBusMessage::createMethodCall(service, root, service, method);
 }
 
-QVariant property(const QString& path, const QString& name) {
+QVariant property(const QString& path, const QString& name, const QString& interface = "org.freedesktop.NetworkManager.Device") {
     auto get = QDBusMessage::createMethodCall(service, path, "org.freedesktop.DBus.Properties", "Get");
-    get << QString("org.freedesktop.NetworkManager.Device") << name;
+    get << interface << name;
     QDBusReply<QDBusVariant> result = QDBusConnection::systemBus().call(get);
     return result.value().variant();
 }
@@ -29,11 +30,38 @@ Address bytes(quint32 value) {
 }
 }
 
+AdapterOptions DirectNetwork::options() {
+    AdapterOptions result;
+    QDBusReply<QList<QDBusObjectPath>> devices = QDBusConnection::systemBus().call(request("GetDevices"));
+    for (const auto& device : devices.value()) {
+        const auto path = device.path();
+        if (property(path, "DeviceType").toUInt() != 2) continue;
+        const auto state = property(path, "State").toUInt();
+        const auto mode = property(path, "Mode", wireless).toUInt();
+        const auto caps = property(path, "WirelessCapabilities", wireless).toUInt();
+        result.include(state, mode, caps);
+    }
+    return result;
+}
+
 DirectNetwork::~DirectNetwork() {
-    if (active_.isEmpty()) return;
-    auto release = request("DeactivateConnection");
-    release << QVariant::fromValue(QDBusObjectPath(active_));
-    QDBusConnection::systemBus().call(release, QDBus::Block, 3000);
+    if (device_.isEmpty()) return;
+    const auto current = property(device_, "ActiveConnection").value<QDBusObjectPath>().path();
+    if (current.isEmpty() || (current != active_ && current != "/")) return;
+    auto bus = QDBusConnection::systemBus();
+    if (!previous_.isEmpty()) {
+        // Activate directly over our reservation. Never replace a third network
+        // the user selected, or read the original connection's credentials.
+        auto restore = request("ActivateConnection");
+        restore << QVariant::fromValue(QDBusObjectPath(previous_)) << QVariant::fromValue(QDBusObjectPath(device_))
+                << QVariant::fromValue(QDBusObjectPath("/"));
+        if (bus.call(restore, QDBus::Block, 5000).type() == QDBusMessage::ReplyMessage) return;
+    }
+    if (current == active_ && !active_.isEmpty()) {
+        auto release = request("DeactivateConnection");
+        release << QVariant::fromValue(QDBusObjectPath(active_));
+        bus.call(release, QDBus::Block, 3000);
+    }
 }
 
 std::optional<Address> DirectNetwork::start(const QString& ssid, const QString& password,
@@ -42,11 +70,26 @@ std::optional<Address> DirectNetwork::start(const QString& ssid, const QString& 
     Q_UNUSED(registered);
     auto bus = QDBusConnection::systemBus();
     QDBusReply<QList<QDBusObjectPath>> devices = bus.call(request("GetDevices"));
-    for (const auto& device : devices.value()) {
-        // NM_DEVICE_TYPE_WIFI, NM_DEVICE_STATE_DISCONNECTED
-        if (property(device.path(), "DeviceType").toUInt() != 2 || property(device.path(), "State").toUInt() != 30) continue;
+    // Prefer a free radio (including a secondary interface managed by NM).
+    // Borrow an active station only after explicit consent for that connection.
+    for (const auto state : {30u, 100u}) for (const auto& device : devices.value()) {
+        if (stop || property(device.path(), "DeviceType").toUInt() != 2 || property(device.path(), "State").toUInt() != state) continue;
+        if (!canUseAdapter(state, property(device.path(), "Mode", wireless).toUInt(),
+                           property(device.path(), "WirelessCapabilities", wireless).toUInt(), !owner)) continue;
         const auto name = property(device.path(), "Interface").toString();
-        if (name.isEmpty() || stop) return {};
+        if (name.isEmpty()) continue;
+        if (state == 100) {
+            const auto prior = property(device.path(), "ActiveConnection").value<QDBusObjectPath>().path();
+            if (prior.isEmpty() || prior == "/") continue;
+            const auto profile = property(prior, "Connection", "org.freedesktop.NetworkManager.Connection.Active").value<QDBusObjectPath>().path();
+            if (profile.isEmpty() || profile == "/") continue;
+            if (!confirmSwitch || !confirmSwitch()) { failure = Failure::Cancelled; return {}; }
+            if (property(device.path(), "ActiveConnection").value<QDBusObjectPath>().path() != prior) return {};
+            previous_ = profile;
+        }
+        if (stop || property(device.path(), "State").toUInt() != state) return {};
+        device_ = device.path();
+        failure = Failure::Activation;
         Settings profile{
             {"connection", {{"id", ssid}, {"uuid", QUuid::createUuid().toString(QUuid::WithoutBraces)},
                             {"type", "802-11-wireless"}, {"autoconnect", false}, {"interface-name", name}}},
@@ -63,6 +106,7 @@ std::optional<Address> DirectNetwork::start(const QString& ssid, const QString& 
         if (result.type() != QDBusMessage::ReplyMessage || result.arguments().size() < 2) return {};
         active_ = result.arguments()[1].value<QDBusObjectPath>().path();
         if (active_.isEmpty()) return {};
+        failure = Failure::Address;
         for (int i = 0; i < 72 && !stop; ++i) {
             QThread::msleep(250);
             if (property(device.path(), "State").toUInt() != 100) continue;

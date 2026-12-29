@@ -20,9 +20,12 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyleOption>
 #include <QTimer>
@@ -31,6 +34,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <thread>
 
 namespace nexus {
 
@@ -132,6 +136,13 @@ qreal paintCharge(QPainter& painter, qreal right, qreal centreY, int percent, co
 class TileMark : public QWidget {
 public:
     TileMark(const QString& platform, Dot dot, int size, QWidget* parent) : QWidget(parent), platform_(platform), dot_(dot) { setFixedSize(size, size); }
+    void setOnline(bool online) {
+        const Dot dot = online ? Dot::Online : Dot::Offline;
+        if (dot_ != dot) {
+            dot_ = dot;
+            update();
+        }
+    }
 
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -147,8 +158,23 @@ private:
 // The charge of a device on its page or of this computer, with "On power" for a computer without a battery.
 class ChargeLabel : public QWidget {
 public:
-    ChargeLabel(int percent, const std::string& state, bool computer, QWidget* parent) : QWidget(parent), percent_(percent), state_(state), computer_(computer) {
+    ChargeLabel(int percent, const std::string& state, bool computer, QWidget* parent)
+        : QWidget(parent), percent_(percent), state_(state), computer_(computer) {
         setMinimumSize(computer && percent < 0 ? 110 : 90, 24);
+    }
+    void set(int percent, const std::string& state, bool computer) {
+        if (percent == percent_ && state == state_ && computer == computer_) {
+            return;
+        }
+        const bool resize = computer != computer_ || (computer && (percent < 0) != (percent_ < 0));
+        percent_ = percent;
+        state_ = state;
+        computer_ = computer;
+        if (resize) {
+            setMinimumSize(computer && percent < 0 ? 110 : 90, 24);
+            updateGeometry();
+        }
+        update();
     }
 
 protected:
@@ -465,6 +491,31 @@ QString statusLine(const Device& device, const QString& presence = {}) {
 
 }
 
+// The widgets of an open device page. State changes update them in place; only a different
+// structure (another device, platform, or set of visible actions) rebuilds the page.
+struct DeviceView {
+    QLabel* title = nullptr;
+    QLabel* model = nullptr;
+    QLabel* status = nullptr;
+    TileMark* tile = nullptr;
+    ChargeLabel* charge = nullptr;
+    QWidget* directRow = nullptr;
+    QPushButton* directButton = nullptr;
+    QTimer* directSettling = nullptr;
+    bool wasSelected = false;
+    QLabel* offlineNote = nullptr;
+    QLabel* findError = nullptr;
+    ActionTile* find = nullptr;
+    std::vector<ActionTile*> actions;
+    QLabel* qualitySummary = nullptr;
+    QLabel* qualityResumed = nullptr;
+    QLabel* qualityError = nullptr;
+    QPushButton* qualityButton = nullptr;
+    std::vector<std::pair<DevicePermissions::Kind, Switch*>> switches;
+};
+
+DevicesPage::~DevicesPage() = default;
+
 DevicesPage::DevicesPage(Session* session, PresenceCenter* presence, DevicePage* details, FindPage* find, QWidget* parent)
     : Page(parent), session_(session), presence_(presence), details_(details), find_(find) {
     stack_ = new QStackedWidget(parent);
@@ -516,17 +567,15 @@ DevicesPage::DevicesPage(Session* session, PresenceCenter* presence, DevicePage*
     stack_->addWidget(homeScroll);
 
     // A device's page.
-    QScrollArea* deviceScroll = nullptr;
-    device_ = scrollColumn(deviceScroll, stack_);
+    device_ = scrollColumn(deviceScroll_, stack_);
     device_->setSpacing(12);
-    stack_->addWidget(deviceScroll);
+    stack_->addWidget(deviceScroll_);
 
     ringReset_ = new QTimer(this);
     ringReset_->setSingleShot(true);
     ringReset_->setInterval(20000);
     connect(ringReset_, &QTimer::timeout, this, [this] {
         ringing_.clear();
-        deviceKey_ = "\x01";
         renderDevice();
     });
     // The device stopped the sound on its side: Stop Sound goes back to Find.
@@ -536,7 +585,6 @@ DevicesPage::DevicesPage(Session* session, PresenceCenter* presence, DevicePage*
         }
         ringing_.clear();
         ringReset_->stop();
-        deviceKey_ = "\x01";
         renderDevice();
     });
     connect(find_, &FindPage::directChanged, this, &DevicesPage::render);
@@ -579,12 +627,17 @@ void DevicesPage::openDevice(const QString& id) {
     }
     if (open_ != id) {
         findError_.clear();
+        qualityChecking_ = false;
+        qualityFailed_ = false;
     }
     open_ = id;
     deviceKey_ = "\x01";
     stack_->setCurrentIndex(1);
     pulse_->setRunning(false);
     renderDevice();
+    if (deviceScroll_ != nullptr) {
+        deviceScroll_->verticalScrollBar()->setValue(0);
+    }
     emit pageChanged(id);
 }
 
@@ -600,6 +653,33 @@ void DevicesPage::render() {
         return;
     }
     renderHome();
+}
+
+void DevicesPage::checkQuality() {
+    if (qualityChecking_ || open_.isEmpty()) {
+        return;
+    }
+    const QString id = open_;
+    const auto core = session_->sharedCore();
+    if (!core) {
+        return;
+    }
+    qualityChecking_ = true;
+    qualityFailed_ = false;
+    renderDevice();
+    QPointer<DevicesPage> self(this);
+    std::thread([self, core, id] {
+        Quality quality;
+        const bool ok = core->measureQuality(id.toStdString(), &quality);
+        QMetaObject::invokeMethod(qApp, [self, id, ok] {
+            if (!self || self->open_ != id) {
+                return;
+            }
+            self->qualityChecking_ = false;
+            self->qualityFailed_ = !ok;
+            self->renderDevice();
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void DevicesPage::renderHome() {
@@ -753,170 +833,287 @@ void DevicesPage::renderDevice() {
         device.platform = record->platform;
         device.online = false;
     }
+    if (device.name.empty()) {
+        device.name = record->name;
+    }
+    if (device.platform.empty()) {
+        device.platform = record->platform;
+    }
     const auto& known = details_->details();
     const auto detail = known.find(device.id);
     const bool phone = isPhone(device.platform);
-    const QString name = QString::fromStdString(device.name);
-    const QString status = statusLine(device, presence_->label(open_));
-    using Kind = DevicePermissions::Kind;
-    auto* directLink = find_->direct();
-    QString key = open_ + name + status + (directLink ? directLink->peer() : QString()) + (ringing_ == open_ ? "r" : "") + findError_;
-    if (detail != known.end()) {
-        key += QString::fromStdString(detail->second.model + detail->second.systemName + detail->second.state) + QString::number(detail->second.percent);
+    QString name = QString::fromStdString(device.name);
+    if (name.isEmpty()) {
+        name = L::t("Device");
     }
     const std::string shownPlatform = presentationPlatform(device.platform, device.capabilities, detail != known.end() ? detail->second.systemName : std::string());
-    key += QString::fromStdString(shownPlatform);
-    for (Kind kind : {Kind::Clipboard, Kind::Remote, Kind::Notifications, Kind::Links, Kind::Pointer}) {
-        key += session_->allows(kind, open_) ? "1" : "0";
-    }
+    using Kind = DevicePermissions::Kind;
     const auto allowed = [this](const QString& path) { return !canOpenTab || canOpenTab(path); };
     const std::vector<QString> paths = phone
         ? std::vector<QString>{"share/files", "media/camera", "media/microphone"}
         : std::vector<QString>{"share/files", "screen/desktop", "screen/pointer"};
+
+    // Only the structure rebuilds. Status, Direct, Find, quality, charge and switches update in place,
+    // so pressing a button does not replace the page, jump its scroll, or hide its title.
+    QString structure = open_ + '\n' + QString::fromStdString(device.platform) + '\n' + QString::fromStdString(shownPlatform) + '\n' + (phone ? "p" : "c");
     for (const auto& path : paths) {
-        key += allowed(path) ? "1" : "0";
+        structure += allowed(path) ? "1" : "0";
     }
-    if (key == deviceKey_) {
-        return;
+    if (!deviceView_ || structure != deviceKey_) {
+        deviceKey_ = structure;
+        deviceView_.reset();
+        clearLayout(device_);
+        auto view = std::make_unique<DeviceView>();
+        QWidget* host = device_->parentWidget();
+
+        auto* back = new QPushButton("‹  " + L::t("Devices"), host);
+        back->setObjectName("backLink");
+        back->setCursor(Qt::PointingHandCursor);
+        connect(back, &QPushButton::clicked, this, &DevicesPage::showHome);
+        device_->addWidget(back, 0, Qt::AlignLeft);
+
+        // The header: tile, name, model and system, status, charge.
+        auto* header = new QHBoxLayout;
+        header->setSpacing(16);
+        view->tile = new TileMark(QString::fromStdString(shownPlatform), Dot::Offline, 64, host);
+        header->addWidget(view->tile);
+        auto* text = new QVBoxLayout;
+        text->setSpacing(2);
+        view->title = pageTitle("", host);
+        text->addWidget(view->title);
+        view->model = noteLabel("", host);
+        text->addWidget(view->model);
+        view->status = noteLabel("", host);
+        text->addWidget(view->status);
+        header->addLayout(text, 1);
+        view->charge = new ChargeLabel(-1, "none", !phone, host);
+        header->addWidget(view->charge, 0, Qt::AlignVCenter);
+        device_->addLayout(header);
+
+        view->directRow = new QWidget(host);
+        auto* directLayout = new QVBoxLayout(view->directRow);
+        directLayout->setContentsMargins(0, 0, 0, 0);
+        directLayout->setSpacing(8);
+        view->directButton = button("Nexus Direct", view->directRow);
+        view->directSettling = new QTimer(view->directRow);
+        view->directSettling->setSingleShot(true);
+        connect(view->directSettling, &QTimer::timeout, this, &DevicesPage::render);
+        connect(view->directButton, &QPushButton::clicked, this, [this] {
+            if (auto* directLink = find_->direct()) {
+                if (directLink->peer() == open_) {
+                    directLink->stop();
+                } else {
+                    directLink->start(open_);
+                }
+            }
+        });
+        auto* directNote = noteLabel("NetworkManager may share this PC’s internet connection over the temporary Wi-Fi network.", view->directRow);
+        directLayout->addWidget(view->directButton);
+        directLayout->addWidget(directNote);
+        view->directRow->hide();
+        device_->addWidget(view->directRow);
+        device_->addSpacing(4);
+
+        auto* tiles = new QHBoxLayout;
+        tiles->setSpacing(12);
+        view->find = new ActionTile(Glyph::Speaker, "Find", host);
+        view->find->setCheckable(true);
+        connect(view->find, &QAbstractButton::clicked, this, &DevicesPage::ringTile);
+        tiles->addWidget(view->find);
+
+        const auto addTile = [this, host, tiles, view = view.get(), &allowed, &paths, id = open_](
+                Glyph glyph, const QString& title, int index) {
+            if (!allowed(paths[index])) {
+                return;
+            }
+            auto* tile = new ActionTile(glyph, title, host);
+            connect(tile, &QAbstractButton::clicked, this, [this, id, path = paths[index]] { emit openTab(path, id); });
+            tiles->addWidget(tile);
+            view->actions.push_back(tile);
+        };
+        addTile(Glyph::Transfer, "Files", 0);
+        if (phone) {
+            addTile(Glyph::Camera, "Camera", 1);
+            addTile(Glyph::Microphone, "Microphone", 2);
+        } else {
+            addTile(Glyph::Display, "Screen", 1);
+            addTile(Glyph::Pointer, "Pointer", 2);
+        }
+        device_->addLayout(tiles);
+
+        view->offlineNote = noteLabel("", host);
+        view->offlineNote->hide();
+        device_->addWidget(view->offlineNote);
+        view->findError = errorLabel(host);
+        view->findError->hide();
+        device_->addWidget(view->findError);
+
+        // Connection quality: the route in use and the last measured round-trip.
+        device_->addWidget(sectionTitle("Connection", host));
+        auto* qualityRow = new QWidget(host);
+        auto* qualityLayout = new QHBoxLayout(qualityRow);
+        qualityLayout->setContentsMargins(0, 0, 0, 0);
+        qualityLayout->setSpacing(12);
+        auto* qualityText = new QVBoxLayout;
+        qualityText->setSpacing(2);
+        view->qualitySummary = noteLabel("", qualityRow);
+        qualityText->addWidget(view->qualitySummary);
+        view->qualityResumed = noteLabel("", qualityRow);
+        view->qualityResumed->hide();
+        qualityText->addWidget(view->qualityResumed);
+        view->qualityError = errorLabel(qualityRow);
+        view->qualityError->setText(L::t("Could not measure the connection."));
+        view->qualityError->hide();
+        qualityText->addWidget(view->qualityError);
+        qualityLayout->addLayout(qualityText, 1);
+        view->qualityButton = button("Check connection", qualityRow);
+        connect(view->qualityButton, &QPushButton::clicked, this, &DevicesPage::checkQuality);
+        qualityLayout->addWidget(view->qualityButton, 0, Qt::AlignTop);
+        device_->addWidget(qualityRow);
+
+        // Permissions.
+        device_->addWidget(sectionTitle("Permissions", host));
+        const auto addRow = [this, host, view = view.get()](Kind kind, const QString& title, const QString& note) {
+            auto* toggle = new Switch;
+            toggle->setChecked(session_->allows(kind, open_));
+            const QString target = open_;
+            connect(toggle, &Switch::toggled, this, [this, kind, target](bool on) { session_->setAllowed(kind, target, on); });
+            device_->addWidget(settingRow(title, note, toggle, host));
+            view->switches.emplace_back(kind, toggle);
+        };
+        addRow(Kind::Clipboard, "Shared clipboard", "Copies go to this device and come from it.");
+        if (phone) {
+            addRow(Kind::Remote, "Remote: control this PC", "Lock, sleep, volume, tracks, phone mouse and keyboard");
+            addRow(Kind::Calls, "Calls", "Show and control calls from this phone.");
+            addRow(Kind::Messages, "Messages", "Read and send messages through this phone.");
+            addRow(Kind::Notifications, "Notifications on this PC", device.platform == "ios" ? "They come over Bluetooth, as to an accessory." : "They come through Nexus while the phone is on this network.");
+        } else {
+            addRow(Kind::Pointer, "Shared pointer", "The pointer and keyboard go to this computer and come from it");
+            addRow(Kind::Links, "Open links from this device", "Off, its links go to the clipboard");
+        }
+
+        // Remove and Block, at the bottom right.
+        device_->addSpacing(8);
+        auto* actions = new QHBoxLayout;
+        actions->addStretch();
+        auto* remove = button("Remove", host);
+        auto* block = button("Block", host);
+        block->setObjectName("destructive");
+        actions->addWidget(remove);
+        actions->addWidget(block);
+        device_->addLayout(actions);
+        connect(remove, &QPushButton::clicked, this, [this, id = open_] {
+            session_->removeTrusted(id);
+            showHome();
+        });
+        connect(block, &QPushButton::clicked, this, [this, id = open_] {
+            const auto* current = session_->trustedRecord(id);
+            const QString shown = current != nullptr && !current->name.empty() ? QString::fromStdString(current->name) : L::t("Device");
+            auto* box = new QMessageBox(QMessageBox::Warning, L::f("Block %@?", shown), L::f("Block %@?", shown), QMessageBox::NoButton, stack_->window());
+            box->setInformativeText(L::t("It disappears from every page and cannot connect again until you unblock it."));
+            auto* confirm = box->addButton(L::t("Block"), QMessageBox::DestructiveRole);
+            box->addButton(L::t("Cancel"), QMessageBox::RejectRole);
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            connect(box, &QMessageBox::finished, this, [this, box, confirm, id] {
+                if (box->clickedButton() == confirm) {
+                    session_->blockDevice(id);
+                    showHome();
+                }
+            });
+            box->open();
+        });
+        device_->addStretch();
+        deviceView_ = std::move(view);
     }
-    deviceKey_ = key;
-    clearLayout(device_);
-    QWidget* host = device_->parentWidget();
 
-    auto* back = new QPushButton("‹  " + L::t("Devices"), host);
-    back->setObjectName("backLink");
-    back->setCursor(Qt::PointingHandCursor);
-    connect(back, &QPushButton::clicked, this, &DevicesPage::showHome);
-    device_->addWidget(back, 0, Qt::AlignLeft);
+    auto* view = deviceView_.get();
+    const auto setLabel = [](QLabel* label, const QString& text) {
+        if (label != nullptr && label->text() != text) {
+            label->setText(text);
+        }
+    };
+    const auto setButtonText = [](QAbstractButton* button, const QString& text) {
+        if (button != nullptr && button->text() != text) {
+            button->setText(text);
+        }
+    };
 
-    // The header: tile, name, model and system, status, charge.
-    auto* header = new QHBoxLayout;
-    header->setSpacing(16);
-    header->addWidget(new TileMark(QString::fromStdString(shownPlatform), device.online ? Dot::Online : Dot::Offline, 64, host));
-    auto* text = new QVBoxLayout;
-    text->setSpacing(2);
-    auto* title = pageTitle("", host);
-    title->setText(name);
-    text->addWidget(title);
+    const QString status = statusLine(device, presence_->label(open_));
+    setLabel(view->title, name);
     QStringList facts;
     if (detail != known.end() && !detail->second.model.empty()) facts << QString::fromStdString(detail->second.model);
     if (detail != known.end() && !detail->second.systemName.empty()) facts << QString::fromStdString(detail->second.systemName);
     if (facts.isEmpty()) facts << L::t(QString::fromStdString(platformName(shownPlatform)));
-    auto* model = noteLabel("", host);
-    model->setText(facts.join(" · "));
-    text->addWidget(model);
-    auto* state = noteLabel("", host);
-    state->setText(status);
-    text->addWidget(state);
-    header->addLayout(text, 1);
-    if (detail != known.end() && (detail->second.percent >= 0 || !phone)) {
-        header->addWidget(new ChargeLabel(detail->second.percent, detail->second.state, !phone, host), 0, Qt::AlignVCenter);
+    setLabel(view->model, facts.join(" · "));
+    setLabel(view->status, status);
+    view->tile->setOnline(device.online);
+    const bool showCharge = detail != known.end() && (detail->second.percent >= 0 || !phone);
+    if (showCharge) {
+        view->charge->set(detail->second.percent, detail->second.state, !phone);
     }
-    device_->addLayout(header);
-    if (directLink && (directLink->peer() == open_ ||
-        (device.online && direct::canHost(device.platform, device.trust, device.bluetooth, device.lan)))) {
-        const bool selected = directLink->peer() == open_;
-        auto* action = button(selected ? "Stop Nexus Direct" : "Nexus Direct");
-        action->setEnabled(selected || directLink->peer().isEmpty());
-        connect(action, &QPushButton::clicked, this, [directLink, selected, id = open_] {
-            if (selected) directLink->stop();
-            else directLink->start(id);
-        });
-        device_->addWidget(action);
-        if (!selected) {
-            device_->addWidget(noteLabel("NetworkManager may share this PC’s internet connection over the temporary Wi-Fi network."));
-        }
-    }
-    device_->addSpacing(4);
+    view->charge->setVisible(showCharge);
 
-    auto* tiles = new QHBoxLayout;
-    tiles->setSpacing(12);
-    auto* findTile = new ActionTile(Glyph::Speaker, ringing_ == open_ ? "Stop Sound" : "Find", host);
-    findTile->setCheckable(true);
-    findTile->setChecked(ringing_ == open_);
-    findTile->setEnabled(device.online);
-    connect(findTile, &QAbstractButton::clicked, this, &DevicesPage::ringTile);
-    tiles->addWidget(findTile);
-
-    const QString id = open_;
-    const auto addTile = [this, host, tiles, &allowed, id, online = device.online](
-            Glyph glyph, const QString& title, const QString& path) {
-        if (!allowed(path)) {
-            return;
-        }
-        auto* tile = new ActionTile(glyph, title, host);
-        tile->setEnabled(online);
-        connect(tile, &QAbstractButton::clicked, this, [this, id, path] { emit openTab(path, id); });
-        tiles->addWidget(tile);
-    };
-    addTile(Glyph::Transfer, "Files", paths[0]);
-    if (phone) {
-        addTile(Glyph::Camera, "Camera", paths[1]);
-        addTile(Glyph::Microphone, "Microphone", paths[2]);
-    } else {
-        addTile(Glyph::Display, "Screen", paths[1]);
-        addTile(Glyph::Pointer, "Pointer", paths[2]);
+    auto* directLink = find_->direct();
+    const bool selected = directLink && directLink->peer() == open_;
+    const bool available = directLink && device.online &&
+        direct::canHost(device.platform, device.trust, device.bluetooth, device.lan);
+    // The last LAN sighting on the temporary interface survives teardown for four seconds.
+    // Keep the row in place, disabled, until discovery settles.
+    if (view->wasSelected && !selected) view->directSettling->start(5000);
+    view->wasSelected = selected;
+    const bool showDirect = selected || available || view->directSettling->isActive();
+    view->directRow->setVisible(showDirect);
+    if (showDirect) {
+        setButtonText(view->directButton, L::t(selected ? "Stop Nexus Direct" : "Nexus Direct"));
+        view->directButton->setEnabled(selected || (available && directLink->peer().isEmpty()));
     }
-    device_->addLayout(tiles);
+
+    const bool ringing = ringing_ == open_;
+    setButtonText(view->find, L::t(ringing ? "Stop Sound" : "Find"));
+    view->find->setChecked(ringing);
+    view->find->setEnabled(device.online);
+    for (auto* action : view->actions) {
+        action->setEnabled(device.online);
+    }
+    view->offlineNote->setVisible(!device.online);
     if (!device.online) {
-        device_->addWidget(noteLabel(L::f("These work again when %@ is back on the network.", name), host));
+        setLabel(view->offlineNote, L::f("These work again when %@ is back on the network.", name));
     }
+    view->findError->setVisible(!findError_.isEmpty());
     if (!findError_.isEmpty()) {
-        auto* error = errorLabel(host);
-        error->setText(findError_);
-        error->show();
-        device_->addWidget(error);
+        setLabel(view->findError, findError_);
     }
 
-    // Permissions.
-    device_->addWidget(sectionTitle("Permissions", host));
-    const auto row = [this, host](Kind kind, const QString& title, const QString& note) {
-        auto* toggle = new Switch;
-        toggle->setChecked(session_->allows(kind, open_));
-        const QString target = open_;
-        connect(toggle, &Switch::toggled, this, [this, kind, target](bool on) { session_->setAllowed(kind, target, on); });
-        device_->addWidget(settingRow(title, note, toggle, host));
-    };
-    row(Kind::Clipboard, "Shared clipboard", "Copies go to this device and come from it.");
-    if (phone) {
-        row(Kind::Remote, "Remote: control this PC", "Lock, sleep, volume, tracks, phone mouse and keyboard");
-        row(Kind::Calls, "Calls", "Show and control calls from this phone.");
-        row(Kind::Messages, "Messages", "Read and send messages through this phone.");
-        row(Kind::Notifications, "Notifications on this PC", device.platform == "ios" ? "They come over Bluetooth, as to an accessory." : "They come through Nexus while the phone is on this network.");
-    } else {
-        row(Kind::Pointer, "Shared pointer", "The pointer and keyboard go to this computer and come from it");
-        row(Kind::Links, "Open links from this device", "Off, its links go to the clipboard");
+    Quality quality;
+    const bool hasQuality = session_->core() != nullptr && session_->core()->quality(open_.toStdString(), &quality);
+    QString qualitySummary = L::t("Not connected");
+    if (hasQuality) {
+        const QString link = (quality.direct || quality.route == 6) ? L::t("Nexus Direct")
+            : quality.route == 1 ? L::t("LAN")
+            : L::t("Not connected");
+        qualitySummary = link;
+        if (quality.rttMs >= 0) {
+            qualitySummary += QString(" · ");
+            qualitySummary += L::f("%lld ms", quality.rttMs);
+        }
     }
+    setLabel(view->qualitySummary, qualitySummary);
+    const bool showResumed = hasQuality && quality.resumes > 0;
+    view->qualityResumed->setVisible(showResumed);
+    if (showResumed) {
+        setLabel(view->qualityResumed, L::f("Resumed transfers: %lld", quality.resumes));
+    }
+    view->qualityError->setVisible(qualityFailed_);
+    setButtonText(view->qualityButton, L::t(qualityChecking_ ? "Checking…" : "Check connection"));
+    view->qualityButton->setEnabled(!qualityChecking_ && device.online);
 
-    // Remove and Block, at the bottom right.
-    device_->addSpacing(8);
-    auto* actions = new QHBoxLayout;
-    actions->addStretch();
-    auto* remove = button("Remove", host);
-    auto* block = button("Block", host);
-    block->setObjectName("destructive");
-    actions->addWidget(remove);
-    actions->addWidget(block);
-    device_->addLayout(actions);
-    connect(remove, &QPushButton::clicked, this, [this, id] {
-        session_->removeTrusted(id);
-        showHome();
-    });
-    connect(block, &QPushButton::clicked, this, [this, id, name] {
-        auto* box = new QMessageBox(QMessageBox::Warning, L::f("Block %@?", name), L::f("Block %@?", name), QMessageBox::NoButton, stack_->window());
-        box->setInformativeText(L::t("It disappears from every page and cannot connect again until you unblock it."));
-        auto* confirm = box->addButton(L::t("Block"), QMessageBox::DestructiveRole);
-        box->addButton(L::t("Cancel"), QMessageBox::RejectRole);
-        box->setAttribute(Qt::WA_DeleteOnClose);
-        connect(box, &QMessageBox::finished, this, [this, box, confirm, id] {
-            if (box->clickedButton() == confirm) {
-                session_->blockDevice(id);
-                showHome();
-            }
-        });
-        box->open();
-    });
-    device_->addStretch();
+    for (auto& [kind, toggle] : view->switches) {
+        const bool checked = session_->allows(kind, open_);
+        if (toggle->isChecked() != checked) {
+            const QSignalBlocker blocker(toggle);
+            toggle->setChecked(checked);
+        }
+    }
 }
 
 void DevicesPage::ringTile() {
@@ -930,7 +1127,6 @@ void DevicesPage::ringTile() {
         ringing_ = open_;
         ringReset_->start();
     }
-    deviceKey_ = "\x01";
     renderDevice();
 }
 

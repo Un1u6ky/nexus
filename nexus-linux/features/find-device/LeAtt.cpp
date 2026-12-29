@@ -261,6 +261,10 @@ LeLink::~LeLink() {
 }
 
 bool LeLink::open(const std::string& address, const std::string& addressType, int timeoutMs) {
+    if (socket_ >= 0) {
+        ::close(socket_);
+        socket_ = -1;
+    }
     unsigned parts[6];
     if (std::sscanf(address.c_str(), "%x:%x:%x:%x:%x:%x", &parts[0], &parts[1], &parts[2], &parts[3], &parts[4], &parts[5]) != 6) {
         return false;

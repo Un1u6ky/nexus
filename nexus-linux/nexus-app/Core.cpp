@@ -221,6 +221,58 @@ bool Core::connectHost(const std::string& host, int port) {
     return check(nexus_connect(core_, host.c_str(), static_cast<std::uint16_t>(port), &out));
 }
 
+bool Core::quality(const std::string& id, Quality* out) {
+    if (core_ == nullptr || out == nullptr) {
+        return false;
+    }
+    NexusUuid uuid{};
+    if (!fillUuid(id, &uuid)) {
+        return false;
+    }
+    NexusQuality raw{};
+    if (!check(nexus_quality(core_, &uuid, &raw))) {
+        return false;
+    }
+    *out = Quality{
+        raw.route,
+        raw.direct != 0,
+        raw.lan != 0,
+        raw.bluetooth != 0,
+        raw.online != 0,
+        raw.session != 0,
+        raw.rtt_ms,
+        raw.resumes,
+        raw.resume_failures,
+    };
+    return true;
+}
+
+bool Core::measureQuality(const std::string& id, Quality* out) {
+    if (core_ == nullptr || out == nullptr) {
+        return false;
+    }
+    NexusUuid uuid{};
+    if (!fillUuid(id, &uuid)) {
+        return false;
+    }
+    NexusQuality raw{};
+    if (!check(nexus_quality_measure(core_, &uuid, &raw))) {
+        return false;
+    }
+    *out = Quality{
+        raw.route,
+        raw.direct != 0,
+        raw.lan != 0,
+        raw.bluetooth != 0,
+        raw.online != 0,
+        raw.session != 0,
+        raw.rtt_ms,
+        raw.resumes,
+        raw.resume_failures,
+    };
+    return true;
+}
+
 bool Core::removeTrust(const std::string& id) {
     NexusUuid uuid{};
     if (core_ == nullptr || !fillUuid(id, &uuid)) {

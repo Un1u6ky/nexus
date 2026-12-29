@@ -25,6 +25,7 @@
 #include "SplashView.hpp"
 #include "ContactsPage.hpp"
 #include "DesktopPage.hpp"
+#include "Direct.hpp"
 #include "DeviceApproval.hpp"
 #include "DevicePage.hpp"
 #include "FilePage.hpp"
@@ -206,6 +207,20 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     auto* media = new PhoneMedia(session_, this);
     media_ = media;
     auto* find = new FindPage(session_, this);
+    find->directBusy = [this] { return updateWouldInterrupt() || (desktopPage_ && desktopPage_->viewing()) || (virtualPage_ && virtualPage_->viewing()); };
+    auto connectDirect = [find](const QString& id, std::function<void(bool)> done) {
+        if (auto* link = find->direct()) link->connectRoute(id, std::move(done));
+        else done(false);
+    };
+    auto cancelDirect = [find](const QString& id) {
+        if (auto* link = find->direct()) link->cancelConnect(id);
+    };
+    session_->pairOverBluetooth = [find](const QString& id, std::function<void(bool)> done) {
+        if (auto* link = find->direct()) link->pair(id, std::move(done));
+        else done(false);
+    };
+    media->connectDirect = connectDirect;
+    media->cancelDirect = cancelDirect;
     auto* contacts = new ContactsPage(session_, this);
     contacts->canOpenCalls = [this] { return allowsPath("phone/calls"); };
     auto* remote = new RemotePage(session_, this);
@@ -226,13 +241,14 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     devicesPage_->canOpenTab = [this](const QString& path) { return allowsPath(path); };
     calls_ = new CallsPage(session_, notifications_, this);
     auto* soundPage = new SoundPage(session_, this);
+    virtualPage_ = new VirtualDisplayPage(session_, mdns, this);
     const std::vector<Page*> all = {
         devicesPage_,
         new FilePage(session_, this),
         new ClipboardPage(session_, this),
         new HandoffPage(session_, this),
         desktopPage_ = new DesktopPage(session_, mdns, this),
-        new VirtualDisplayPage(session_, mdns, this),
+        virtualPage_,
         pointerPage_ = new PointerPage(session_, mdns, this),
         notifications_,
         calls_,
@@ -246,6 +262,10 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     for (Page* page : all) {
         addPage(page);
     }
+    desktopPage_->connectDirect = connectDirect;
+    desktopPage_->cancelDirect = cancelDirect;
+    virtualPage_->connectDirect = connectDirect;
+    virtualPage_->cancelDirect = cancelDirect;
     webRuntime_ = new WebRuntime(session_,
         [this](const std::int16_t* samples, std::size_t count) {
             if (audioPage_ != nullptr) audioPage_->pushWebMicrophone(samples, count);
@@ -677,6 +697,8 @@ void MainWindow::renderFrame(bool entered) {
     title_->setText(L::t(kSectionTitles.at(section_)));
     const QString tab = currentTab();
     const QString data = currentData();
+    if (desktopPage_ != nullptr && (section_ != "screen" || tab != "desktop")) desktopPage_->cancelPending();
+    if (virtualPage_ != nullptr && (section_ != "screen" || tab != "display")) virtualPage_->cancelPending();
     fillTabs(tabs_, memory_.visibleTabs(section_.toStdString()), tab, false);
     fillTabs(dataTabs_, section_ == "phone" && tab == "data" ? memory_.visibleData() : std::vector<SectionTab>{}, data, true);
     if (settings || web) {
@@ -1430,7 +1452,8 @@ bool MainWindow::updateWouldInterrupt() const {
         }
     }
     return (media_ != nullptr && (media_->cameraConnection != "Not connected" || media_->audioConnection != "Not connected" || media_->sendingCamera() || media_->sendingMicrophone()))
-        || (desktopPage_ != nullptr && desktopPage_->sharing());
+        || (desktopPage_ != nullptr && (desktopPage_->sharing() || desktopPage_->viewing()))
+        || (virtualPage_ != nullptr && virtualPage_->viewing());
 }
 
 void MainWindow::showLog() {

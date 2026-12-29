@@ -35,6 +35,7 @@ public:
     void render() override;
 
     Direct* direct() const { return direct_; }
+    std::function<bool()> directBusy;
     void stopHere();
     // Stop on this computer: ends the sound and sends the stop back to the device that rang, so its Find
     // button goes back.

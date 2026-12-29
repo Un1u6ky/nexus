@@ -289,6 +289,20 @@ void Session::refresh() {
     const auto previousDevices = devices_;
     const auto previousSelected = selectedId_;
     devices_ = keepDevices(withOffline(core_->discover()), held_, nowMs());
+    // A short BLE presence may omit the name and platform; a confirmed device keeps its trusted identity.
+    for (auto& device : devices_) {
+        if (!device.name.empty() && !device.platform.empty()) {
+            continue;
+        }
+        if (const auto* record = trustedRecord(QString::fromStdString(device.id)); record != nullptr) {
+            if (device.name.empty()) {
+                device.name = record->name;
+            }
+            if (device.platform.empty()) {
+                device.platform = record->platform;
+            }
+        }
+    }
     if (!selectedId_.isEmpty()) {
         const auto still = std::find_if(devices_.begin(), devices_.end(), [&](const Device& device) {
             return QString::fromStdString(device.id) == selectedId_;
@@ -335,17 +349,10 @@ void Session::select(const QString& id) {
 void Session::sendFiles(const QStringList& paths) {
     const auto address = sendTarget(devices_, selectedId_.toStdString());
     if (!address || !core_) {
+        if (core_ && sendDirect && !paths.isEmpty() && canSend()) sendDirect(selectedId_, paths);
         return;
     }
-    for (const auto& path : paths) {
-        if (!core_->sendFile(address->id, path.toStdString())) {
-            status_ = QString::fromStdString(core_->error());
-            note(status_);
-            continue;
-        }
-        note("Sending " + fileNameOf(path));
-    }
-    emit changed();
+    sendFilesTo(selectedId_, paths);
 }
 
 void Session::cancel(const QString& id) {
@@ -421,6 +428,9 @@ QString Session::saveDir() const { return saveDir_; }
 QString Session::status() const { return status_; }
 
 bool Session::canSend() const {
+    if (const auto* peer = device(selectedId_); peer && sendDirect && peer->online && peer->trust == 1 &&
+        peer->bluetooth && !peer->lan && (peer->capabilities.empty() ||
+        std::find(peer->capabilities.begin(), peer->capabilities.end(), "file-transfer") != peer->capabilities.end())) return true;
     return sendTarget(devices_, selectedId_.toStdString()).has_value();
 }
 
@@ -592,13 +602,38 @@ void Session::trustDevice(const QString& id) {
     // Connecting waits for the other side to allow it, so it runs off the window thread.
     std::string host;
     int port = 0;
-    if (const Device* found = device(id); found != nullptr && found->lan) {
-        host = found->host;
-        port = found->port;
+    bool bleOnly = false;
+    if (const Device* found = device(id); found != nullptr) {
+        if (found->lan) {
+            host = found->host;
+            port = found->port;
+        } else {
+            bleOnly = found->trust == 0 && found->online && found->bluetooth && found->host.empty() && found->port == 0;
+        }
+    }
+    QPointer<Session> self(this);
+    if (bleOnly) {
+        if (!pairOverBluetooth) {
+            trusting_.clear();
+            trustStatus_ = "The device could not be confirmed.";
+            emit changed();
+            return;
+        }
+        pairOverBluetooth(id, [self](bool connected) {
+            QMetaObject::invokeMethod(qApp, [self, connected] {
+                if (!self) {
+                    return;
+                }
+                self->trustStatus_ = connected ? QString() : QString("The device could not be confirmed.");
+                self->trusting_.clear();
+                self->refresh();
+                emit self->changed();
+            }, Qt::QueuedConnection);
+        });
+        return;
     }
     std::shared_ptr<Core> core = core_;
     const std::string key = id.toStdString();
-    QPointer<Session> self(this);
     std::thread([self, core, key, host, port] {
         const bool connected = (!host.empty() && core->connectHost(host, port)) || core->connectDevice(key);
         // The application, not this session, carries the answer back: the session may be gone by then.

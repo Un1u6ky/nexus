@@ -56,6 +56,9 @@ public:
     void refresh();
     void select(const QString& id);
     void sendFiles(const QStringList& paths);
+    std::function<void(const QString&, const QStringList&)> sendDirect;
+    /// First-contact pairing over Bluetooth for an unconfirmed nearby device; set by the window.
+    std::function<void(const QString&, std::function<void(bool)>)> pairOverBluetooth;
     // Sends to a device by id, whatever is selected on the File transfer page. False when it is out of reach.
     bool sendFilesTo(const QString& id, const QStringList& paths);
     // Where Nexus keeps its files; known before the core starts.

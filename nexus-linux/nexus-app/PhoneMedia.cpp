@@ -1,5 +1,6 @@
 #include "PhoneMedia.hpp"
 
+#include "DirectPolicy.hpp"
 #include "L.hpp"
 #include "Session.hpp"
 #include "Uuid.hpp"
@@ -7,6 +8,7 @@
 #include "PipeWireSound.hpp"
 
 #include <QMetaObject>
+#include <QPointer>
 #include <QProcess>
 #include <QTimer>
 #include <algorithm>
@@ -76,6 +78,9 @@ PhoneMedia::PhoneMedia(Session* session, QObject* parent) : QObject(parent), ses
     });
     connect(session_, &Session::closing, this, [this] {
         ++controlGeneration_;
+        ++directGeneration_;
+        pendingDirect_.clear();
+        pendingCamera_ = pendingAudio_ = false;
         stopLocalCaptures();
         resetReceiving();
         emit changed();
@@ -96,15 +101,39 @@ const Device* PhoneMedia::target(const QString& id, bool camera) const {
         ? device : nullptr;
 }
 
+bool PhoneMedia::canOfferDirect(const Device& device, bool camera) const {
+    const bool hasRoute = !device.host.empty() && device.port > 0;
+    const char* capability = camera ? "camera" : "microphone";
+    const bool hasCapability = isPhone(device) ||
+        std::find(device.capabilities.begin(), device.capabilities.end(), capability) != device.capabilities.end();
+    return static_cast<bool>(connectDirect) &&
+        direct::canMediaDirect(device.platform, device.trust, device.online, device.bluetooth,
+                               device.lan, device.direct, hasRoute, hasCapability);
+}
+
+void PhoneMedia::cancelPending() {
+    if (pendingDirect_.isEmpty()) return;
+    const QString id = pendingDirect_;
+    ++directGeneration_;
+    pendingDirect_.clear();
+    pendingCamera_ = pendingAudio_ = false;
+    if (cancelDirect) cancelDirect(id);
+    emit changed();
+}
+
 void PhoneMedia::selectCamera(const QString& id) {
+    if (!pendingDirect_.isEmpty() && pendingDirect_ != id) cancelPending();
     cameraSelection_ = audioSelection_ = id;
     notice.clear();
+    cameraDirectError.clear();
     emit changed();
 }
 
 void PhoneMedia::selectAudio(const QString& id) {
+    if (!pendingDirect_.isEmpty() && pendingDirect_ != id) cancelPending();
     cameraSelection_ = audioSelection_ = id;
     notice.clear();
+    microphoneDirectError.clear();
     emit changed();
 }
 
@@ -121,26 +150,132 @@ QString PhoneMedia::whyNot(const QString& id, bool camera) const {
     if (id.isEmpty()) return L::t("Add a device on the Devices page first.");
     if (target(id, camera)) return {};
     const Device* device = session_->device(id);
-    if (!device || !device->online || device->host.empty() || device->port <= 0) {
-        return L::t("The other device is not on this network.");
-    }
-    return L::t(camera ? "This device cannot share its camera." : "This device cannot share its microphone.");
+    if (!device || !device->online || device->trust != 1) return L::t("The other device is not on this network.");
+    const char* capability = camera ? "camera" : "microphone";
+    const bool canShare = isPhone(*device) ||
+        std::find(device->capabilities.begin(), device->capabilities.end(), capability) != device->capabilities.end();
+    if (!canShare) return L::t(camera ? "This device cannot share its camera." : "This device cannot share its microphone.");
+    if (canOfferDirect(*device, camera)) return {};
+    return L::t("The other device is not on this network.");
 }
 
-void PhoneMedia::startCamera() {
-    const Device* peer = target(cameraSelection_, true);
-    if (!peer || !canStartCamera()) return;
-    if (audioWanted_) audioSelection_ = cameraSelection_;
-    cameraWanted_ = true;
-    cameraSendingError.clear();
-    noticeFor = "camera";
+void PhoneMedia::startReceiving(const QString& id, bool camera, bool audio) {
+    const Device* peer = session_->device(id);
+    if (!peer || peer->trust != 1 || !peer->online || peer->host.empty() || peer->port <= 0) return;
+    if (camera) {
+        if (audioWanted_) audioSelection_ = id;
+        cameraWanted_ = true;
+        cameraSendingError.clear();
+        cameraDirectError.clear();
+    }
+    if (audio) {
+        if (cameraWanted_) cameraSelection_ = id;
+        audioWanted_ = true;
+        microphoneSendingError.clear();
+        microphoneDirectError.clear();
+    }
+    if (camera) cameraSelection_ = id;
+    if (audio) audioSelection_ = id;
+    noticeFor = camera ? "camera" : "audio";
+    notice.clear();
     host_ = peer->host.substr(0, peer->host.find(','));
     port_ = peer->port;
     reconcile();
     emit changed();
 }
 
+void PhoneMedia::beginDirect(const QString& id, bool camera, bool audio) {
+    if (!connectDirect) return;
+    const Device* device = session_->device(id);
+    if (!device) return;
+    if (!pendingDirect_.isEmpty()) {
+        if (pendingDirect_ != id) return;
+        if (camera && !canOfferDirect(*device, true)) return;
+        if (audio && !canOfferDirect(*device, false)) return;
+        if (camera) {
+            pendingCamera_ = true;
+            cameraDirectError.clear();
+        }
+        if (audio) {
+            pendingAudio_ = true;
+            microphoneDirectError.clear();
+        }
+        emit changed();
+        return;
+    }
+    if (camera && !canOfferDirect(*device, true)) return;
+    if (audio && !canOfferDirect(*device, false)) return;
+    if (camera || audio) {
+        pendingDirect_ = id;
+        pendingCamera_ = camera;
+        pendingAudio_ = audio;
+        notice.clear();
+        if (camera) cameraDirectError.clear();
+        if (audio) microphoneDirectError.clear();
+        const unsigned token = ++directGeneration_;
+        emit changed();
+        QPointer<PhoneMedia> self(this);
+        connectDirect(id, [self, id, token](bool ok) {
+            if (!self) return;
+            QMetaObject::invokeMethod(self.data(), [self, id, token, ok] {
+                if (self) self->finishDirect(id, token, ok);
+            }, Qt::QueuedConnection);
+        });
+    }
+}
+
+void PhoneMedia::finishDirect(const QString& id, unsigned token, bool ok) {
+    if (token != directGeneration_ || pendingDirect_ != id) return;
+    const bool camera = pendingCamera_;
+    const bool audio = pendingAudio_;
+    pendingDirect_.clear();
+    pendingCamera_ = pendingAudio_ = false;
+    if (!ok) {
+        const QString message = "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.";
+        if (camera) cameraDirectError = message;
+        if (audio) microphoneDirectError = message;
+        emit changed();
+        return;
+    }
+    const Device* device = session_->device(id);
+    if (!device || !device->online || device->trust != 1 || device->host.empty() || device->port <= 0) {
+        const QString message = "The device is no longer available for Nexus Direct.";
+        if (camera) cameraDirectError = message;
+        if (audio) microphoneDirectError = message;
+        emit changed();
+        return;
+    }
+    startReceiving(id, camera, audio);
+}
+
+void PhoneMedia::startCamera() {
+    if (cameraPending()) return;
+    if (!pendingDirect_.isEmpty()) {
+        const Device* device = session_->device(cameraSelection_);
+        if (pendingDirect_ == cameraSelection_ && device && canOfferDirect(*device, true)) {
+            pendingCamera_ = true;
+            cameraDirectError.clear();
+            emit changed();
+        }
+        return;
+    }
+    const Device* peer = target(cameraSelection_, true);
+    if (peer) {
+        startReceiving(cameraSelection_, true, false);
+        return;
+    }
+    const Device* device = session_->device(cameraSelection_);
+    if (device && canOfferDirect(*device, true)) beginDirect(cameraSelection_, true, false);
+}
+
 void PhoneMedia::stopCamera() {
+    cameraDirectError.clear();
+    if (cameraPending()) {
+        pendingCamera_ = false;
+        if (pendingAudio_) emit changed();
+        else cancelPending();
+        return;
+    }
     if (sendingCamera_) {
         stopSending(true);
         return;
@@ -154,19 +289,33 @@ void PhoneMedia::stopCamera() {
 }
 
 void PhoneMedia::startAudio() {
+    if (audioPending()) return;
+    if (!pendingDirect_.isEmpty()) {
+        const Device* device = session_->device(audioSelection_);
+        if (pendingDirect_ == audioSelection_ && device && canOfferDirect(*device, false)) {
+            pendingAudio_ = true;
+            microphoneDirectError.clear();
+            emit changed();
+        }
+        return;
+    }
     const Device* peer = target(audioSelection_, false);
-    if (!peer || !canStartAudio()) return;
-    if (cameraWanted_) cameraSelection_ = audioSelection_;
-    audioWanted_ = true;
-    microphoneSendingError.clear();
-    noticeFor = "audio";
-    host_ = peer->host.substr(0, peer->host.find(','));
-    port_ = peer->port;
-    reconcile();
-    emit changed();
+    if (peer) {
+        startReceiving(audioSelection_, false, true);
+        return;
+    }
+    const Device* device = session_->device(audioSelection_);
+    if (device && canOfferDirect(*device, false)) beginDirect(audioSelection_, false, true);
 }
 
 void PhoneMedia::stopAudio() {
+    microphoneDirectError.clear();
+    if (audioPending()) {
+        pendingAudio_ = false;
+        if (pendingCamera_) emit changed();
+        else cancelPending();
+        return;
+    }
     if (sendingMicrophone_) {
         stopSending(false);
         return;

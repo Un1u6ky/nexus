@@ -4,6 +4,7 @@
 #include "DesktopHost.hpp"
 #include "DesktopProbe.hpp"
 #include "DesktopViewer.hpp"
+#include "DirectPolicy.hpp"
 #include "Session.hpp"
 #include "L.hpp"
 #include "ui/Ui.hpp"
@@ -74,7 +75,18 @@ DesktopPage::DesktopPage(Session* session, Mdns* mdns, QWidget* parent) : Page(p
     column->addWidget(noteLabel("A confirmed computer can view this screen and control the pointer."));
     column->addStretch();
     fillMonitors();
-    connect(viewButton_, &QPushButton::clicked, this, &DesktopPage::view);
+    connect(viewButton_, &QPushButton::clicked, this, [this] {
+        if (!pendingDirect_.isEmpty()) {
+            cancelPending();
+            render();
+            return;
+        }
+        const bool available = std::any_of(sharing_.begin(), sharing_.end(), [this](const auto& entry) {
+            return entry.second.id == selected_ && entry.second.mode.isEmpty();
+        });
+        if (available) this->view();
+        else requestDirect();
+    });
     connect(share_, &QPushButton::clicked, this, [this] { host_->share(fps_->currentIndex() == 1 ? 120 : 60); });
     connect(stopShare_, &QPushButton::clicked, host_, &DesktopHost::stopSharing);
     connect(fps_, &QComboBox::currentIndexChanged, this, [this](int index) {
@@ -148,6 +160,78 @@ void DesktopPage::fillMonitors() {
     host_->setMonitor(monitor_->currentData().toString());
 }
 
+void DesktopPage::select(const QString& id) {
+    if (!pendingDirect_.isEmpty() && pendingDirect_ != id) cancelPending();
+    if (selected_ != id) error_->hide();
+    selected_ = id;
+}
+
+void DesktopPage::cancelPending() {
+    if (pendingDirect_.isEmpty()) return;
+    ++directGeneration_;
+    const QString id = pendingDirect_;
+    pendingDirect_.clear();
+    directReady_ = false;
+    if (cancelDirect) cancelDirect(id);
+    error_->hide();
+}
+
+bool DesktopPage::canDirect(const Device* device) const {
+    if (!connectDirect || !device || device->platform == "ios" || device->platform == "android") return false;
+    const bool hasRoute = !device->host.empty() && device->port > 0;
+    return direct::canRouteDirect(device->platform, device->trust, device->online, device->bluetooth,
+                                  device->lan, device->direct, hasRoute);
+}
+
+void DesktopPage::requestDirect() {
+    if (!pendingDirect_.isEmpty() || selected_.isEmpty() || !connectDirect) return;
+    const Device* device = session_->device(selected_);
+    if (!canDirect(device)) return;
+    pendingDirect_ = selected_;
+    directReady_ = false;
+    error_->hide();
+    const QString id = selected_;
+    const unsigned token = ++directGeneration_;
+    render();
+    QPointer<DesktopPage> self(this);
+    connectDirect(id, [self, id, token](bool ok) {
+        if (!self) return;
+        QMetaObject::invokeMethod(self.data(), [self, id, token, ok] {
+            if (self) self->finishDirect(id, token, ok);
+        }, Qt::QueuedConnection);
+    });
+    QTimer::singleShot(140000, this, [this, id, token] {
+        if (token == directGeneration_ && pendingDirect_ == id && !directReady_)
+            failDirect("Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.");
+    });
+}
+
+void DesktopPage::finishDirect(const QString& id, unsigned token, bool ok) {
+    if (token != directGeneration_ || pendingDirect_ != id) return;
+    if (!ok) {
+        failDirect("Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.");
+        return;
+    }
+    directReady_ = true;
+    error_->hide();
+    render();
+    QTimer::singleShot(12000, this, [this, id, token] {
+        if (token == directGeneration_ && pendingDirect_ == id && directReady_)
+            failDirect("Connected. Start screen sharing or Add Display on the computer.");
+    });
+}
+
+void DesktopPage::failDirect(const QString& message) {
+    const QString id = pendingDirect_;
+    ++directGeneration_;
+    pendingDirect_.clear();
+    directReady_ = false;
+    if (!id.isEmpty() && cancelDirect) cancelDirect(id);
+    error_->setText(L::t(message));
+    error_->setVisible(!message.isEmpty());
+    render();
+}
+
 void DesktopPage::view() {
     const auto found = std::find_if(sharing_.begin(), sharing_.end(), [this](const auto& entry) { return entry.second.id == selected_; });
     if (found == sharing_.end()) {
@@ -178,6 +262,20 @@ void DesktopPage::render() {
     share_->setVisible(!host_->sharing());
     stopShare_->setVisible(host_->sharing());
 
+    // A direct route is up: wait long enough for the NXRD probe to hear the computer.
+    if (!pendingDirect_.isEmpty() && pendingDirect_ == selected_ && directReady_ &&
+        std::any_of(sharing_.begin(), sharing_.end(), [this](const auto& entry) {
+            return entry.second.id == selected_ && entry.second.mode.isEmpty();
+        })) {
+        ++directGeneration_;
+        pendingDirect_.clear();
+        directReady_ = false;
+        error_->hide();
+        const QString id = selected_;
+        QTimer::singleShot(0, this, [this, id] {
+            if (selected_ == id) view();
+        });
+    }
     // The row stays in place whether the computer shares or not, so nothing jumps when it comes and goes.
     const TrustedRecord* record = session_->trustedRecord(selected_);
     const bool sharing = std::any_of(sharing_.begin(), sharing_.end(), [this](const auto& entry) { return entry.second.id == selected_ && entry.second.mode.isEmpty(); });
@@ -187,9 +285,19 @@ void DesktopPage::render() {
         viewButton_->hide();
         return;
     }
-    peerName_->setText(QString::fromStdString(record->name));
-    peerHost_->setText(sharing ? L::t("On the local network") : L::f("Waiting for %@ to share its screen…", QString::fromStdString(record->name)));
-    viewButton_->setVisible(sharing);
+    const QString name = QString::fromStdString(record->name);
+    peerName_->setText(name);
+    if (!pendingDirect_.isEmpty() && pendingDirect_ == selected_) {
+        peerHost_->setText(directReady_ ? L::f("Waiting for %@ to share its screen…", name) : L::t("Connecting"));
+        viewButton_->setText(L::t("Cancel"));
+        viewButton_->setVisible(true);
+        return;
+    }
+    const bool can = canDirect(session_->device(selected_));
+    peerHost_->setText(sharing ? L::t("On the local network") : L::f("Waiting for %@ to share its screen…", name));
+    viewButton_->setVisible(sharing || can);
+    if (sharing) viewButton_->setText(L::t("View"));
+    else if (can) viewButton_->setText(L::t("Connect"));
 }
 
 bool DesktopPage::sharing() const {

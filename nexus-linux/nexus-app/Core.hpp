@@ -14,6 +14,19 @@ struct NexusEvent;
 
 namespace nexus {
 
+/// Route and measured quality for one device, from the core's snapshot.
+struct Quality {
+    int route = 0;
+    bool direct = false;
+    bool lan = false;
+    bool bluetooth = false;
+    bool online = false;
+    bool session = false;
+    int rttMs = -1;
+    int resumes = 0;
+    int resumeFailures = 0;
+};
+
 using EventCallback = void (*)(const NexusEvent* event, void* user);
 
 class Core {
@@ -40,6 +53,8 @@ public:
     bool setCapabilities(const std::string& names);
     bool connectDevice(const std::string& id);
     bool connectHost(const std::string& host, int port);
+    bool quality(const std::string& id, Quality* out);
+    bool measureQuality(const std::string& id, Quality* out);
     bool removeTrust(const std::string& id);
     bool block(const std::string& id);
     // Nexus Web: the local browser server the core owns. Ports 0 keep the saved or default port.

@@ -37,6 +37,11 @@ public:
     void stopAudio();
     bool canStartCamera() const;
     bool canStartAudio() const;
+    bool cameraPending() const { return !pendingDirect_.isEmpty() && pendingCamera_ && pendingDirect_ == cameraSelection_; }
+    bool audioPending() const { return !pendingDirect_.isEmpty() && pendingAudio_ && pendingDirect_ == audioSelection_; }
+    // Asks Nexus Direct for a route when Media starts a nearby phone without a network route.
+    std::function<void(const QString&, std::function<void(bool)>)> connectDirect;
+    std::function<void(const QString&)> cancelDirect;
     /// Nexus Web sends a browser camera/microphone through another PC: open one media session to it
     /// and receive its picture and sound here, as this PC does for a phone's media.
     void receiveWeb(const QString& id, bool camera, bool microphone);
@@ -58,6 +63,8 @@ public:
     QString sendingName() const;
     QString cameraSendingError;
     QString microphoneSendingError;
+    QString cameraDirectError;
+    QString microphoneDirectError;
     void stopSending(bool camera, const char* reason = nullptr);
 
     // Called on the core's media thread; the bytes are valid only during the call.
@@ -80,6 +87,11 @@ private:
     void resetReceiving();
     void reconcile();
     const Device* target(const QString& id, bool camera) const;
+    bool canOfferDirect(const Device& device, bool camera) const;
+    void beginDirect(const QString& id, bool camera, bool audio);
+    void finishDirect(const QString& id, unsigned token, bool ok);
+    void startReceiving(const QString& id, bool camera, bool audio);
+    void cancelPending();
 
     Session* session_;
     QString cameraSelection_;
@@ -100,6 +112,10 @@ private:
     std::atomic<bool> sendingReady_{false};
     std::string host_;
     int port_ = 0;
+    QString pendingDirect_;
+    bool pendingCamera_ = false;
+    bool pendingAudio_ = false;
+    unsigned directGeneration_ = 0;
 };
 
 }

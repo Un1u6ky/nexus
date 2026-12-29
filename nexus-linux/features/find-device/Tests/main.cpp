@@ -1,3 +1,4 @@
+#include "Advertisement.hpp"
 #include "FindTone.hpp"
 #include "LeAtt.hpp"
 #include "Presence.hpp"
@@ -107,6 +108,24 @@ public:
 };
 
 int main() {
+    nexus::Advertisement ad;
+    const auto firstGeneration = ad.generation();
+    expect(ad.begin() && ad.registering() && !ad.begin(), "one registration at a time");
+    expect(ad.finish(firstGeneration, false) && ad.idle() && ad.begin(), "retry after a busy controller");
+    ad.reset();
+    expect(ad.begin() && !ad.finish(firstGeneration, true) && ad.registering(), "ignore reply from previous BlueZ");
+    expect(ad.finish(ad.generation(), true) && !ad.begin(), "disconnect leaves active advertisement alone");
+    ad.reset();
+    expect(ad.begin(), "can advertise again after Release");
+    expect(nexus::usesShortPresence("android") && nexus::usesShortPresence("windows") &&
+           !nexus::usesShortPresence("macos"), "rotate short presence for Android and Windows");
+    expect(nexus::acceptsPresenceWrite("ios") && nexus::acceptsPresenceWrite("macos") &&
+           nexus::acceptsPresenceWrite("android") && !nexus::acceptsPresenceWrite("windows"),
+           "return presence over Link after Info");
+    expect(nexus::macLinkQuietMs > 30000 && nexus::macLinkQuietMs + 5000 < 45000,
+           "allow Mac link idle timeout and a refresh before presence expires");
+    expect(!nexus::needsPhoneLink("macos") && !nexus::needsPhoneLink("windows") &&
+           nexus::needsPhoneLink("ios") && nexus::needsPhoneLink("android"), "only phones need Link subscriptions");
     const auto pcm = nexus::findTonePcm();
     expect(pcm.size() == 48000u * 20u, "20 s at 48 kHz");
     expect(pcm[480] != 0, "sound at 10 ms");
@@ -121,6 +140,12 @@ int main() {
     expect(payload.size() == 21 + 8 + 4, "payload size");
     expect(payload[0] == 2 && payload[1] == 3 && payload[18] == 0x12 && payload[19] == 0x34 && payload[20] == 2, "payload header");
     const auto parsed = nexus::parsePresence(payload);
+    const auto brief = nexus::shortPresence(payload);
+    const auto broadcast = nexus::parsePresence(brief);
+    expect(brief.size() == 21 && broadcast && broadcast->id == id && broadcast->port == 0x1234 &&
+           broadcast->name.empty() && broadcast->hosts.empty(), "short presence omits name and addresses");
+    expect(nexus::shortPresence({}).empty() && nexus::shortPresence(nexus::encodePresence({}, 0, {}, "")).empty(),
+           "do not broadcast an unavailable presence id");
     expect(parsed && parsed->platform == "linux" && parsed->name == "test" && parsed->port == 0x1234, "payload round trip");
     expect(parsed->hosts.size() == 2 && parsed->hosts[0] == "192.168.2.36", "addresses");
     expect(parsed->id == id, "id bytes");

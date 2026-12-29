@@ -15,6 +15,7 @@
 #include <QHostAddress>
 #include <QLabel>
 #include <QNetworkInterface>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -214,6 +215,10 @@ void FindPage::startRadio() {
     radioStarted_ = true;
     radio_ = new BluetoothNearby(this);
     direct_ = new Direct(session_, radio_, this);
+    direct_->busy = [this] { return directBusy && directBusy(); };
+    session_->sendDirect = [link = QPointer<Direct>(direct_)](const QString& id, const QStringList& paths) {
+        if (link) link->send(id, paths);
+    };
     direct_->changed = [this] { emit directChanged(); };
     radio_->onFind = [this](const std::vector<std::uint8_t>& packet) {
         if (!receiveQuiet || !receiveQuiet(packet)) received(packet);

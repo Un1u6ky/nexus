@@ -195,16 +195,17 @@ void CameraPage::select(const QString& id) {
 void CameraPage::render() {
     const QString& connection = media_->cameraConnection;
     const bool sending = media_->sendingCamera();
-    const bool on = connection == "Connected" && !sending;
+    const bool pending = media_->cameraPending();
+    const bool on = connection == "Connected" && !sending && !pending;
     row_.state->setText(sending ? L::f("Sending to %@", media_->sendingName()) :
-        on ? L::t(media_->cameraState) : L::t(connection == "Connecting" ? "Connecting" : "Off"));
-    const bool running = sending || connection != "Not connected";
+        pending || connection == "Connecting" ? L::t("Connecting") : on ? L::t(media_->cameraState) : L::t("Off"));
+    const bool running = sending || pending || connection != "Not connected";
     start_->setVisible(!running);
     stop_->setVisible(running);
     if (running) {
         error_.clear();
     }
-    const QString notice = !error_.isEmpty() ? error_ : !media_->cameraSendingError.isEmpty() ? media_->cameraSendingError : media_->noticeFor == "camera" ? media_->notice : QString();
+    const QString notice = !error_.isEmpty() ? error_ : !media_->cameraDirectError.isEmpty() ? media_->cameraDirectError : !media_->cameraSendingError.isEmpty() ? media_->cameraSendingError : media_->noticeFor == "camera" ? media_->notice : QString();
     setRowError(row_, notice.isEmpty() ? QString() : L::t(notice));
     const bool installed = decoder_->cameraInstalled();
     install_->setText(installed ? QString() : L::t("Nexus Camera is not installed. Install it in Settings › Drivers and plug-ins."));

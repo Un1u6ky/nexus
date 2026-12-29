@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QStackedWidget>
 
+#include <functional>
 #include <map>
 
 class QComboBox;
@@ -17,6 +18,7 @@ namespace nexus {
 class DesktopHost;
 class DesktopViewer;
 class Session;
+struct Device;
 
 class DesktopPage : public Page {
     Q_OBJECT
@@ -24,14 +26,18 @@ class DesktopPage : public Page {
 public:
     // This computer's screen is shown on another device now. Update asks before it stops that.
     bool sharing() const;
+    bool viewing() const { return !viewer_.isNull(); }
     DesktopPage(Session* session, Mdns* mdns, QWidget* parent);
+    std::function<void(const QString&, std::function<void(bool)>)> connectDirect;
+    std::function<void(const QString&)> cancelDirect;
+    void cancelPending();
 
     QString title() const override { return "Remote desktop"; }
     Glyph glyph() const override { return Glyph::Display; }
     QString section() const override { return "screen"; }
     QString tab() const override { return "desktop"; }
     Pick pick() const override { return Pick::Computers; }
-    void select(const QString& id) override { selected_ = id; }
+    void select(const QString& id) override;
     QWidget* detail() override { return page_; }
     void render() override;
 
@@ -43,6 +49,10 @@ private:
     };
     void view();
     void fillMonitors();
+    bool canDirect(const Device* device) const;
+    void requestDirect();
+    void finishDirect(const QString& id, unsigned token, bool ok);
+    void failDirect(const QString& message);
 
     Session* session_;
     Mdns* mdns_;
@@ -62,6 +72,9 @@ private:
     QString selected_;
     std::map<QString, Sharing> sharing_;
     QPointer<DesktopViewer> viewer_;
+    QString pendingDirect_;
+    bool directReady_ = false;
+    unsigned directGeneration_ = 0;
 };
 
 }

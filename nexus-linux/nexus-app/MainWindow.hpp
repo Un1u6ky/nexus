@@ -36,6 +36,7 @@ class PresenceCenter;
 class RemotePage;
 class WebPage;
 class WebRuntime;
+class VirtualDisplayPage;
 class Switch;
 class Session;
 class ResizeFrame;
@@ -114,6 +115,7 @@ private:
     Session* session_ = nullptr;
     class PhoneMedia* media_ = nullptr;
     class DesktopPage* desktopPage_ = nullptr;
+    VirtualDisplayPage* virtualPage_ = nullptr;
     QPointer<QDialog> codeDialog_;
     QString codeDevice_;
     OfferLine offers_;

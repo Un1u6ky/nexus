@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Advertisement.hpp"
 #include "Presence.hpp"
 
 #include <QDBusVirtualObject>
@@ -12,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 class QTimer;
@@ -32,7 +34,7 @@ public:
     void start(std::function<std::vector<std::uint8_t>()> payload);
     std::function<QByteArray(const QString&)> directRead;
     std::function<bool(const QString&, const QByteArray&)> directWrite;
-    void directChannel(const QString& id, std::function<void(QString, std::string, std::string)> done);
+    void directChannel(const QString& id, std::function<void(QString, std::string, std::string)> done, bool raw = false);
     void ring(const std::string& deviceId, const std::vector<std::uint8_t>& packet);
     void sendQuiet(const std::string& deviceId, const std::vector<std::uint8_t>& packet);
     void clearQuiet();
@@ -58,18 +60,22 @@ public:
 
 private slots:
     void interfacesAdded(const QDBusMessage& message);
+    void interfacesRemoved(const QDBusMessage& message);
     void propertiesChanged(const QDBusMessage& message);
 
 private:
     void findAdapter();
+    void resetAdapter();
     void registerAll();
     void advertise();
+    void advertisePresence();
     void scan(int seconds);
     void stopScan();
     void applyFilter();
     void signalFor(const QString& path, int rssi);
     void seen(const QString& path, const QVariantMap& device, bool withSignal = true);
     void readInfo(const QString& path);
+    void notePresence(const QString& path, Presence& presence);
     // A device that read our Nexus service: read its own back over LE.
     void readBack(const QString& path);
     void readDone(const QString& path, const std::optional<std::vector<std::uint8_t>>& value, bool throughBlueZ);
@@ -88,12 +94,26 @@ private:
 
     std::function<std::vector<std::uint8_t>()> payload_;
     QString adapter_;
+    Advertisement advertisement_;
+    QDeadlineTimer shortPresenceUntil_;
+    QDeadlineTimer nextPresence_;
+    bool shortPresenceDisabled_ = false;
+    int shortPresenceFailures_ = 0;
+    QTimer* retry_ = nullptr;
+    std::set<QString> deferredReads_;
+    std::set<QString> phones_;
+    std::map<QString, Presence> knownPresence_;
+    std::map<QString, std::int64_t> knownRefresh_;
+    std::set<QString> macQuiet_;
     bool registered_ = false;
     bool scanning_ = false;
     bool watch_ = false;
     std::int64_t scanUntil_ = 0;
     QTimer* cycle_ = nullptr;
     std::map<QString, std::int64_t> lastRead_;
+    std::set<QString> reading_;
+    std::set<QString> retryable_;
+    bool defaultIntervals_ = false;
     // A device's Bluetooth address and its type (public or random), for the LE link.
     std::map<QString, std::pair<std::string, std::string>> addressOf_;
     std::map<QString, QString> nameOf_;
