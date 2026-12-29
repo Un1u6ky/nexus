@@ -11,6 +11,12 @@ import java.util.UUID
  * device around, about 50 times a second, and Android stops one while the screen is off.
  */
 object RadioModes {
+    // Short Linux advertisements refresh presence. Read Info less often for the name and mesh addresses.
+    fun infoDue(full: Long?, compact: Long?, now: Long): Boolean {
+        val interval = if (compact != null && now - compact < 15_000) 60_000L else 20_000L
+        return full == null || now - full >= interval
+    }
+
     fun scanMode(background: Boolean): Int =
         if (background) ScanSettings.SCAN_MODE_LOW_POWER else ScanSettings.SCAN_MODE_LOW_LATENCY
 

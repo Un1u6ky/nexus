@@ -45,6 +45,7 @@ import nexus.android.audio.AudioCapture
 import nexus.android.camera.CameraCapture
 import nexus.android.clipboard.ClipboardHistory
 import nexus.android.clipboard.ClipboardItem
+import nexus.android.core.ConnectionQuality
 import nexus.android.core.L
 import nexus.android.core.NEARBY_BLUETOOTH
 import nexus.android.core.NexusClient
@@ -54,6 +55,7 @@ import nexus.android.core.NexusException
 import nexus.android.core.NexusMedia
 import nexus.android.core.TRUST_BLOCKED
 import nexus.android.core.TRUST_TRUSTED
+import nexus.android.core.TRUST_UNKNOWN
 import nexus.android.display.DisplayComputer
 import nexus.android.display.PhoneDisplay
 import nexus.android.core.TrustedDevice
@@ -108,6 +110,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
     /** The confirmed device whose own page is open, under the area "Device". */
     var openedDevice by mutableStateOf<UUID?>(null)
+        private set
+    /** Route and measured quality of the device page that is open. */
+    var deviceQuality by mutableStateOf<ConnectionQuality?>(null)
+        private set
+    var qualityChecking by mutableStateOf(false)
+        private set
+    var qualityFailed by mutableStateOf(false)
         private set
     var trusting by mutableStateOf<UUID?>(null)
     var settingsOpen by mutableStateOf(false)
@@ -187,6 +196,132 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var client: NexusClient? = null
     var direct by mutableStateOf<nexus.android.direct.Direct?>(null)
         private set
+    var pendingDirectPermission by mutableStateOf<UUID?>(null)
+        private set
+    private var afterDirectPermission: ((Boolean) -> Unit)? = null
+    /** The computer the Display card is waiting for after asking for Nexus Direct. */
+    var displayDirect by mutableStateOf<UUID?>(null)
+        private set
+    /** Why the last Display direct connection attempt stopped, or null. */
+    var displayDirectMessage by mutableStateOf<String?>(null)
+        private set
+    private var displayDirectReady = false
+    private var displayDirectStarted = false
+    private var displayDirectOwned = false
+    private var displayDirectVirtual = false
+    private var displayDirectOnly: UUID? = null
+    private val displayDirectTimeout = Runnable {
+        if (displayDirect != null) {
+            clearDisplayDirect(
+                if (displayDirectReady) "Connected. Start screen sharing or Add Display on the computer."
+                else "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.",
+            )
+        }
+    }
+
+    fun approveDirect() {
+        val session = direct ?: return
+        val request = session.consent ?: return
+        if (pendingDirectPermission != null) return
+        afterDirectPermission = { allowed ->
+            if (direct === session && session.consent === request) {
+                session.decide(allowed)
+                if (!allowed) status = "Allow nearby Wi-Fi or location access for Nexus Direct."
+            }
+        }
+        pendingDirectPermission = request.id
+    }
+
+    fun requestDirect(id: UUID) {
+        val session = direct ?: return
+        if (pendingDirectPermission != null) return
+        afterDirectPermission = { allowed ->
+            if (allowed) session.start(id)
+            else session.stop("Allow nearby Wi-Fi or location access for Nexus Direct.")
+        }
+        pendingDirectPermission = id
+    }
+
+    fun directPermissionResult(allowed: Boolean) {
+        val action = afterDirectPermission
+        afterDirectPermission = null
+        pendingDirectPermission = null
+        action?.invoke(allowed)
+    }
+
+    /** Start Nexus Direct from a Display card and keep the wait tied to that computer and tab. */
+    fun requestDisplayDirect(id: UUID, virtual: Boolean, only: UUID? = null) {
+        val session = direct ?: return
+        if (pendingDirectPermission != null || displayDirect != null) return
+        val device = devices.firstOrNull { it.id == id }
+        if (device == null || device.trust != TRUST_TRUSTED || !device.online || !device.bluetooth ||
+            device.lan || device.direct || device.platform !in setOf("macos", "windows", "linux")) {
+            displayDirectMessage = "The device is no longer available for Nexus Direct."
+            return
+        }
+        displayDirect = id
+        displayDirectReady = false
+        displayDirectMessage = null
+        displayDirectStarted = false
+        displayDirectOwned = true
+        displayDirectVirtual = virtual
+        displayDirectOnly = only
+        status = "Waiting for the other device to allow this connection."
+        main.removeCallbacks(displayDirectTimeout)
+        main.postDelayed(displayDirectTimeout, 140_000)
+        afterDirectPermission = { allowed ->
+            if (displayDirect == id && direct === session) {
+                if (allowed) {
+                    displayDirectStarted = true
+                    session.forSend(id) { ready ->
+                        if (displayDirect == id) {
+                            if (ready) {
+                                displayDirectReady = true
+                                status = null
+                                // The route is up; give the display probe one short window to hear the computer.
+                                main.removeCallbacks(displayDirectTimeout)
+                                main.postDelayed(displayDirectTimeout, 12_000)
+                            } else {
+                                clearDisplayDirect("Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+                            }
+                        }
+                    }
+                } else {
+                    clearDisplayDirect("Allow nearby Wi-Fi or location access for Nexus Direct.")
+                }
+            }
+        }
+        pendingDirectPermission = id
+    }
+
+    fun cancelDisplayDirect(virtual: Boolean? = null, only: UUID? = null) {
+        if (displayDirect == null) return
+        if (virtual != null && (displayDirectVirtual != virtual || displayDirectOnly != only)) return
+        if (pendingDirectPermission == displayDirect) afterDirectPermission = null
+        clearDisplayDirect(null)
+    }
+
+    fun displayDirectUsed() {
+        if (displayDirect == null) return
+        main.removeCallbacks(displayDirectTimeout)
+        displayDirect = null
+        displayDirectReady = false
+        displayDirectMessage = null
+        displayDirectStarted = false
+        displayDirectOwned = false
+    }
+
+    private fun clearDisplayDirect(message: String?) {
+        val id = displayDirect
+        main.removeCallbacks(displayDirectTimeout)
+        displayDirect = null
+        displayDirectReady = false
+        displayDirectMessage = message
+        val stop = displayDirectStarted && displayDirectOwned && id != null
+        displayDirectStarted = false
+        displayDirectOwned = false
+        if (stop) direct?.stop()
+    }
     private var radio: BluetoothNearby? = null
     private val tone = FindTone(getApplication())
     private var camera: CameraCapture? = null
@@ -321,8 +456,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             deviceName = identity.name
             nameDraft = identity.name
             val nearby = BluetoothNearby(context)
-            val session = nexus.android.direct.Direct(context, core, ::updateWouldInterrupt, nearby::deviceForDirect)
+            val session = nexus.android.direct.Direct(context, core,
+                { updateWouldInterrupt() || display.showing != null || hub.phoneSending }, nearby::deviceForDirect)
             direct = session
+            session.onPaired = { peer ->
+                main.post {
+                    if (trusting == peer) {
+                        trusting = null
+                        status = null
+                    }
+                    refresh()
+                }
+            }
             nearby.directRead = session::read
             nearby.directWrite = session::write
             nearby.onFind = { receiveFind(it) }
@@ -332,7 +477,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     core.noteNearby(
                         sighting.id,
-                        sighting.name,
+                        sighting.name.ifEmpty { core.trusted().firstOrNull { it.id == sighting.id }?.name.orEmpty() },
                         sighting.platform,
                         "",
                         sighting.hosts,
@@ -497,18 +642,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val details = area in detailAreas
+        val opened = openedDevice
         watch.execute {
             val found = runCatching { core.devices() }.getOrNull()
             val known = runCatching { core.trusted() }.getOrNull()
+            val quality = opened?.let { runCatching { core.quality(it) }.getOrNull() }
             main.post {
                 watchBusy.set(false)
+                if (openedDevice == opened) deviceQuality = quality
                 if (found != null) {
                     logDevices(devices, found)
                     devices = found
                     greetNewcomers(found)
                     display.setComputers(
                         found.filter { it.trust == TRUST_TRUSTED && it.online && it.platform.lowercase() in setOf("macos", "windows", "linux") }
-                            .map { DisplayComputer(it.id, it.name, it.host) },
+                            .map { DisplayComputer(it.id, it.name, it.host, if (it.direct) direct?.networkFor(it.id) else null) },
                     )
                 }
                 if (known != null) trusted = known
@@ -556,6 +704,30 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val core = client ?: return
         trusting = id
         status = "Waiting for the other device to allow this connection."
+        val device = devices.firstOrNull { it.id == id }
+        val bleOnly = device != null && device.trust == TRUST_UNKNOWN && device.online && device.bluetooth &&
+            !device.lan && device.host.isEmpty()
+        if (bleOnly) {
+            val session = direct
+            if (session == null) {
+                trusting = null
+                status = "The device could not be confirmed."
+                return
+            }
+            session.pair(id) { ok ->
+                main.post {
+                    if (trusting == id) trusting = null
+                    if (ok) {
+                        status = null
+                        refresh()
+                    } else {
+                        status = "The device could not be confirmed."
+                        log("Pairing failed", LogTag.ERROR)
+                    }
+                }
+            }
+            return
+        }
         io.execute {
             try {
                 core.connectDevice(id)
@@ -726,8 +898,37 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Opens a confirmed device's own page: its details, Find, Remove, and Block. */
     fun openDevice(id: UUID) {
+        if (openedDevice != id) {
+            deviceQuality = null
+            qualityChecking = false
+            qualityFailed = false
+        }
         openedDevice = id
         select("Device")
+        refresh()
+    }
+
+    /** Connects if needed and pings this device for the quality line. Runs off the UI thread. */
+    fun checkQuality() {
+        val core = client ?: return
+        val id = openedDevice ?: return
+        if (qualityChecking) return
+        qualityChecking = true
+        qualityFailed = false
+        Thread({
+            val result = runCatching { core.measureQuality(id) }
+            main.post {
+                if (openedDevice != id) return@post
+                qualityChecking = false
+                val quality = result.getOrNull()
+                if (quality != null) {
+                    deviceQuality = quality
+                    qualityFailed = false
+                } else {
+                    qualityFailed = true
+                }
+            }
+        }, "nexus-quality").apply { isDaemon = true }.start()
     }
 
     /** What the device page shows: the saved details, or why there are none. */
@@ -885,6 +1086,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * Bluetooth, the camera, the sound, and the Wi-Fi lock. The core closes its sockets off the main thread.
      */
     fun releaseForShutdown() {
+        directPermissionResult(false)
+        cancelDisplayDirect()
         wantActive = false
         active = false
         main.removeCallbacks(poll)
@@ -905,6 +1108,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        directPermissionResult(false)
+        cancelDisplayDirect()
+        sendToken++
         wantActive = false
         active = false
         main.removeCallbacks(releaseRadioTask)
@@ -1538,7 +1744,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * used to run on the main thread, which froze the window for a large file, and every send of one name used
      * the same cache file: a second send overwrote the copy the first was still reading, which then ended early.
      */
-    private fun sendUris(uris: List<Uri>, id: UUID, onCopied: () -> Unit = {}) {
+    private fun sendUris(uris: List<Uri>, id: UUID, onCopied: () -> Unit = {}, prepared: Boolean = false) {
         val device = devices.firstOrNull { it.id == id }
         val core = client
         if (uris.isEmpty() || device == null || core == null || !device.canSendFiles) {
@@ -1548,6 +1754,32 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         status = null
         val token = sendToken
+        if (!prepared && !device.lan && !device.direct && device.trust == TRUST_TRUSTED) {
+            val session = direct
+            if (session == null || pendingDirectPermission != null) {
+                status = "The device is no longer available for Nexus Direct."
+                onCopied()
+                return
+            }
+            status = "Waiting for the other device to allow this connection."
+            afterDirectPermission = { allowed ->
+                if (!allowed || client !== core || token != sendToken) {
+                    if (!allowed) status = "Allow nearby Wi-Fi or location access for Nexus Direct."
+                    onCopied()
+                } else session.forSend(id) { ready ->
+                    if (ready && client === core && token == sendToken &&
+                        runCatching { core.trusted().any { it.id == id && it.trust == TRUST_TRUSTED } }.getOrDefault(false)) {
+                        sendUris(uris, id, onCopied, prepared = true)
+                        refresh()
+                    } else {
+                        status = "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices."
+                        onCopied()
+                    }
+                }
+            }
+            pendingDirectPermission = id
+            return
+        }
         val count = uris.size
         val name = device.name
         if (device.trust == TRUST_TRUSTED) {

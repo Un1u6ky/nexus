@@ -17,6 +17,11 @@ import nexus.android.core.NexusClient
 import nexus.android.core.uuidBytes
 import nexus.android.core.uuidOf
 
+// Linux may still be reading Info on its own ATT socket. That socket answers
+// incoming reads with Request Not Supported (0x06) until BlueZ takes over.
+internal fun retryGatt(status: Int, sent: Int, retries: Int) =
+    sent == -1 && retries < 3 && status in listOf(6, 8, 19, 62, 133, 147)
+
 /** Android acts as the BLE central and group owner. Never remove a pre-existing group. */
 @TargetApi(29)
 @SuppressLint("MissingPermission")
@@ -25,8 +30,10 @@ internal class DirectGroup(
     private val context: Context,
     private val core: NexusClient,
     private val peer: UUID,
+    private val linux: Boolean,
     private val requestedByClient: Boolean,
-    private val wakeWindows: Boolean,
+    private val plan: NexusClient.DirectPlan,
+    private val canHost: Boolean,
     private val busy: () -> Boolean,
     private val ready: (ByteArray, ByteArray) -> Unit,
     private val failed: () -> Unit,
@@ -46,10 +53,24 @@ internal class DirectGroup(
     private var creating = false
     private var created = false
     private var sent = -1
+    private var retries = 0
 
     fun start(device: BluetoothDevice) {
-        gatt = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE)
-        if (gatt == null) failed()
+        val link = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE)
+        if (link == null) { failed(); return }
+        gatt = link
+        // Android can spend 30 seconds in connectGatt before reporting GATT_CONNECTION_TIMEOUT.
+        if (linux) main.postDelayed({
+            if (gatt === link && sent == -1) runStep { retry(link, 147) }
+        }, 8500)
+    }
+
+    private fun retry(link: BluetoothGatt, status: Int) {
+        if (!retryGatt(status, sent, retries)) { failed(); return }
+        gatt = null
+        link.close()
+        characteristic = null
+        main.postDelayed({ runStep { start(link.device) } }, 1200L * ++retries)
     }
 
     private fun runStep(action: () -> Unit) {
@@ -61,6 +82,10 @@ internal class DirectGroup(
     }
 
     override fun onConnectionStateChange(link: BluetoothGatt, status: Int, state: Int) = event(link) {
+        if (linux && state == BluetoothProfile.STATE_DISCONNECTED) {
+            retry(link, status)
+            return@event
+        }
         check(status == 0 && state == BluetoothProfile.STATE_CONNECTED && link.requestMtu(128))
     }
 
@@ -70,7 +95,8 @@ internal class DirectGroup(
 
     override fun onServicesDiscovered(link: BluetoothGatt, status: Int) = event(link) {
         check(status == 0)
-        characteristic = checkNotNull(link.getService(if (wakeWindows) UUID.fromString("E7584E58-5553-426C-4500-4E6578757301") else service)?.getCharacteristic(exchange))
+        val remote = if (plan == NexusClient.DirectPlan.JOIN_WINDOWS) UUID.fromString("E7584E58-5553-426C-4500-4E6578757301") else service
+        characteristic = checkNotNull(link.getService(remote)?.getCharacteristic(exchange))
         read()
     }
 
@@ -85,8 +111,16 @@ internal class DirectGroup(
     }
 
     override fun onCharacteristicWrite(link: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) = event(link) {
-        check(status == 0 && ch.uuid == exchange)
-        if (wakeWindows) {
+        check(ch.uuid == exchange)
+        val wake = sent == 0x14 && plan != NexusClient.DirectPlan.HOST
+        if (wake && status != 0 && plan == NexusClient.DirectPlan.JOIN && canHost) {
+            // Older peers reject the wake write before any approval or proof.
+            // Try the original host role once, never after a successful wake.
+            send(byteArrayOf(0x13) + uuidBytes(checkNotNull(core.presenceId())))
+            return@event
+        }
+        check(status == 0)
+        if (wake) {
             gatt = null
             link.close()
             woke()
@@ -102,11 +136,17 @@ internal class DirectGroup(
     }
 
     override fun onCharacteristicRead(link: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) = event(link) {
-        check(ch.uuid == exchange && status == 0)
+        check(ch.uuid == exchange)
+        if (linux && status != 0) {
+            retry(link, status)
+            return@event
+        }
+        check(status == 0)
         when (sent) {
             -1 -> {
                 check(value.size == 16 && core.resolvePresence(uuidOf(value)) == peer)
-                send(byteArrayOf(if (wakeWindows || requestedByClient) 0x14 else 0x13) + uuidBytes(checkNotNull(core.presenceId())))
+                if (linux) core.noteNearby(peer, "", "linux", "", "", 0, nexus.android.core.NEARBY_BLUETOOTH)
+                send(byteArrayOf(if (plan != NexusClient.DirectPlan.HOST || requestedByClient) 0x14 else 0x13) + uuidBytes(checkNotNull(core.presenceId())))
             }
             0x13, 0x14 -> {
                 check(value.contentEquals(byteArrayOf(1)))

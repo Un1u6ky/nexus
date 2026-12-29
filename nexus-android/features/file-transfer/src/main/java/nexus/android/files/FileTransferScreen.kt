@@ -653,7 +653,7 @@ fun AddDeviceScreen(
                     ) {
                         val small = Modifier.height(32.dp)
                         val inner = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
-                        if (device.canSendFiles) {
+                        if (device.canConfirm) {
                             Button(
                                 onClick = { onTrust(device.id) },
                                 enabled = trusting == null,
@@ -724,7 +724,7 @@ object DeviceLines {
     fun devices(device: NexusDevice, platform: String = presentationPlatform(device.platform, device.capabilities)): List<String> = listOfNotNull(
         platformLabel(platform),
         "Nexus Direct".takeIf { device.direct },
-        "LAN".takeIf { device.lan },
+        "LAN".takeIf { device.lan && !device.direct },
         "BLE".takeIf { device.bluetooth },
         if (device.online) "Online" else "Offline",
     )

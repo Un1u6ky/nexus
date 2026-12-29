@@ -1,12 +1,14 @@
 package nexus.android.direct
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiNetworkSpecifier
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +29,15 @@ import nexus.android.core.uuidOf
 internal const val FAILED = "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices."
 internal fun eligible(device: NexusDevice) = device.platform in listOf("windows", "macos", "android", "ios", "linux") && device.trust == TRUST_TRUSTED &&
     device.online && device.bluetooth && !device.lan && !device.direct
+
+// A Linux or Android host can answer our request with its normal host probe.
+internal fun hostPlatform(kind: Int, requested: Boolean): String? = when (kind) {
+    0x10 -> if (requested) "windows" else null
+    0x11 -> "windows"
+    0x13 -> "android"
+    0x15 -> if (requested) "linux" else null
+    else -> null
+}
 
 /** A single Android Wi-Fi reservation. GATT calls run on Binder threads, network callbacks on main. */
 class Direct(
@@ -50,15 +61,25 @@ class Direct(
     private var decision: ((Boolean) -> Unit)? = null
     private var lastWake = -10000L
     private var peer: UUID? = null
+    private var statusPeer: UUID? = null
     private var incomingPeer: UUID? = null
     @Volatile private var connected: UUID? = null
+    private var joinedNetwork: Network? = null
+    fun networkFor(id: UUID): Network? = joinedNetwork.takeIf { connected == id }
     private var generation = 0
     private var closed = false
-    private var idle = 0L
+    private var onReady: ((Boolean) -> Unit)? = null
+    private var pairAttempt: ByteArray? = null
+    private var pairing: DirectPairing? = null
+    /** Called on the main thread when a pairing over BLE finishes on either side. */
+    var onPaired: ((UUID) -> Unit)? = null
     internal var status by mutableStateOf<String?>(null)
         private set
     internal var running by mutableStateOf(false)
         private set
+
+    @Synchronized internal fun activePeer(): UUID? = peer
+    @Synchronized internal fun statusPeerId(): UUID? = statusPeer
 
     @Synchronized fun decide(allowed: Boolean) {
         val pending = decision
@@ -75,20 +96,26 @@ class Direct(
             val prompt = Consent(id, name)
             consent = prompt
             decision = action
-            main.postDelayed({ if (consent == prompt) decide(false) }, 20000)
+            main.postDelayed({ if (consent === prompt) decide(false) }, 20000)
         }
     }
 
     @Synchronized fun stop(message: String? = null) {
         generation++
+        val previousPeer = peer ?: statusPeer
         decision = null
         consent = null
         group?.stop()
         group = null
+        pairing?.cancel()
+        pairing = null
         attempt?.let(core::cancelDirect)
+        pairAttempt?.let(core::cancelDirect)
         connected?.let(core::closeDirect)
         attempt = null
+        pairAttempt = null
         connected = null
+        joinedNetwork = null
         peer = null
         incomingPeer = null
         owner = null
@@ -97,7 +124,53 @@ class Direct(
         callback = null
         running = false
         main.removeCallbacks(checkIdle)
+        statusPeer = if (message != null) previousPeer else null
         status = message
+        complete(false)
+    }
+
+    /** First-contact pairing with an untrusted device nearby over BLE. */
+    @Synchronized fun pair(id: UUID, done: (Boolean) -> Unit) {
+        if (closed || Build.VERSION.SDK_INT < 29 || pairing != null || running || attempt != null || group != null || owner != null) {
+            done(false)
+            return
+        }
+        val target = device(id)
+        if (target == null) {
+            done(false)
+            return
+        }
+        var created: DirectPairing? = null
+        created = DirectPairing(context, core, target, id) { ok, peer ->
+            main.post {
+                synchronized(this@Direct) {
+                    if (pairing === created) pairing = null
+                }
+                if (ok && peer != null) onPaired?.invoke(peer)
+                done(ok)
+            }
+        }
+        pairing = created
+        created.start()
+    }
+
+    private fun complete(ok: Boolean) {
+        val result = onReady ?: return
+        onReady = null
+        main.post { result(ok) }
+    }
+
+    @Synchronized fun forSend(target: UUID, done: (Boolean) -> Unit) {
+        if (closed || onReady != null || (running && peer != target && connected != target)) {
+            done(false)
+            return
+        }
+        if (!running) start(target)
+        when {
+            connected == target || core.directPlan(target) == NexusClient.DirectPlan.LAN -> done(true)
+            running && peer == target -> onReady = done
+            else -> done(false)
+        }
     }
 
     // Queue destruction behind the blocking Rust handshake, never block the UI on it.
@@ -109,25 +182,42 @@ class Direct(
         worker.shutdown()
     }
 
+    private fun canHost() = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
+
+    private fun canKeepWifi(): Boolean = Build.VERSION.SDK_INT >= 31 && runCatching {
+        val active = manager.getNetworkCapabilities(manager.activeNetwork)
+        active?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+            active.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+            context.getSystemService(WifiManager::class.java)?.isStaConcurrencyForLocalOnlyConnectionsSupported == true
+    }.getOrDefault(false)
+
     @Synchronized fun start(target: UUID, requestedByClient: Boolean = false) {
         if (closed || running) return
         if (attempt != null && SystemClock.elapsedRealtime() < expires) return
         stop()
-        if (busy()) { status = "Finish the active session before changing Wi-Fi."; return }
+        if (busy()) { statusPeer = target; status = "Finish the active session before changing Wi-Fi."; return }
+        peer = target
         running = true
         main.removeCallbacks(checkIdle)
         main.postDelayed(checkIdle, 2000)
-        peer = target
-        idle = SystemClock.elapsedRealtime()
         val token = ++generation
         val selected = runCatching { core.devices().first { it.id == target && eligible(it) } }.getOrNull()
-        if (selected == null || Build.VERSION.SDK_INT < 29 || (requestedByClient && selected.platform !in listOf("ios", "macos", "linux"))) {
-            stop(FAILED)
+        val hosting = canHost()
+        val plan = core.directPlan(target, hosting, canKeepWifi(), requestedByClient)
+        if (plan == NexusClient.DirectPlan.LAN || plan == NexusClient.DirectPlan.CONNECTED) {
+            stop()
+            return
+        }
+        if (selected == null || Build.VERSION.SDK_INT < 29 ||
+            plan !in listOf(NexusClient.DirectPlan.HOST, NexusClient.DirectPlan.JOIN, NexusClient.DirectPlan.JOIN_WINDOWS) ||
+            (requestedByClient && plan != NexusClient.DirectPlan.HOST)) {
+            stop("The device is no longer available for Nexus Direct.")
             return
         }
         status = "Waiting for the other device to allow this connection."
         runCatching {
-            val host = DirectGroup(context, core, target, requestedByClient, selected.platform == "windows", busy,
+            val appleReply = requestedByClient && selected.platform in listOf("ios", "macos")
+            val host = DirectGroup(context, core, target, selected.platform == "linux", appleReply, plan, hosting, busy,
                 { key, address -> open(token, key, address, address) }, { stop(FAILED) },
                 { group = null })
             group = host
@@ -139,47 +229,100 @@ class Direct(
     // A wake-up only asks us to contact the selected iOS peripheral. It cannot
     // create a group without the reverse GATT exchange and the core's proofs.
     private fun wake(bytes: ByteArray, now: Long): Boolean {
-        if (bytes.size != 17 || running || attempt != null || now - lastWake < 10000) return false
+        if (bytes.size != 17 || running || attempt != null || now - lastWake < 10000 || !canHost()) return false
         val seen = uuidOf(bytes.copyOfRange(1, 17))
         val id = core.resolvePresence(seen)
-        if (id == seen || device(id) == null || core.devices().none {
-                it.id == id && it.platform in listOf("ios", "macos", "linux") && eligible(it)
+        if (id == seen || device(id) == null) return false
+        val linux = core.trusted().firstOrNull { it.id == id && it.platform == "linux" && it.trust == TRUST_TRUSTED }
+        if (linux != null) core.noteNearby(seen, linux.name, linux.platform, "", "", 0, nexus.android.core.NEARBY_BLUETOOTH)
+        if (core.devices().none {
+                it.id == id && it.platform in listOf("ios", "macos", "linux", "android") && eligible(it)
             }) return false
         lastWake = now
-        // Let iOS finish the write and release its central connection before reversing roles.
+        // Let the requester release its central connection before reversing roles.
+        val token = generation
         main.postDelayed({
-            if (!closed && !running) confirm(id) { allowed ->
-                if (allowed && !closed && !running) start(id, requestedByClient = true)
+            if (!closed && !running && token == generation) confirm(id) { allowed ->
+                if (allowed && !closed && !running && token == generation) start(id, requestedByClient = true)
             }
         }, 500)
         return true
     }
 
+    private fun expireOwner(now: Long = SystemClock.elapsedRealtime()) {
+        if (owner == null || now < expires) return
+        attempt?.let(core::cancelDirect)
+        pairAttempt?.let(core::cancelDirect)
+        attempt = null
+        pairAttempt = null
+        owner = null
+        reply = null
+        expires = 0
+    }
+
+    private fun failPairing() {
+        pairAttempt?.let(core::cancelDirect)
+        pairAttempt = null
+        owner = null
+        reply = null
+        expires = 0
+    }
+
     @Synchronized fun read(address: String): ByteArray? {
         if (closed || Build.VERSION.SDK_INT < 29) return null
-        if (owner != null && SystemClock.elapsedRealtime() < expires) return reply.takeIf { owner == address }
+        expireOwner()
+        if (owner != null) {
+            if (owner != address) return null
+            return reply
+        }
         return core.presenceId()?.let(::uuidBytes)
     }
 
     @Synchronized fun write(address: String, bytes: ByteArray): Boolean {
-        if (closed || Build.VERSION.SDK_INT < 29 || bytes.isEmpty() || callback != null || group != null) return false
-        val now = SystemClock.elapsedRealtime()
-        if (owner != null && now >= expires) {
-            attempt?.let(core::cancelDirect)
-            attempt = null
-            owner = null
-            reply = null
-        }
+        if (closed || Build.VERSION.SDK_INT < 29 || bytes.isEmpty() || callback != null || group != null || pairing != null) return false
+        expireOwner()
         if (owner != null && owner != address) return false
+        val now = SystemClock.elapsedRealtime()
         return runCatching {
-            val kind = bytes[0].toInt()
-            if (kind == 0x14) return wake(bytes, now)
-            if (kind == 0x10 || kind == 0x11 || kind == 0x13) {
+            val kind = bytes[0].toInt() and 0xff
+            if (kind == 0x17) {
+                if (owner != null || attempt != null || pairAttempt != null || running || busy()) return false
+                if (bytes.size != 17) return false
+                val seen = uuidOf(bytes.copyOfRange(1, 17))
+                val local = core.presenceId() ?: return false
+                if (seen == local || core.resolvePresence(seen) != seen) return false
+                val key = core.beginDirectPair(seen, outgoing = false)
+                pairAttempt = key
+                owner = address
+                reply = byteArrayOf(0x02)
+                expires = SystemClock.elapsedRealtime() + 150_000L
+                return true
+            }
+            if (kind == 0x20) {
+                if (pairAttempt == null) {
+                    return owner == address && bytes.size == 1 && reply?.contentEquals(byteArrayOf(0x21)) == true
+                }
+                val key = pairAttempt ?: return false
+                if (owner != address || bytes.size > 129) return false
+                val (output, done) = core.pairDirect(key, bytes.copyOfRange(1, bytes.size))
+                expires = SystemClock.elapsedRealtime() + 150_000L
+                if (done != null) {
+                    pairAttempt = null
+                    reply = byteArrayOf(0x21)
+                    expires = SystemClock.elapsedRealtime() + 5_000L
+                    main.post { onPaired?.invoke(done) }
+                } else {
+                    reply = byteArrayOf(0x20) + output
+                }
+                return true
+            }
+            if (kind == 0x14) return wake(bytes, SystemClock.elapsedRealtime())
+            if (kind in 0x10..0x15) {
                 if (bytes.size !in 17..65 || attempt != null) return false
                 val seen = uuidOf(bytes.copyOfRange(1, 17))
                 val id = core.resolvePresence(seen)
-                if (id == seen || (peer != id && (running || kind == 0x10)) || busy()) return false
-                val platform = if (kind == 0x13) "android" else "windows"
+                if (id == seen || (peer != id && running) || busy()) return false
+                val platform = hostPlatform(kind, running && peer == id) ?: return false
                 val host = core.trusted().firstOrNull { it.id == id && it.trust == TRUST_TRUSTED && it.platform == platform }
                     ?: return false
                 core.noteNearby(seen, host.name, host.platform, "", "", 0, nexus.android.core.NEARBY_BLUETOOTH)
@@ -220,9 +363,12 @@ class Direct(
             true
         }.getOrElse {
             attempt?.let(core::cancelDirect)
+            pairAttempt?.let(core::cancelDirect)
             attempt = null
+            pairAttempt = null
             owner = null
             reply = null
+            expires = 0
             false
         }
     }
@@ -230,6 +376,7 @@ class Direct(
     @android.annotation.TargetApi(29)
     @Synchronized private fun join(key: ByteArray, credentials: Pair<String, String>, host: ByteArray) {
         if (attempt !== key || closed) return
+        peer = incomingPeer
         running = true
         main.removeCallbacks(checkIdle)
         main.postDelayed(checkIdle, 2000)
@@ -244,9 +391,10 @@ class Direct(
                     it.address is Inet4Address && properties.routes.any { route -> !route.isDefaultRoute && route.matches(destination) }
                 }?.address ?: return
                 opening = true
-                open(token, key, local.address, host)
+                joinedNetwork = network
+                open(token, key, local.address, host, network.networkHandle)
             }
-            override fun onUnavailable() { if (generation == token) stop(FAILED) }
+            override fun onUnavailable() { if (generation == token) stop("Could not join the temporary Wi-Fi network.") }
             override fun onLost(network: Network) { if (generation == token) stop() }
         }
         callback = requestCallback
@@ -255,13 +403,13 @@ class Direct(
             val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(spec).build()
             manager.requestNetwork(request, requestCallback, main, 28000)
-            main.postDelayed({ if (generation == token && connected == null) stop(FAILED) }, 32000)
-        }.onFailure { stop(FAILED) }
+            main.postDelayed({ if (generation == token && !requestCallback.opening) stop("The temporary network did not assign an IP address.") }, 32000)
+        }.onFailure { stop("Could not join the temporary Wi-Fi network.") }
     }
 
-    private fun open(token: Int, key: ByteArray, local: ByteArray, host: ByteArray) {
+    private fun open(token: Int, key: ByteArray, local: ByteArray, host: ByteArray, network: Long = 0) {
         worker.execute {
-            val result = runCatching { core.openDirect(key, local, host) }.getOrNull()
+            val result = runCatching { core.openDirect(key, local, host, network) }.getOrNull()
             synchronized(this@Direct) {
                 if (closed || generation != token) {
                     result?.let(core::closeDirect)
@@ -271,10 +419,10 @@ class Direct(
             }
             main.post {
                 if (generation != token) return@post
-                if (result == null) stop(FAILED)
+                if (result == null) stop("Wi-Fi connected, but the secure session could not be established.")
                 else {
-                    idle = SystemClock.elapsedRealtime()
                     status = "Nexus Direct connected"
+                    complete(true)
                 }
             }
         }
@@ -289,8 +437,6 @@ class Direct(
 
     private fun poll() {
         if (closed || !running) return
-        val now = SystemClock.elapsedRealtime()
-        if (busy()) idle = now
-        connected?.let { if (!core.directActive(it) || now - idle >= 120000) stop() }
+        connected?.let { if (!core.pollDirect(it, busy())) stop() }
     }
 }

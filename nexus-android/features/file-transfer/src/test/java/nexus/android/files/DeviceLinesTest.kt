@@ -31,6 +31,10 @@ class DeviceLinesTest {
             listOf("Windows", "LAN", "BLE", "Offline"),
             DeviceLines.devices(device(online = false, platform = "windows", lan = true, bluetooth = true)),
         )
+        assertEquals(
+            listOf("Windows", "Nexus Direct", "BLE", "Online"),
+            DeviceLines.devices(device(online = true, platform = "windows", lan = true, bluetooth = true, direct = true)),
+        )
     }
 
     @Test fun ipadOsUsesCapabilityOrSavedSystem() {
@@ -54,6 +58,7 @@ class DeviceLinesTest {
         platform: String = "macos",
         lan: Boolean = false,
         bluetooth: Boolean = false,
+        direct: Boolean = false,
         capabilities: List<String> = listOf("file-transfer"),
     ) = NexusDevice(
         id = UUID(0, 1),
@@ -67,5 +72,6 @@ class DeviceLinesTest {
         online = online,
         bluetooth = bluetooth,
         lan = lan,
+        direct = direct,
     )
 }

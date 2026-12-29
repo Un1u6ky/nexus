@@ -56,6 +56,8 @@ fun DevicePage(
     card: DeviceCard?,
     find: @Composable () -> Unit,
     actions: @Composable () -> Unit,
+    direct: (@Composable () -> Unit)?,
+    connection: @Composable () -> Unit,
     permissions: @Composable () -> Unit,
     onRemove: () -> Unit,
     onBlock: () -> Unit,
@@ -87,6 +89,12 @@ fun DevicePage(
             )
         }
         item { actions() }
+        if (direct != null) {
+            val card = direct
+            item { card() }
+        }
+        item { SectionTitle(L.t("Connection")) }
+        item { connection() }
         item { SectionTitle(L.t("Permissions")) }
         item { permissions() }
         item { SectionTitle(L.t("About this device")) }

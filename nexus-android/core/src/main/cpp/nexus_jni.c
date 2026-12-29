@@ -953,14 +953,16 @@ JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectCre
     return result;
 }
 
-JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectOpen(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jbyteArray local, jbyteArray host) {
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectOpen(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jbyteArray local, jbyteArray host, jlong network) {
     (void)self;
     NexusUuid attempt, peer;
     uint8_t source[4], dest[4];
     if (!read_uuid(env, id, &attempt) || !local || !host || (*env)->GetArrayLength(env, local) != 4 || (*env)->GetArrayLength(env, host) != 4) return NULL;
     (*env)->GetByteArrayRegion(env, local, 0, 4, (jbyte *)source);
     (*env)->GetByteArrayRegion(env, host, 0, 4, (jbyte *)dest);
-    if (failed(env, nexus_direct_open(core_of(handle), &attempt, source, dest, &peer))) return NULL;
+    NexusResult result = network ? nexus_direct_open_network(core_of(handle), &attempt, source, dest, (uint64_t)network, &peer)
+                                 : nexus_direct_open(core_of(handle), &attempt, source, dest, &peer);
+    if (failed(env, result)) return NULL;
     return jbytes(env, peer.bytes, 16);
 }
 
@@ -972,8 +974,100 @@ JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeDirectEnd(JNIEn
     else nexus_direct_cancel(core_of(handle), &key);
 }
 
+JNIEXPORT jstring JNICALL Java_nexus_android_core_NexusClient_nativeDirectPairBegin(JNIEnv *env, jobject self, jlong handle, jbyteArray seen_array, jboolean outgoing) {
+    (void)self;
+    NexusUuid seen, attempt;
+    if (!read_uuid(env, seen_array, &seen)) return NULL;
+    if (failed(env, nexus_direct_pair_begin(core_of(handle), &seen, outgoing ? 1 : 0, &attempt))) return NULL;
+    char text[37];
+    uuid_text(attempt.bytes, text);
+    return jstr(env, text);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectPairIo(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jbyteArray input) {
+    (void)self;
+    NexusUuid attempt, peer;
+    memset(&peer, 0, sizeof(peer));
+    if (!read_uuid(env, id, &attempt)) return NULL;
+    jsize len = input ? (*env)->GetArrayLength(env, input) : 0;
+    if (len < 0 || len > 512) return NULL;
+    jbyte *in = NULL;
+    if (input && len > 0) {
+        in = (*env)->GetByteArrayElements(env, input, NULL);
+        if (!in) return NULL;
+    }
+    uint8_t output[19];
+    size_t count = 0;
+    NexusResult result = nexus_direct_pair_io_limited(core_of(handle), &attempt, (const uint8_t *)in, (size_t)len, output, sizeof(output), &count, &peer);
+    if (in) (*env)->ReleaseByteArrayElements(env, input, in, JNI_ABORT);
+    if (failed(env, result)) return NULL;
+    if (count > sizeof(output)) count = sizeof(output);
+    uint8_t framed[16 + 19];
+    memcpy(framed, peer.bytes, 16);
+    memcpy(framed + 16, output, count);
+    return jbytes(env, framed, 16 + (jsize)count);
+}
+
+JNIEXPORT jint JNICALL Java_nexus_android_core_NexusClient_nativeDirectPlan(JNIEnv *env, jobject self, jlong handle, jbyteArray id,
+        jboolean can_host, jboolean prefer_join, jboolean requested) {
+    (void)self;
+    NexusUuid peer;
+    return read_uuid(env, id, &peer) ? nexus_direct_plan_wifi(core_of(handle), &peer, can_host, prefer_join, requested) : 0;
+}
+
+JNIEXPORT jboolean JNICALL Java_nexus_android_core_NexusClient_nativeDirectPoll(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jboolean busy) {
+    (void)self;
+    NexusUuid peer;
+    return read_uuid(env, id, &peer) && nexus_direct_poll(core_of(handle), &peer, busy);
+}
+
 JNIEXPORT jboolean JNICALL Java_nexus_android_core_NexusClient_nativeDirectActive(JNIEnv *env, jobject self, jlong handle, jbyteArray id) {
     (void)self;
     NexusUuid peer;
     return read_uuid(env, id, &peer) && nexus_direct_active(core_of(handle), &peer);
+}
+
+static jintArray quality_array(JNIEnv *env, const NexusQuality *quality) {
+    jint values[9] = {
+        quality->route,
+        quality->direct,
+        quality->lan,
+        quality->bluetooth,
+        quality->online,
+        quality->session,
+        quality->rtt_ms,
+        quality->resumes,
+        quality->resume_failures,
+    };
+    jintArray array = (*env)->NewIntArray(env, 9);
+    if (array != NULL) {
+        (*env)->SetIntArrayRegion(env, array, 0, 9, values);
+    }
+    return array;
+}
+
+JNIEXPORT jintArray JNICALL Java_nexus_android_core_NexusClient_nativeQuality(JNIEnv *env, jobject self, jlong handle, jbyteArray id) {
+    (void)self;
+    NexusUuid peer;
+    if (!read_uuid(env, id, &peer)) {
+        return NULL;
+    }
+    NexusQuality quality;
+    if (failed(env, nexus_quality(core_of(handle), &peer, &quality))) {
+        return NULL;
+    }
+    return quality_array(env, &quality);
+}
+
+JNIEXPORT jintArray JNICALL Java_nexus_android_core_NexusClient_nativeMeasureQuality(JNIEnv *env, jobject self, jlong handle, jbyteArray id) {
+    (void)self;
+    NexusUuid peer;
+    if (!read_uuid(env, id, &peer)) {
+        return NULL;
+    }
+    NexusQuality quality;
+    if (failed(env, nexus_quality_measure(core_of(handle), &peer, &quality))) {
+        return NULL;
+    }
+    return quality_array(env, &quality);
 }

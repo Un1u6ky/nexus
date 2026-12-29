@@ -11,6 +11,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RadioModesTest {
+    @Test fun linuxLinkOnlyAcceptsShortPresence() {
+        val packet = byteArrayOf(2, 3) + ByteArray(16) { 1 } + byteArrayOf(1, 2, 0)
+        val sighting = requireNotNull(BluetoothNearby.linuxPresence(packet))
+        assertEquals("", sighting.name)
+        assertEquals("", sighting.hosts)
+        assertEquals(258, sighting.listenPort)
+        assertEquals(null, BluetoothNearby.linuxPresence(packet + 1.toByte()))
+        assertEquals(null, BluetoothNearby.linuxPresence(packet.copyOf().apply { this[1] = 5 }))
+        assertEquals(null, BluetoothNearby.linuxPresence(packet.copyOf().apply { this[20] = 1 }))
+    }
+
+    @Test fun compactPresenceReducesReadsOnlyWhileItIsFresh() {
+        assertTrue(RadioModes.infoDue(null, 25000, 26000))
+        assertFalse(RadioModes.infoDue(1000, 25000, 26000))
+        assertTrue(RadioModes.infoDue(1000, 25000, 40000))
+        assertTrue(RadioModes.infoDue(1000, 60000, 61000))
+        assertTrue(RadioModes.infoDue(1000, null, 21000))
+    }
+
     @Test
     fun onScreenTheRadioRunsAtFullSpeed() {
         assertEquals(ScanSettings.SCAN_MODE_LOW_LATENCY, RadioModes.scanMode(false))

@@ -99,16 +99,18 @@ class DisplayViewer(
 
     /** Asks `host` for a monitor of `width` × `height` pixels and starts the threads. */
     @Synchronized
-    fun open(hostName: String, port: Int, width: Int, height: Int, virtual: Boolean = true) {
+    fun open(hostName: String, port: Int, width: Int, height: Int, virtual: Boolean = true, network: android.net.Network? = null) {
         // Closed before it opened (the person pressed Cancel at once): nothing to start.
         if (closed) return
-        val made = DatagramSocket(null as java.net.SocketAddress?).apply {
-            reuseAddress = true
-            receiveBufferSize = 8 shl 20
-            soTimeout = 500
-            bind(InetSocketAddress(0))
-        }
         val target = InetSocketAddress(InetAddress.getByName(hostName), port)
+        val made = DatagramSocket(null as java.net.SocketAddress?)
+        runCatching {
+            made.reuseAddress = true
+            made.receiveBufferSize = 8 shl 20
+            made.soTimeout = 500
+            network?.bindSocket(made)
+            made.bind(InetSocketAddress(0))
+        }.onFailure { made.close(); throw it }
         val nonce = Handshake.nonce()
         val hello = DesktopPacket(Nxrd.HELLO, if (virtual) Nxrd.FLAG_VIRTUAL_DISPLAY else 0, width = if (virtual) width else 0, height = if (virtual) height else 0, payload = Handshake.hello(localId, nonce))
         synchronized(lock) {

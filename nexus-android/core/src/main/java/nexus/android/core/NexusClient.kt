@@ -50,6 +50,9 @@ class NexusClient {
             val parts = line.split('\t')
             if (parts.size < 11) return@mapNotNull null
             val id = runCatching { UUID.fromString(parts[0]) }.getOrNull() ?: return@mapNotNull null
+            // An active direct route wins over a LAN sighting: on a Wi-Fi Direct group both can be true,
+            // and the app then showed "LAN" instead of "Nexus Direct" for the whole session.
+            val direct = directActive(id)
             NexusDevice(
                 id = id,
                 name = parts[1],
@@ -61,8 +64,8 @@ class NexusClient {
                 trust = parts[7].toIntOrNull() ?: TRUST_UNKNOWN,
                 online = parts[8] != "0",
                 bluetooth = parts[9] != "0",
-                lan = parts[10] != "0",
-                direct = parts[10] == "0" && parts[3].isNotEmpty() && directActive(id),
+                lan = parts[10] != "0" && !direct,
+                direct = direct,
             )
         }
     }
@@ -104,15 +107,61 @@ class NexusClient {
             bytes.decodeToString(0, 33).trimEnd('\u0000') to bytes.decodeToString(33).trimEnd('\u0000')
         } finally { bytes.fill(0) }
     }
-    fun openDirect(attempt: ByteArray, local: ByteArray, host: ByteArray) = uuidOf(nativeDirectOpen(handle, attempt, local, host))
+    fun openDirect(attempt: ByteArray, local: ByteArray, host: ByteArray, network: Long) =
+        uuidOf(nativeDirectOpen(handle, attempt, local, host, network))
     fun cancelDirect(attempt: ByteArray) = nativeDirectEnd(handle, attempt, false)
     fun closeDirect(peer: UUID) = nativeDirectEnd(handle, uuidBytes(peer), true)
+    enum class DirectPlan { UNAVAILABLE, LAN, APPLE, HOST, JOIN, JOIN_WINDOWS, CONNECTED }
+    fun directPlan(peer: UUID, canHost: Boolean = true, preferJoin: Boolean = false, requested: Boolean = false) =
+        DirectPlan.entries[nativeDirectPlan(handle, uuidBytes(peer), canHost, preferJoin, requested)]
+    fun pollDirect(peer: UUID, busy: Boolean) = nativeDirectPoll(handle, uuidBytes(peer), busy)
+    private external fun nativeDirectPlan(handle: Long, id: ByteArray, canHost: Boolean, preferJoin: Boolean, requested: Boolean): Int
+    private external fun nativeDirectPoll(handle: Long, id: ByteArray, busy: Boolean): Boolean
     fun directActive(peer: UUID) = nativeDirectActive(handle, uuidBytes(peer))
+
+    /** First-contact pairing over a BLE GATT pipe. Keep pumping pairDirect until it returns a peer. */
+    fun beginDirectPair(seen: UUID, outgoing: Boolean): ByteArray =
+        uuidBytes(UUID.fromString(nativeDirectPairBegin(handle, uuidBytes(seen), outgoing)))
+
+    fun pairDirect(attempt: ByteArray, input: ByteArray): Pair<ByteArray, UUID?> {
+        val raw = nativeDirectPairIo(handle, attempt, input)
+        if (raw.size < 16) return ByteArray(0) to null
+        val peerBytes = raw.copyOfRange(0, 16)
+        val done = peerBytes.any { it.toInt() != 0 }
+        return raw.copyOfRange(16, raw.size) to if (done) uuidOf(peerBytes) else null
+    }
+
+    private external fun nativeDirectPairBegin(handle: Long, seen: ByteArray, outgoing: Boolean): String
+    private external fun nativeDirectPairIo(handle: Long, attempt: ByteArray, input: ByteArray): ByteArray
+
+    /** Route and measured quality without blocking. */
+    fun quality(peer: UUID): ConnectionQuality? = nativeQuality(handle, uuidBytes(peer))?.let(::connectionQuality)
+
+    /** Connects the session if needed and pings the device. Blocks; call off the UI thread. */
+    fun measureQuality(peer: UUID): ConnectionQuality? = nativeMeasureQuality(handle, uuidBytes(peer))?.let(::connectionQuality)
+
+    private fun connectionQuality(values: IntArray): ConnectionQuality {
+        require(values.size >= 9)
+        return ConnectionQuality(
+            route = DirectPlan.entries.getOrElse(values[0]) { DirectPlan.UNAVAILABLE },
+            direct = values[1] != 0,
+            lan = values[2] != 0,
+            bluetooth = values[3] != 0,
+            online = values[4] != 0,
+            session = values[5] != 0,
+            rttMs = values[6],
+            resumes = values[7],
+            resumeFailures = values[8],
+        )
+    }
+
+    private external fun nativeQuality(handle: Long, id: ByteArray): IntArray?
+    private external fun nativeMeasureQuality(handle: Long, id: ByteArray): IntArray?
 
     private external fun nativeDirectBegin(handle: Long, peer: ByteArray, host: Boolean): ByteArray
     private external fun nativeDirectStep(handle: Long, attempt: ByteArray, packet: ByteArray): ByteArray
     private external fun nativeDirectCredentials(handle: Long, attempt: ByteArray): ByteArray
-    private external fun nativeDirectOpen(handle: Long, attempt: ByteArray, local: ByteArray, host: ByteArray): ByteArray
+    private external fun nativeDirectOpen(handle: Long, attempt: ByteArray, local: ByteArray, host: ByteArray, network: Long): ByteArray
     private external fun nativeDirectEnd(handle: Long, id: ByteArray, active: Boolean)
     private external fun nativeDirectActive(handle: Long, id: ByteArray): Boolean
 

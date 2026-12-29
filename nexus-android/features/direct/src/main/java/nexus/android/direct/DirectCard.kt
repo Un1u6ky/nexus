@@ -16,22 +16,31 @@ import java.util.UUID
 import nexus.android.core.L
 import nexus.android.core.NexusDevice
 
+/** Whether the device page has a Nexus Direct card to show for this device. */
+fun showsDirectCard(direct: Direct, device: NexusDevice?): Boolean {
+    if (Build.VERSION.SDK_INT < 29 || device == null) return false
+    val id = device.id
+    return (direct.running && direct.activePeer() == id) ||
+        (!direct.running && direct.status != null && direct.statusPeerId() == id) ||
+        (!direct.running && eligible(device))
+}
+
 @Composable
-fun DirectCard(direct: Direct, devices: List<NexusDevice>, start: (UUID) -> Unit) {
-    val available = devices.filter(::eligible)
-    if (Build.VERSION.SDK_INT < 29 || (available.isEmpty() && !direct.running && direct.status == null)) return
+fun DirectCard(direct: Direct, device: NexusDevice?, start: (UUID) -> Unit) {
+    if (!showsDirectCard(direct, device) || device == null) return
+    val id = device.id
+    val active = direct.running && direct.activePeer() == id
+    val failed = !direct.running && direct.status != null && direct.statusPeerId() == id
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(L.t("Nexus Direct"))
-            direct.status?.let { Text(L.t(it)) }
-            if (!direct.running) {
-                available.forEach { peer ->
-                    FilledTonalButton(onClick = { start(peer.id) }) { Text(L.f("Connect to %@", peer.name)) }
-                }
+            if (active || failed) direct.status?.let { Text(L.t(it)) }
+            if (!direct.running && !failed) {
+                FilledTonalButton(onClick = { start(id) }) { Text(L.f("Connect to %@", device.name)) }
             }
-            if (direct.running || direct.status != null) {
+            if (active || failed) {
                 TextButton(onClick = { direct.stop() }) {
-                    Text(L.t(if (direct.running) "Stop" else "Close"))
+                    Text(L.t(if (active) "Stop" else "Close"))
                 }
             }
         }
@@ -39,13 +48,13 @@ fun DirectCard(direct: Direct, devices: List<NexusDevice>, start: (UUID) -> Unit
 }
 
 @Composable
-fun DirectConsent(direct: Direct) {
+fun DirectConsent(direct: Direct, approve: () -> Unit) {
     val request = direct.consent ?: return
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { direct.decide(false) },
         title = { Text(L.t("Nexus Direct")) },
         text = { Text(L.f("Allow %@ to connect through Nexus Direct?", request.name)) },
-        confirmButton = { TextButton(onClick = { direct.decide(true) }) { Text(L.t("Connect")) } },
+        confirmButton = { TextButton(onClick = approve) { Text(L.t("Connect")) } },
         dismissButton = { TextButton(onClick = { direct.decide(false) }) { Text(L.t("Cancel")) } }
     )
 }

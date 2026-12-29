@@ -155,6 +155,7 @@ class BluetoothNearby(private val context: Context) {
     /** Addresses whose cached service table was already thrown away once on this link. */
     private val refreshed = HashSet<String>()
     private val informedAt = HashMap<UUID, Long>()
+    private val compactAt = HashMap<UUID, Long>()
     private val infoFailedAt = HashMap<UUID, Long>()
 
     fun start(name: String, port: Int) {
@@ -417,11 +418,21 @@ class BluetoothNearby(private val context: Context) {
             heardAt = SystemClock.elapsedRealtime()
             val record = result.scanRecord
             val payload = record?.getManufacturerSpecificData(COMPANY)
-            val sighting = payload?.let { parse(it, result.device.name ?: record.deviceName) }?.let(::resolved)
+            val advertised = payload?.let { parse(it, result.device.name ?: record.deviceName) }
+            val sighting = advertised?.let(::resolved)
             if (sighting != null) {
                 remember(result.device, sighting.id)
                 if (sighting.hosts.isEmpty()) {
-                    if (infoDue(sighting.id)) {
+                    // A resolved rotating ID is a fresh sighting even when Info is busy.
+                    // The system Bluetooth name can be unrelated to the Nexus name.
+                    if (sighting.platform == "linux" && advertised.id != sighting.id) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (RadioModes.due(compactAt[sighting.id] ?: 0, now, 4000L)) {
+                            compactAt[sighting.id] = now
+                            main.post { onNearby?.invoke(sighting.copy(name = "")) }
+                        }
+                    }
+                    if (infoDue(sighting.id) && !reading.contains(sighting.id)) {
                         reading.add(sighting.id)
                         connect(result.device)
                     }
@@ -640,6 +651,10 @@ class BluetoothNearby(private val context: Context) {
         )
         notifications.addDescriptor(BluetoothGattDescriptor(CCCD, BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE))
         service.addCharacteristic(notifications)
+        // Return presence over the same GATT connection Linux opened to read our Info.
+        service.addCharacteristic(BluetoothGattCharacteristic(
+            LINK, BluetoothGattCharacteristic.PROPERTY_WRITE, BluetoothGattCharacteristic.PERMISSION_WRITE,
+        ))
         server?.addService(service)
     }
 
@@ -690,15 +705,29 @@ class BluetoothNearby(private val context: Context) {
         ) {
             if (characteristic.uuid == directExchange) {
                 val address = device.address
-                val valid = if (value == null || value.isEmpty() || value.size > 65) false
+                val valid = if (value == null || value.isEmpty() || value.size > 129) false
                 else if (!preparedWrite) offset == 0 && directWrite?.invoke(address, value) == true
                 else synchronized(directParts) {
                     val previous = directParts.remove(address) ?: byteArrayOf()
-                    if (offset != previous.size || offset + value.size > 65 || directParts.size >= 8) false
+                    if (offset != previous.size || offset + value.size > 129 || directParts.size >= 8) false
                     else { directParts[address] = previous + value; true }
                 }
                 if (responseNeeded) server?.sendResponse(device, requestId,
                     if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, offset, if (preparedWrite && valid) value else null)
+                return
+            }
+            if (characteristic.uuid == LINK) {
+                val sighting = if (preparedWrite || offset != 0 || value == null) null else linuxPresence(value)
+                if (responseNeeded) server?.sendResponse(device, requestId,
+                    if (sighting != null) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, offset, null)
+                if (sighting != null) main.post {
+                    if (!scanning) return@post
+                    val known = resolved(sighting)
+                    if (known.id == sighting.id) return@post
+                    remember(device, known.id)
+                    compactAt[known.id] = SystemClock.elapsedRealtime()
+                    onNearby?.invoke(known)
+                }
                 return
             }
             if (characteristic.uuid == NOTIFICATIONS) {
@@ -930,7 +959,7 @@ class BluetoothNearby(private val context: Context) {
         val failed = infoFailedAt[id]
         if (failed != null && now - failed < 5_000) return false
         val known = informedAt[id]
-        return known == null || now - known >= 20_000
+        return RadioModes.infoDue(known, compactAt[id], now)
     }
 
     private fun advertises(record: android.bluetooth.le.ScanRecord?): Boolean {
@@ -1016,8 +1045,14 @@ class BluetoothNearby(private val context: Context) {
         val SERVICE: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757301")
         val INFO: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757302")
         val FIND: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757303")
+        private val LINK = UUID.fromString("E7584E58-5553-426C-4500-4E6578757304")
         val NOTIFICATIONS: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757305")
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+
+        internal fun linuxPresence(data: ByteArray): NearbyAdvertisement? {
+            if (data.size != 21 || data[20] != 0.toByte()) return null
+            return parse(data, null)?.takeIf { it.platform == "linux" }?.copy(name = "")
+        }
 
         fun parse(data: ByteArray, fallbackName: String?): NearbyAdvertisement? {
             var bytes = data

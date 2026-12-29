@@ -182,8 +182,21 @@ private val devicePages = setOf("Add device", "Device", "Device info", "Find dev
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NexusApp(model: AppModel) {
-    model.direct?.let { nexus.android.direct.DirectConsent(it) }
+    model.direct?.let { nexus.android.direct.DirectConsent(it, model::approveDirect) }
     val context = LocalContext.current
+    val wifiPermission = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.NEARBY_WIFI_DEVICES
+        else android.Manifest.permission.ACCESS_FINE_LOCATION
+    val wifiRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        model.directPermissionResult(it[wifiPermission] == true)
+    }
+    LaunchedEffect(model.pendingDirectPermission) {
+        if (model.pendingDirectPermission != null) {
+            if (context.checkSelfPermission(wifiPermission) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                model.directPermissionResult(true)
+            else if (android.os.Build.VERSION.SDK_INT >= 33) wifiRequest.launch(arrayOf(wifiPermission))
+            else wifiRequest.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, wifiPermission))
+        }
+    }
     var soundRecipient by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::sendPicked)
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(), model::sendPicked)
@@ -478,25 +491,6 @@ private fun SidebarLabel(visible: Boolean, modifier: Modifier = Modifier, conten
 }
 
 @Composable
-private fun DirectControls(model: AppModel) {
-    val direct = model.direct ?: return
-    val context = LocalContext.current
-    var target by remember { mutableStateOf<UUID?>(null) }
-    val permission = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.NEARBY_WIFI_DEVICES
-        else android.Manifest.permission.ACCESS_FINE_LOCATION
-    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result[permission] == true) target?.let { direct.start(it) }
-        else direct.stop("Allow nearby Wi-Fi or location access for Nexus Direct.")
-    }
-    nexus.android.direct.DirectCard(direct, model.devices) { id ->
-        target = id
-        if (context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) direct.start(id)
-        else if (android.os.Build.VERSION.SDK_INT >= 33) request.launch(arrayOf(permission))
-        else request.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, permission))
-    }
-}
-
-@Composable
 private fun DeviceList(model: AppModel, tablet: Boolean, selected: UUID? = null, listState: LazyListState = rememberLazyListState()) {
     nexus.android.files.DevicesScreen(
         devices = model.nearby,
@@ -513,7 +507,6 @@ private fun DeviceList(model: AppModel, tablet: Boolean, selected: UUID? = null,
         top = {
             findPlayingItem(model.findPlaying, model::stopLocalFind)
             thisPhoneItem(model.deviceName, model.localFacts, tablet)
-            item { DirectControls(model) }
         },
     )
 }
@@ -626,7 +619,14 @@ private fun TabletWorkspace(model: AppModel, section: TabletSection, startSound:
             }
             HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { index ->
                 when (val page = pages[index]) {
-                    "Remote desktop", "Virtual display" -> Page { item { DisplayCard(model.display, virtual = page == "Virtual display") } }
+                    "Remote desktop", "Virtual display" -> Page {
+                        item {
+                            val virtual = page == "Virtual display"
+                            DisplayCard(model.display, virtual = virtual, extra = {
+                                DisplayDirectSection(model, virtual)
+                            })
+                        }
+                    }
                     "Notifications" -> TabletNotifications(model.hub)
                     "Calls" -> TabletCalls(model.hub)
                     "Phone data" -> TabletPhoneData(model.hub)
@@ -651,6 +651,11 @@ private fun DeviceArea(model: AppModel, id: UUID, tablet: Boolean) {
         presence,
     ).joinToString(" · ")
     val computer = !platform.equals("ios", true) && !platform.equals("android", true)
+    val directCard: (@Composable () -> Unit)? = model.direct?.let { direct ->
+        if (nexus.android.direct.showsDirectCard(direct, live)) {
+            { nexus.android.direct.DirectCard(direct, live, model::requestDirect) }
+        } else null
+    }
     val visibility = model.pageVisibility
     val actions = buildList {
         if (visibility.shows(WindowFeature.Files)) add(DeviceAction("File transfer", "Files", Icons.Filled.AttachFile))
@@ -688,6 +693,16 @@ private fun DeviceArea(model: AppModel, id: UUID, tablet: Boolean) {
                     }
                 }
             }
+        },
+        direct = directCard,
+        connection = {
+            nexus.android.device.ConnectionQualityCard(
+                quality = model.deviceQuality,
+                online = live?.online == true,
+                checking = model.qualityChecking,
+                failed = model.qualityFailed,
+                check = model::checkQuality,
+            )
         },
         permissions = {
             val permissions = buildList {
@@ -939,7 +954,11 @@ private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit, tabletPage: Str
         }
         if (tabletPage == null && visibility.shows(WindowFeature.Display)) {
             item { SectionTitle(L.t("Display")) }
-            item { DisplayCard(model.display, device) }
+            item {
+                DisplayCard(model.display, device, extra = {
+                    DisplayDirectSection(model, virtual = true, only = device)
+                })
+            }
         }
     }
 }

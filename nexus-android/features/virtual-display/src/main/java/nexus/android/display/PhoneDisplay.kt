@@ -1,5 +1,6 @@
 package nexus.android.display
 
+import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -20,7 +21,7 @@ import java.util.concurrent.Executors
 data class DisplayPeer(val id: UUID, val name: String, val host: String, val virtual: Boolean = true)
 
 /** A trusted computer that is online, with the addresses the file session knows (comma-separated). */
-data class DisplayComputer(val id: UUID, val name: String, val hosts: String)
+data class DisplayComputer(val id: UUID, val name: String, val hosts: String, val network: Network? = null)
 
 /**
  * The phone as one more monitor of a Mac, Windows, or Linux computer. The computer presses Add Display, the phone
@@ -60,9 +61,9 @@ class PhoneDisplay {
     private val main = Handler(Looper.getMainLooper())
     private var computers = listOf<DisplayComputer>()
     private val answers = ConcurrentHashMap<UUID, Pair<DisplayPeer, Long>>()
-    private var expected = mapOf<String, UUID>()
+    private var expected = mapOf<Pair<Network?, String>, UUID>()
     private var looking = 0
-    private var probeSocket: DatagramSocket? = null
+    private val probeSockets = mutableMapOf<Network?, DatagramSocket>()
     private val probeSender = Executors.newSingleThreadExecutor { Thread(it, "nexus-display-probe-send") }
     private val tick = object : Runnable {
         override fun run() {
@@ -72,7 +73,14 @@ class PhoneDisplay {
     }
 
     fun setComputers(list: List<DisplayComputer>) {
+        if (computers == list) return
+        answers.keys.removeIf { id ->
+            val old = computers.firstOrNull { it.id == id }
+            val next = list.firstOrNull { it.id == id }
+            next == null || old?.network != next.network || old?.hosts != next.hosts
+        }
         computers = list
+        if (looking > 0) sendProbe()
         publish()
     }
 
@@ -89,14 +97,16 @@ class PhoneDisplay {
         looking = (looking - 1).coerceAtLeast(0)
         if (looking == 0) {
             main.removeCallbacks(tick)
-            val socket = probeSocket
-            probeSocket = null
-            probeSender.execute { socket?.close() }
+            val sockets = probeSockets.values.toList()
+            probeSockets.clear()
+            probeSender.execute { sockets.forEach { it.close() } }
         }
     }
 
     /** Asks the computer for a monitor of `width` × `height` pixels (this screen in landscape). */
     fun use(peer: DisplayPeer, width: Int, height: Int) {
+        if (peer !in peers) return
+        val computer = computers.firstOrNull { it.id == peer.id } ?: return
         disconnect()
         val made = DisplayViewer(presence() ?: UUID.randomUUID(), peer.id, key)
         made.onConnected = {
@@ -114,7 +124,7 @@ class PhoneDisplay {
         // Querying decoder capabilities, resolving the address and binding a socket stay off the main thread.
         probeSender.execute {
             val (w, h) = if (peer.virtual) DisplayDecoders.virtualSize(width, height) else DisplayPlan.size(width, height)
-            val opened = runCatching { made.open(peer.host, Nxrd.PORT, w, h, peer.virtual) }.isSuccess
+            val opened = runCatching { made.open(peer.host, Nxrd.PORT, w, h, peer.virtual, computer.network) }.isSuccess
             main.post {
                 if (!opened && viewer === made) close("Nexus could not open the display connection.")
             }
@@ -149,27 +159,35 @@ class PhoneDisplay {
 
     private fun sendProbe() {
         val targets = DisplayPlan.targets(computers.map { it.id to it.hosts })
-        expected = targets.associate { (id, host) -> host to id }
+        val networks = computers.associate { it.id to it.network }
+        val groups = targets.groupBy { (id, _) -> networks[id] }
+        expected = targets.associate { (id, host) -> (networks[id] to host) to id }
+        for (unused in probeSockets.keys - groups.keys) {
+            val socket = probeSockets.remove(unused)
+            probeSender.execute { socket?.close() }
+        }
         val id = presence() ?: return
         val payload = DesktopPacket(Nxrd.PROBE, payload = Handshake.probe(id)).encode()
-        val socket = probeSocket ?: openProbe() ?: return
-        probeSender.execute {
-            for ((_, host) in targets) {
-                runCatching { socket.send(DatagramPacket(payload, payload.size, InetSocketAddress(InetAddress.getByName(host), Nxrd.PORT))) }
+        for ((network, group) in groups) {
+            val socket = probeSockets[network] ?: openProbe(network) ?: continue
+            probeSender.execute {
+                for ((_, host) in group) {
+                    runCatching { socket.send(DatagramPacket(payload, payload.size, InetSocketAddress(InetAddress.getByName(host), Nxrd.PORT))) }
+                }
             }
         }
         publish()
     }
 
-    private fun openProbe(): DatagramSocket? {
-        val socket = runCatching {
-            DatagramSocket(null as java.net.SocketAddress?).apply {
-                reuseAddress = true
-                soTimeout = 1000
-                bind(InetSocketAddress(0))
-            }
-        }.getOrNull() ?: return null
-        probeSocket = socket
+    private fun openProbe(network: Network?): DatagramSocket? {
+        val socket = runCatching { DatagramSocket(null as java.net.SocketAddress?) }.getOrNull() ?: return null
+        runCatching {
+            socket.reuseAddress = true
+            socket.soTimeout = 1000
+            network?.bindSocket(socket)
+            socket.bind(InetSocketAddress(0))
+        }.onFailure { socket.close(); return null }
+        probeSockets[network] = socket
         Thread({
             val buffer = ByteArray(2048)
             val datagram = DatagramPacket(buffer, buffer.size)
@@ -181,7 +199,7 @@ class PhoneDisplay {
                     if (packet.kind != Nxrd.PRESENT) continue
                     val (seen, mode) = Handshake.present(packet.payload) ?: continue
                     val host = datagram.address.hostAddress ?: continue
-                    main.post { answered(resolve(seen), host, mode) }
+                    main.post { if (probeSockets[network] === socket) answered(resolve(seen), host, mode, network) }
                 } catch (_: SocketTimeoutException) {
                 } catch (_: Exception) {
                     break
@@ -191,9 +209,9 @@ class PhoneDisplay {
         return socket
     }
 
-    private fun answered(id: UUID, host: String, mode: String) {
+    private fun answered(id: UUID, host: String, mode: String, network: Network?) {
         // Only the computer that was asked at this address may answer for it.
-        if (expected[host] != id) return
+        if (expected[network to host] != id) return
         val computer = computers.firstOrNull { it.id == id } ?: return
         if (mode == "display" || mode.isEmpty()) {
             answers[id] = DisplayPeer(id, computer.name, host, virtual = mode == "display") to SystemClock.elapsedRealtime()

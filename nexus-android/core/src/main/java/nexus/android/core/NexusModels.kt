@@ -26,8 +26,15 @@ data class NexusDevice(
     val canSendFiles: Boolean
         get() {
             val files = capabilities.isEmpty() || capabilities.contains("file-transfer")
-            return files && host.isNotEmpty() && port != 0 && trust != TRUST_BLOCKED && online
+            val nearby = trust == TRUST_TRUSTED && bluetooth && !lan && !direct &&
+                android.os.Build.VERSION.SDK_INT >= 29
+            return files && trust != TRUST_BLOCKED && online && (nearby || (host.isNotEmpty() && port != 0))
         }
+
+    /** An unconfirmed device can be confirmed in a shared network or, without one, over Bluetooth. */
+    val canConfirm: Boolean
+        get() = online && trust == TRUST_UNKNOWN &&
+            (canSendFiles || (bluetooth && android.os.Build.VERSION.SDK_INT >= 29))
 }
 
 data class TrustedDevice(
@@ -39,6 +46,19 @@ data class TrustedDevice(
 )
 
 data class NexusIdentity(val id: UUID, val name: String, val fingerprint: String)
+
+/** Route and measured quality for one device. rttMs is -1 until a ping over an open session succeeds. */
+data class ConnectionQuality(
+    val route: NexusClient.DirectPlan,
+    val direct: Boolean,
+    val lan: Boolean,
+    val bluetooth: Boolean,
+    val online: Boolean,
+    val session: Boolean,
+    val rttMs: Int,
+    val resumes: Int,
+    val resumeFailures: Int,
+)
 
 sealed class NexusEvent {
     data class DeviceFound(val id: UUID, val name: String, val platform: String) : NexusEvent()

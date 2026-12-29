@@ -72,7 +72,7 @@ import nexus.android.ui.IconBadge
 
 /** The Second display card of the Media tab: the computers that offer a monitor, each with Use as Display. */
 @Composable
-fun DisplayCard(display: PhoneDisplay, device: java.util.UUID? = null, virtual: Boolean = true) {
+fun DisplayCard(display: PhoneDisplay, device: java.util.UUID? = null, virtual: Boolean = true, extra: @Composable () -> Unit = {}) {
     val peers = display.peers.filter { it.virtual == virtual && (device == null || it.id == device) }
     val context = LocalContext.current
     DisposableEffect(display) {
@@ -102,6 +102,7 @@ fun DisplayCard(display: PhoneDisplay, device: java.util.UUID? = null, virtual: 
                 }) { Text(L.t(if (virtual) "Use as Display" else "Connect")) }
             }
         }
+        extra()
         if (display.showing == null && display.status.isNotEmpty()) {
             Text(L.t(display.status), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
@@ -117,7 +118,7 @@ fun DisplayCard(display: PhoneDisplay, device: java.util.UUID? = null, virtual: 
  * The physical screen in pixels, bars included, but for the strip beside the camera cut-out: the monitor reaches
  * the cut-out and stops there. Returned landscape, the long side first.
  */
-private fun screenPixels(context: Context): Pair<Int, Int> {
+fun screenPixels(context: Context): Pair<Int, Int> {
     val activity = context.findActivity()
     val (width, height) = if (activity != null && Build.VERSION.SDK_INT >= 30) {
         val bounds = activity.windowManager.maximumWindowMetrics.bounds
