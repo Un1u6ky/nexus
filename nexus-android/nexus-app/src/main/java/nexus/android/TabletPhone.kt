@@ -3,24 +3,41 @@ package nexus.android
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,9 +49,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import nexus.android.core.Calls
@@ -227,10 +251,17 @@ private fun PhonePicker(phones: List<NexusDevice>, selection: UUID?, onSelect: (
         return
     }
     Card {
-        SectionTitle(L.t("Phone"))
-        TextButton(onClick = { open = true }) { Text(phone.name) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            phones.forEach { item -> DropdownMenuItem(text = { Text(item.name) }, onClick = { open = false; onSelect(item.id) }) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(L.t("Phone"), style = MaterialTheme.typography.titleMedium)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                TextButton(onClick = { open = true }) {
+                    Text(phone.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    phones.forEach { item -> DropdownMenuItem(text = { Text(item.name) }, onClick = { open = false; onSelect(item.id) }) }
+                }
+            }
         }
     }
 }
@@ -336,40 +367,50 @@ internal fun TabletPhoneData(hub: FeatureHub) {
     }
     val entries = workspace.entries.takeIf { workspace.dataPeer == peer?.id && workspace.dataFeature == feature }.orEmpty()
     val rows = if (feature == FeatureName.CONTACTS && search.isNotBlank()) entries.filter { it.toString().contains(search, ignoreCase = true) } else entries
+    val showPhotos = feature == FeatureName.PHOTOS
     Column(Modifier.fillMaxWidth()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             dataKinds.forEachIndexed { index, (kind, label) ->
                 SegmentedButton(selected = feature == kind, onClick = { feature = kind }, shape = SegmentedButtonDefaults.itemShape(index, dataKinds.size), icon = {}) { Text(L.t(label)) }
             }
         }
-        Page {
-            item { PhonePicker(phones, peer?.id) { workspace.phone = it } }
+        LazyVerticalGrid(
+            columns = if (showPhotos) GridCells.Adaptive(112.dp) else GridCells.Fixed(1),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) { PhonePicker(phones, peer?.id) { workspace.phone = it } }
             if (peer != null) {
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { selected = emptySet(); workspace.reload(hub, peer.id, feature) }, enabled = workspace.request == null) { Text(L.t("Refresh")) }
-                        if (feature == FeatureName.PHOTOS) Button(enabled = selected.isNotEmpty(), onClick = { workspace.download(hub, selected); selected = emptySet() }) { Text(L.t("Download")) }
-                        if (workspace.request != null) CircularProgressIndicator(Modifier.size(24.dp))
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                selected = emptySet()
+                                workspace.reload(hub, peer.id, feature)
+                            }, enabled = workspace.request == null) { Text(L.t("Refresh")) }
+                            if (showPhotos) Button(enabled = selected.isNotEmpty(), onClick = {
+                                workspace.download(hub, selected)
+                                selected = emptySet()
+                            }) { Text(L.t("Download")) }
+                            if (workspace.request != null) CircularProgressIndicator(Modifier.size(24.dp))
+                        }
+                        workspace.status?.let { Note(L.t(it)) }
+                        if (feature == FeatureName.CONTACTS) {
+                            OutlinedTextField(search, { search = it }, label = { Text(L.t("Search")) }, modifier = Modifier.fillMaxWidth())
+                        }
                     }
-                    workspace.status?.let { Note(L.t(it)) }
-                    if (feature == FeatureName.CONTACTS) OutlinedTextField(search, { search = it }, label = { Text(L.t("Search")) }, modifier = Modifier.fillMaxWidth())
                 }
-                items(rows.size, key = { rows[it].optString("id") }) { index ->
-                    val item = rows[index]
+                items(rows, key = { it.optString("id") }) { item ->
                     val id = item.optString("id")
-                    Card {
+                    if (showPhotos) {
+                        LaunchedEffect(peer.id, id) { workspace.thumbnail(hub, id) }
+                        PhonePhotoTile(item, workspace.thumbs[id], id in selected) { checked ->
+                            selected = if (checked) selected + id else selected - id
+                        }
+                    } else Card {
                         when (feature) {
-                            FeatureName.PHOTOS -> {
-                                LaunchedEffect(peer.id, id) { workspace.thumbnail(hub, id) }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    workspace.thumbs[id]?.let { Image(it, contentDescription = L.t("Photo"), modifier = Modifier.size(88.dp)) }
-                                    Column(Modifier.weight(1f).padding(8.dp)) {
-                                        Text(L.t(if (item.optString("kind") == "video") "Video" else "Photo"))
-                                        Text(DateFormat.getDateInstance().format(Date(item.optLong("created") * 1000)))
-                                    }
-                                    Checkbox(checked = id in selected, onCheckedChange = { checked -> selected = if (checked) selected + id else selected - id })
-                                }
-                            }
                             FeatureName.CONTACTS -> {
                                 SectionTitle(item.optString("name"))
                                 if (item.optString("org").isNotBlank()) Text(item.optString("org"))
@@ -393,10 +434,53 @@ internal fun TabletPhoneData(hub: FeatureHub) {
                         }
                     }
                 }
-                if (workspace.request == null && entries.isEmpty()) item { Note(L.t(when (feature) { FeatureName.PHOTOS -> "The phone has no photos to show."; FeatureName.CONTACTS -> "No contacts yet"; else -> "No events" })) }
-                if (feature != FeatureName.CALENDAR && entries.size < workspace.total) item {
+                if (workspace.request == null && entries.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Note(L.t(when (feature) { FeatureName.PHOTOS -> "The phone has no photos to show."; FeatureName.CONTACTS -> "No contacts yet"; else -> "No events" }))
+                }
+                if (feature != FeatureName.CALENDAR && entries.size < workspace.total) item(span = { GridItemSpan(maxLineSpan) }) {
                     TextButton(onClick = { workspace.loadMore(hub) }, enabled = workspace.request == null) { Text(L.t("Load more")) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhonePhotoTile(item: JSONObject, thumbnail: ImageBitmap?, selected: Boolean, onSelect: (Boolean) -> Unit) {
+    val video = item.optString("kind") == "video"
+    val kind = L.t(if (video) "Video" else "Photo")
+    val date = DateFormat.getDateInstance().format(Date(item.optLong("created") * 1000))
+    val shape = MaterialTheme.shapes.medium
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.aspectRatio(1f).clip(shape)
+            .toggleable(value = selected, role = Role.Checkbox, onValueChange = onSelect)
+            .semantics { contentDescription = "$kind, $date" },
+        shape = shape,
+        color = colors.surfaceContainerHigh,
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            if (thumbnail != null) {
+                Image(thumbnail, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+                Icon(Icons.Filled.Photo, contentDescription = null, modifier = Modifier.align(Alignment.Center), tint = colors.onSurfaceVariant)
+            }
+            if (video) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).size(24.dp),
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.6f),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.padding(4.dp))
+                }
+            }
+            Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp)
+                    .border(1.5.dp, if (selected) colors.primary else Color.White, CircleShape),
+                shape = CircleShape,
+                color = if (selected) colors.primary else Color.Black.copy(alpha = 0.48f),
+            ) {
+                if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.padding(4.dp))
             }
         }
     }
