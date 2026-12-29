@@ -124,4 +124,8 @@ public sealed class NearbyDevice
             return lan;
         }
     }
+
+    /// An unconfirmed device can be confirmed in a shared network or, without one, over Bluetooth.
+    public bool CanConfirm => Online && Trust == TrustState.Unknown &&
+        (CanSendFiles || Transports.Contains(TransportKind.Bluetooth));
 }

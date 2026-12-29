@@ -134,6 +134,20 @@ sealed class BluetoothNearby : IDisposable
         this.client = client;
     }
 
+    /// First-contact pairing with an unconfirmed device nearby over BLE.
+    public async Task<Guid> PairAsync(Guid id, CancellationToken cancel)
+    {
+        Radio radio;
+        lock (radiosGate)
+        {
+            if (!radios.TryGetValue(id, out radio)) throw new InvalidOperationException();
+        }
+        using var quiet = Quiet();
+        using var device = await BluetoothLEDevice.FromBluetoothAddressAsync(radio.Address, radio.Type).AsTask(cancel);
+        if (device == null) throw new InvalidOperationException();
+        return await Nexus.Direct.DirectGattHost.PairAsync(client, id, device, cancel);
+    }
+
     public async Task<Nexus.Direct.DirectHotspot> PrepareDirectAsync(Guid id, bool manual, CancellationToken cancel, Action accepted)
     {
         Radio radio;

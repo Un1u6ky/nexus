@@ -169,6 +169,8 @@ public sealed partial class MainWindow : Window
         // Screen sharing and the virtual display listen on the same port.
         desktop.WillShare += () => display.Stop();
         display.Desktop.WillShare += () => desktop.StopSharing();
+        model.DirectBusy = () => UpdateWouldInterrupt() || display.Desktop.Sharing ||
+            desktop.Viewing || display.Desktop.Viewing;
         // Every device list draws its icon from the device's platform.
         Application.Current.Resources[PlatformLook.Key] = new PlatformLook();
         PlatformLook.Lookup = id => model.Devices.FirstOrDefault(item => item.DeviceId == id)?.Platform
@@ -1161,16 +1163,24 @@ public sealed partial class MainWindow : Window
 
     private void UseDisplay(object sender, RoutedEventArgs e)
     {
-        var peer = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
-        if (peer is null || string.IsNullOrWhiteSpace(peer.Host) || peer.Port == 0)
+        if (screenDirect is not null)
         {
+            CancelScreenDirect();
+            Render();
             return;
         }
 
-        // The monitor this window is on, in pixels.
-        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
-        var bounds = area.OuterBounds;
-        display.Use(peer, new DesktopDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height, area.IsPrimary, L.T("This screen")));
+        var peer = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
+        if (peer is null || string.IsNullOrWhiteSpace(peer.Host) || peer.Port == 0)
+        {
+            if (CanScreenDirect(Chosen("screen")))
+            {
+                StartScreenDirect(displayMode: true);
+            }
+            return;
+        }
+
+        OpenDisplayPeer(peer);
     }
 
     private async Task ShowDisplayHelloAsync(string name)
@@ -2017,10 +2027,21 @@ public sealed partial class MainWindow : Window
 
     private void ViewDesktop(object sender, RoutedEventArgs e)
     {
+        if (screenDirect is not null)
+        {
+            CancelScreenDirect();
+            Render();
+            return;
+        }
+
         var peer = desktopPeers.FirstOrDefault(item => item.Id == selectedDesktop);
         if (peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0)
         {
             desktop.View(peer);
+        }
+        else if (CanScreenDirect(Chosen("screen")))
+        {
+            StartScreenDirect(displayMode: false);
         }
     }
 

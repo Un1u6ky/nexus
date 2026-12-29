@@ -66,7 +66,8 @@ public sealed partial class MainWindow
         MediaSessionNote.Visibility = otherMedia.Length > 0 && shell.PageEnabled(otherMedia) ? Visibility.Visible : Visibility.Collapsed;
 
         // Camera
-        var cameraOn = phone.CameraConnection == "Connected";
+        var cameraPending = phone.CameraPending;
+        var cameraOn = phone.CameraConnection == "Connected" && !cameraPending;
         if (phone.SendingCamera)
         {
             CameraStateText.Text = L.F("Sending to {0}", SendingName());
@@ -78,14 +79,16 @@ public sealed partial class MainWindow
         {
             CameraStateText.Text = cameraOn
                 ? L.F("On · {0}×{1} · {2} fps", phone.CameraWidth, phone.CameraHeight, phone.CameraFps)
-                : L.T(phone.CameraConnection == "Connecting" ? "Connecting" : "Off");
-            var cameraRunning = phone.CameraConnection != "Not connected";
+                : L.T(cameraPending || phone.CameraConnection == "Connecting" ? "Connecting" : "Off");
+            var cameraRunning = cameraPending || phone.CameraConnection != "Not connected";
             CameraStartButton.Visibility = cameraRunning ? Visibility.Collapsed : Visibility.Visible;
             CameraStopButton.Visibility = cameraRunning ? Visibility.Visible : Visibility.Collapsed;
             CameraPreviewSwitch.IsEnabled = cameraOn;
         }
 
-        var cameraNotice = cameraError.Length > 0 ? cameraError : L.T(phone.CameraSendingNotice);
+        var cameraNotice = cameraError.Length > 0 ? cameraError
+            : phone.CameraDirectNotice.Length > 0 ? L.T(phone.CameraDirectNotice)
+            : L.T(phone.CameraSendingNotice);
         CameraNotice.Text = cameraNotice;
         CameraNotice.Visibility = cameraNotice.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         CameraHost.Visibility = showCamera && cameraOn && cameraPreview && !phone.SendingCamera ? Visibility.Visible : Visibility.Collapsed;
@@ -102,7 +105,8 @@ public sealed partial class MainWindow
 
         // Microphone
         cableInstalled ??= SystemMicrophone.CableInstalled();
-        var audioOn = phone.AudioConnection == "Connected";
+        var audioPending = phone.AudioPending;
+        var audioOn = phone.AudioConnection == "Connected" && !audioPending;
         var input = phone.Sound.SystemInput;
         if (phone.SendingMicrophone)
         {
@@ -114,15 +118,19 @@ public sealed partial class MainWindow
         {
             MicrophoneStateText.Text = audioOn
                 ? input.Length > 0 ? $"{L.F("On · {0} Hz", phone.SampleRate)} · {L.F("System input: {0}", input)}" : L.F("On · {0} Hz", phone.SampleRate)
-                : cableInstalled == false
-                    ? L.T("No virtual microphone is installed. The sound plays through the speakers.")
-                    : L.T(phone.AudioConnection == "Connecting" ? "Connecting" : "Off");
-            var audioRunning = phone.AudioConnection != "Not connected";
+                : audioPending || phone.AudioConnection == "Connecting"
+                    ? L.T("Connecting")
+                    : cableInstalled == false
+                        ? L.T("No virtual microphone is installed. The sound plays through the speakers.")
+                        : L.T("Off");
+            var audioRunning = audioPending || phone.AudioConnection != "Not connected";
             MicrophoneStartButton.Visibility = audioRunning ? Visibility.Collapsed : Visibility.Visible;
             MicrophoneStopButton.Visibility = audioRunning ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        var microphoneNotice = microphoneError.Length > 0 ? microphoneError : L.T(phone.MicrophoneSendingNotice);
+        var microphoneNotice = microphoneError.Length > 0 ? microphoneError
+            : phone.MicrophoneDirectNotice.Length > 0 ? L.T(phone.MicrophoneDirectNotice)
+            : L.T(phone.MicrophoneSendingNotice);
         MicrophoneNotice.Text = microphoneNotice;
         MicrophoneNotice.Visibility = microphoneNotice.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         LevelBlocks.Visibility = audioOn && !phone.SendingMicrophone ? Visibility.Visible : Visibility.Collapsed;
@@ -184,12 +192,28 @@ public sealed partial class MainWindow
 
     private void StartCamera(object sender, RoutedEventArgs e)
     {
-        cameraError = PhoneAway() ?? "";
-        if (cameraError.Length == 0)
+        cameraError = "";
+        var chosen = Chosen("media");
+        if (chosen is null)
         {
-            phone.SelectCamera(Chosen("media")!.DeviceId);
+            cameraError = L.T("Add a device on the Devices page first.");
+        }
+        else if (chosen.Online && phone.CanDirectMedia(chosen, "camera")
+                 && (string.IsNullOrEmpty(chosen.Lan?.Host) || chosen.Lan?.Port is not > 0))
+        {
+            phone.SelectCamera(chosen.DeviceId);
             phone.StartCamera();
             cameraError = phone.Notice.Length > 0 ? L.T(phone.Notice) : "";
+        }
+        else
+        {
+            cameraError = PhoneAway() ?? "";
+            if (cameraError.Length == 0)
+            {
+                phone.SelectCamera(chosen.DeviceId);
+                phone.StartCamera();
+                cameraError = phone.Notice.Length > 0 ? L.T(phone.Notice) : "";
+            }
         }
 
         Render();
@@ -210,12 +234,28 @@ public sealed partial class MainWindow
 
     private void StartMicrophone(object sender, RoutedEventArgs e)
     {
-        microphoneError = PhoneAway() ?? "";
-        if (microphoneError.Length == 0)
+        microphoneError = "";
+        var chosen = Chosen("media");
+        if (chosen is null)
         {
-            phone.SelectAudio(Chosen("media")!.DeviceId);
+            microphoneError = L.T("Add a device on the Devices page first.");
+        }
+        else if (chosen.Online && phone.CanDirectMedia(chosen, "microphone")
+                 && (string.IsNullOrEmpty(chosen.Lan?.Host) || chosen.Lan?.Port is not > 0))
+        {
+            phone.SelectAudio(chosen.DeviceId);
             phone.StartAudio();
             microphoneError = phone.Notice.Length > 0 ? L.T(phone.Notice) : "";
+        }
+        else
+        {
+            microphoneError = PhoneAway() ?? "";
+            if (microphoneError.Length == 0)
+            {
+                phone.SelectAudio(chosen.DeviceId);
+                phone.StartAudio();
+                microphoneError = phone.Notice.Length > 0 ? L.T(phone.Notice) : "";
+            }
         }
 
         Render();

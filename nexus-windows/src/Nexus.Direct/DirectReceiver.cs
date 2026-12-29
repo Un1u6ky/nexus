@@ -12,6 +12,7 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
     GattLocalCharacteristic? exchange;
     string? owner;
     Guid peer, attempt;
+    bool pairing;
     byte[] reply = [];
     byte[]? address;
     DateTime expires;
@@ -92,8 +93,19 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
     {
         if (owner == null)
         {
-            if (packet.Length != 17 || packet[0] is not (0x11 or 0x14) || !DirectHotspot.Available) throw new InvalidOperationException();
+            if (packet.Length != 17) throw new InvalidOperationException();
             var seen = new Guid(packet.AsSpan(1), bigEndian: true);
+            if (packet[0] == 0x17)
+            {
+                if (core.ResolvePresence(seen) != seen || seen == core.PresenceId()) throw new InvalidOperationException();
+                attempt = core.BeginDirectPair(seen, false);
+                pairing = true;
+                owner = session;
+                expires = DateTime.UtcNow.AddSeconds(150);
+                reply = [0x02];
+                return;
+            }
+            if (packet[0] is not (0x11 or 0x14) || !DirectHotspot.Available) throw new InvalidOperationException();
             peer = core.ResolvePresence(seen);
             if (peer == seen) throw new InvalidOperationException();
             var trusted = core.Trusted().Single(d => d.Id == peer && d.Trust == NexusTrust.Trusted);
@@ -117,6 +129,29 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
             owner = session;
             expires = DateTime.UtcNow.AddSeconds(27);
             reply = [1];
+            return;
+        }
+        if (pairing)
+        {
+            if (packet.Length == 0 || packet.Length > 129 || packet[0] != 0x20) throw new InvalidOperationException();
+            var (output, done) = core.PairDirect(attempt, packet[1..]);
+            if (done != Guid.Empty)
+            {
+                attempt = Guid.Empty;
+                pairing = false;
+                reply = [0x21];
+                expires = DateTime.UtcNow.AddSeconds(5);
+            }
+            else
+            {
+                reply = [0x20, .. output];
+                expires = DateTime.UtcNow.AddSeconds(150);
+            }
+            return;
+        }
+        if (reply is [0x21] && packet is [0x20])
+        {
+            expires = DateTime.UtcNow.AddSeconds(5);
             return;
         }
         if (packet is [6, _, _, _, _] && reply is [4, ..] && address == null)
@@ -192,6 +227,7 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
     {
         if (attempt != Guid.Empty) core.CancelDirect(attempt);
         attempt = Guid.Empty;
+        pairing = false;
         owner = null;
         address = null;
         reply = [];

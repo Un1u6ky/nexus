@@ -14,6 +14,10 @@ public sealed class PhoneMedia : IDisposable
     bool audioWanted;
     string? mediaHost;
     int mediaPort;
+    Guid? pendingDirect;
+    bool pendingCamera;
+    bool pendingAudio;
+    int directGeneration;
 
     public PhoneMedia(SessionModel model, Microsoft.UI.Dispatching.DispatcherQueue dispatcher)
     {
@@ -38,6 +42,11 @@ public sealed class PhoneMedia : IDisposable
     public string CameraState { get; private set; } = "Off";
     public string MicrophoneState { get; private set; } = "Off";
     public string Notice { get; private set; } = "";
+    /// Why a camera or microphone start through Nexus Direct stopped.
+    public string CameraDirectNotice { get; private set; } = "";
+    public string MicrophoneDirectNotice { get; private set; } = "";
+    public bool CameraPending => pendingDirect is Guid id && id == CameraSelection && pendingCamera;
+    public bool AudioPending => pendingDirect is Guid id && id == AudioSelection && pendingAudio;
     public event Action? Changed;
 
     /// This PC is sending its own camera to the device that opened the session.
@@ -54,7 +63,7 @@ public sealed class PhoneMedia : IDisposable
     volatile LocalCameraCapture? localCamera;
     volatile MicrophoneCapture? localMicrophone;
     (int Width, int Height, int Fps)? pendingVideo;
-    bool pendingAudio;
+    bool localAudioReady;
 
     static bool IsPhoneDevice(NearbyDevice device) => device.Platform is DevicePlatform.Ios or DevicePlatform.Android;
 
@@ -70,6 +79,14 @@ public sealed class PhoneMedia : IDisposable
 
     public IReadOnlyList<NearbyDevice> Phones => MediaTargets("camera");
 
+    public bool CanDirectMedia(NearbyDevice device, string capability) =>
+        model.DirectAvailable
+        && device.Trust == TrustState.Trusted
+        && device.Online
+        && device.DeviceId != model.LocalId
+        && device.CanTryDirect
+        && (IsPhoneDevice(device) || device.Capabilities.Contains(new Capability(capability)));
+
     public bool CanStartCamera => Target(CameraSelection, "camera") is not null && CameraConnection is not "Connecting" and not "Connected" && !SendingCamera;
     public bool CanStopCamera => CameraConnection != "Not connected";
     public bool CanStartAudio => Target(AudioSelection, "microphone") is not null && AudioConnection is not "Connecting" and not "Connected" && !SendingMicrophone;
@@ -77,39 +94,68 @@ public sealed class PhoneMedia : IDisposable
 
     public void SelectCamera(Guid id)
     {
+        if (pendingDirect is Guid active && active != id) ClearPending();
         CameraSelection = id;
+        CameraDirectNotice = "";
         Changed?.Invoke();
     }
 
     public void SelectAudio(Guid id)
     {
+        if (pendingDirect is Guid active && active != id) ClearPending();
         AudioSelection = id;
+        MicrophoneDirectNotice = "";
         Changed?.Invoke();
     }
 
     public void StartCamera()
     {
-        var phone = Target(CameraSelection, "camera");
-        if (phone?.Lan?.Host is not string host || phone.Lan.Port is not int port || port <= 0)
+        if (CameraPending)
         {
             return;
         }
 
-        CameraSelection = phone.DeviceId;
-        if (audioWanted)
+        var phone = Target(CameraSelection, "camera");
+        if (phone?.Lan?.Host is string host && phone.Lan.Port is int port && port > 0)
         {
-            AudioSelection = phone.DeviceId;
+            CameraSelection = phone.DeviceId;
+            if (audioWanted)
+            {
+                AudioSelection = phone.DeviceId;
+            }
+
+            cameraWanted = true;
+            mediaHost = host;
+            mediaPort = port;
+            Reconcile();
+            Changed?.Invoke();
+            return;
         }
 
-        cameraWanted = true;
-        mediaHost = host;
-        mediaPort = port;
-        Reconcile();
-        Changed?.Invoke();
+        var device = CameraSelection is Guid id ? model.Devices.FirstOrDefault(item => item.DeviceId == id) : null;
+        if (device is not null && CanDirectMedia(device, "camera"))
+        {
+            BeginDirect(device.DeviceId, camera: true, audio: false);
+        }
     }
 
     public void StopCamera()
     {
+        if (CameraPending)
+        {
+            pendingCamera = false;
+            CameraDirectNotice = "";
+            if (pendingAudio)
+            {
+                Changed?.Invoke();
+            }
+            else
+            {
+                CancelPending();
+            }
+            return;
+        }
+
         cameraWanted = false;
         CameraWidth = 0;
         CameraHeight = 0;
@@ -121,33 +167,239 @@ public sealed class PhoneMedia : IDisposable
 
     public void StartAudio()
     {
-        var phone = Target(AudioSelection, "microphone");
-        if (phone?.Lan?.Host is not string host || phone.Lan.Port is not int port || port <= 0)
+        if (AudioPending)
         {
             return;
         }
 
-        AudioSelection = phone.DeviceId;
-        if (cameraWanted)
+        var phone = Target(AudioSelection, "microphone");
+        if (phone?.Lan?.Host is string host && phone.Lan.Port is int port && port > 0)
         {
-            CameraSelection = phone.DeviceId;
+            AudioSelection = phone.DeviceId;
+            if (cameraWanted)
+            {
+                CameraSelection = phone.DeviceId;
+            }
+
+            audioWanted = true;
+            mediaHost = host;
+            mediaPort = port;
+            Reconcile();
+            Changed?.Invoke();
+            return;
         }
 
-        audioWanted = true;
-        mediaHost = host;
-        mediaPort = port;
-        Reconcile();
-        Changed?.Invoke();
+        var device = AudioSelection is Guid id ? model.Devices.FirstOrDefault(item => item.DeviceId == id) : null;
+        if (device is not null && CanDirectMedia(device, "microphone"))
+        {
+            BeginDirect(device.DeviceId, camera: false, audio: true);
+        }
     }
 
     public void StopAudio()
     {
+        if (AudioPending)
+        {
+            pendingAudio = false;
+            MicrophoneDirectNotice = "";
+            if (pendingCamera)
+            {
+                Changed?.Invoke();
+            }
+            else
+            {
+                CancelPending();
+            }
+            return;
+        }
+
         audioWanted = false;
         Sound.Reset();
         AudioConnection = "Not connected";
         MicrophoneState = "Off";
         Reconcile();
         Changed?.Invoke();
+    }
+
+    void ClearPending()
+    {
+        if (pendingDirect is null)
+        {
+            return;
+        }
+
+        directGeneration++;
+        pendingDirect = null;
+        pendingCamera = false;
+        pendingAudio = false;
+    }
+
+    void CancelPending()
+    {
+        if (pendingDirect is null)
+        {
+            return;
+        }
+
+        ClearPending();
+        Changed?.Invoke();
+    }
+
+    void BeginDirect(Guid id, bool camera, bool audio)
+    {
+        var device = model.Devices.FirstOrDefault(item => item.DeviceId == id);
+        if (device is null || !model.DirectAvailable)
+        {
+            return;
+        }
+
+        if (pendingDirect is Guid active)
+        {
+            if (active != id)
+            {
+                return;
+            }
+
+            if (camera && !CanDirectMedia(device, "camera"))
+            {
+                return;
+            }
+
+            if (audio && !CanDirectMedia(device, "microphone"))
+            {
+                return;
+            }
+
+            if (camera)
+            {
+                pendingCamera = true;
+                CameraDirectNotice = "";
+            }
+
+            if (audio)
+            {
+                pendingAudio = true;
+                MicrophoneDirectNotice = "";
+            }
+
+            Changed?.Invoke();
+            return;
+        }
+
+        if (camera && !CanDirectMedia(device, "camera"))
+        {
+            return;
+        }
+
+        if (audio && !CanDirectMedia(device, "microphone"))
+        {
+            return;
+        }
+
+        pendingDirect = id;
+        pendingCamera = camera;
+        pendingAudio = audio;
+        if (camera)
+        {
+            CameraDirectNotice = "";
+        }
+
+        if (audio)
+        {
+            MicrophoneDirectNotice = "";
+        }
+
+        Notice = "";
+        var token = ++directGeneration;
+        Changed?.Invoke();
+        _ = FinishDirectAsync(id, token);
+    }
+
+    async Task FinishDirectAsync(Guid id, int token)
+    {
+        var connected = Guid.Empty;
+        try
+        {
+            connected = await model.OpenDirectRoute(id).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+
+        dispatcher.TryEnqueue(() =>
+        {
+            if (token != directGeneration || pendingDirect != id)
+            {
+                return;
+            }
+
+            var camera = pendingCamera;
+            var audio = pendingAudio;
+            ClearPending();
+            if (connected == Guid.Empty || connected != id)
+            {
+                const string failed = "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.";
+                if (camera)
+                {
+                    CameraDirectNotice = failed;
+                }
+
+                if (audio)
+                {
+                    MicrophoneDirectNotice = failed;
+                }
+
+                Changed?.Invoke();
+                return;
+            }
+
+            model.Refresh();
+            var device = model.Devices.FirstOrDefault(item => item.DeviceId == id);
+            if (device?.Lan?.Host is not string host || device.Lan.Port is not int port || port <= 0)
+            {
+                const string gone = "The device is no longer available for Nexus Direct.";
+                if (camera)
+                {
+                    CameraDirectNotice = gone;
+                }
+
+                if (audio)
+                {
+                    MicrophoneDirectNotice = gone;
+                }
+
+                Changed?.Invoke();
+                return;
+            }
+
+            if (camera)
+            {
+                if (audioWanted)
+                {
+                    AudioSelection = id;
+                }
+
+                cameraWanted = true;
+                CameraSelection = id;
+            }
+
+            if (audio)
+            {
+                if (cameraWanted)
+                {
+                    CameraSelection = id;
+                }
+
+                audioWanted = true;
+                AudioSelection = id;
+            }
+
+            mediaHost = host;
+            mediaPort = port;
+            Notice = "";
+            Reconcile();
+            Changed?.Invoke();
+        });
     }
 
     /// Nexus Web sends a browser camera and microphone through another computer: open one media session
@@ -174,7 +426,7 @@ public sealed class PhoneMedia : IDisposable
         cameraWanted = camera;
         audioWanted = microphone;
         pendingVideo = null;
-        pendingAudio = false;
+        localAudioReady = false;
         Sound.Reset();
         Notice = "";
         CameraWidth = 0;
@@ -217,7 +469,7 @@ public sealed class PhoneMedia : IDisposable
         audioWanted = false;
         mediaHost = null;
         pendingVideo = null;
-        pendingAudio = false;
+        localAudioReady = false;
         Sound.Reset();
         CameraWidth = 0;
         CameraHeight = 0;
@@ -270,6 +522,7 @@ public sealed class PhoneMedia : IDisposable
 
     public void Dispose()
     {
+        ClearPending();
         StopLocalCaptures();
         try
         {
@@ -430,7 +683,7 @@ public sealed class PhoneMedia : IDisposable
         {
             if (ReferenceEquals(localMicrophone, capture))
             {
-                pendingAudio = true;
+                localAudioReady = true;
                 PublishReady();
             }
         });
@@ -447,7 +700,7 @@ public sealed class PhoneMedia : IDisposable
 
     void PublishReady()
     {
-        if ((SendingCamera && pendingVideo is null) || (SendingMicrophone && !pendingAudio))
+        if ((SendingCamera && pendingVideo is null) || (SendingMicrophone && !localAudioReady))
         {
             return;
         }
@@ -504,7 +757,7 @@ public sealed class PhoneMedia : IDisposable
         localMicrophone = null;
         capture?.Dispose();
         SendingMicrophone = false;
-        pendingAudio = false;
+        localAudioReady = false;
     }
 
     void Reconcile()
@@ -563,11 +816,7 @@ public sealed class PhoneMedia : IDisposable
         var targets = MediaTargets(capability);
         if (selected is Guid id)
         {
-            var match = targets.FirstOrDefault(item => item.DeviceId == id);
-            if (match is not null)
-            {
-                return match;
-            }
+            return targets.FirstOrDefault(item => item.DeviceId == id);
         }
 
         return targets.Count == 1 ? targets[0] : null;

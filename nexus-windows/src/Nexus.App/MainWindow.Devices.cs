@@ -507,7 +507,7 @@ public sealed partial class MainWindow
         addCount.Text = waiting.Length > 0 ? waiting.Length.ToString() : "";
         var expand = waiting.Length > 0 && waitingShown == 0;
         waitingShown = waiting.Length;
-        var key = string.Join("|", waiting.Select(item => $"{item.DeviceId}{item.DeviceName}{IsIPad(item)}{item.CanSendFiles}{string.Join(",", Reach(item))}")) + model.Trusting + model.StatusMessage;
+        var key = string.Join("|", waiting.Select(item => $"{item.DeviceId}{item.DeviceName}{IsIPad(item)}{item.CanSendFiles}{item.CanConfirm}{string.Join(",", Reach(item))}")) + model.Trusting + model.StatusMessage;
         if (key != addShown)
         {
             addShown = key;
@@ -528,7 +528,7 @@ public sealed partial class MainWindow
                 {
                     Content = model.Trusting == item.DeviceId ? "Waiting" : "Confirm",
                     Style = (Style)Application.Current.Resources["AccentButtonStyle"],
-                    IsEnabled = (item.CanSendFiles || item.CanTryDirect) && model.Trusting is null,
+                    IsEnabled = (item.CanSendFiles || item.CanTryDirect || item.CanConfirm) && model.Trusting is null,
                 };
                 var id = item.DeviceId;
                 confirm.Click += (_, _) => model.TrustDevice(id);
@@ -642,7 +642,17 @@ public sealed partial class MainWindow
         var detail = model.DetailOf(id);
         var showDirect = device.Trust == TrustState.Trusted && device.CanTryDirect;
         var directEnabled = showDirect && model.Trusting is null;
-        var key = $"{id}{device.DeviceName}{IsIPad(device)}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{wideDevices}{showDirect}{directEnabled}";
+        var quality = model.QualityOf(id);
+        var qualitySummary = "";
+        if (quality is not null)
+        {
+            var link = quality.Route == NexusClient.DirectRoute.Lan ? L.T("LAN")
+                : quality.Direct || quality.Route == NexusClient.DirectRoute.Connected ? L.T("Nexus Direct")
+                : L.T("Not connected");
+            qualitySummary = quality.RttMs >= 0 ? $"{link} · {L.F("{0} ms", quality.RttMs)}" : link;
+        }
+        var qualityState = model.QualityChecking ? "c" : model.QualityFailedFor == id ? "f" : "";
+        var key = $"{id}{device.DeviceName}{IsIPad(device)}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{wideDevices}{showDirect}{directEnabled}{qualitySummary}{quality?.Resumes ?? 0}{qualityState}";
         if (key == devicePageShown)
         {
             UpdateFindTile(device);
@@ -681,6 +691,37 @@ public sealed partial class MainWindow
             connectDirect.Click += (_, _) => model.ConnectDirect(id);
             DevicePagePanel.Children.Add(connectDirect);
         }
+
+        var connectionText = new StackPanel { Spacing = 2 };
+        connectionText.Children.Add(new TextBlock { Text = qualitySummary.Length > 0 ? qualitySummary : L.T("Not connected") });
+        if (quality is { Resumes: > 0 })
+        {
+            connectionText.Children.Add(Small(L.F("Resumed transfers: {0}", quality.Resumes)));
+        }
+        if (model.QualityFailedFor == id)
+        {
+            connectionText.Children.Add(new TextBlock
+            {
+                Text = L.T("Could not measure the connection."),
+                Foreground = ThemeBrush.Get("SystemFillColorCriticalBrush"),
+                TextWrapping = TextWrapping.WrapWholeWords,
+            });
+        }
+        var qualityRow = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 0, 0, 12) };
+        qualityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        qualityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        qualityRow.Children.Add(connectionText);
+        var checkConnection = new Button
+        {
+            Content = L.T(model.QualityChecking ? "Checking…" : "Check connection"),
+            IsEnabled = device.Online && !model.QualityChecking,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        checkConnection.Click += (_, _) => model.MeasureQuality(id);
+        Grid.SetColumn(checkConnection, 1);
+        qualityRow.Children.Add(checkConnection);
+        DevicePagePanel.Children.Add(GroupTitle("Connection"));
+        DevicePagePanel.Children.Add(qualityRow);
 
         // Tiles of the same size, all in one row in a wide window (two per row when narrow);
         // they wait while the device is offline. Find is filled in by UpdateFindTile below,

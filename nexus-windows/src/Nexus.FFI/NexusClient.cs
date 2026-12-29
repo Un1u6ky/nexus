@@ -30,6 +30,20 @@ public sealed class NexusDevice
     public required bool Lan { get; init; }
 }
 
+/// <summary>Route and measured quality for one device.</summary>
+public sealed class NexusConnectionQuality
+{
+    public required NexusClient.DirectRoute Route { get; init; }
+    public required bool Direct { get; init; }
+    public required bool Lan { get; init; }
+    public required bool Bluetooth { get; init; }
+    public required bool Online { get; init; }
+    public required bool Session { get; init; }
+    public required int RttMs { get; init; }
+    public required int Resumes { get; init; }
+    public required int ResumeFailures { get; init; }
+}
+
 public sealed class NexusTransfer
 {
     public required Guid Id { get; init; }
@@ -358,8 +372,8 @@ public sealed class NexusClient : IDisposable
     public (byte[] Packet, Guid Peer) PairDirect(Guid id, byte[] input)
     {
         var attempt = NexusNative.WriteUuid(id);
-        var output = new byte[128];
-        Check(NexusNative.DirectPairIo(Handle, ref attempt, input, (nuint)input.Length, output, out var count, out var peer));
+        var output = new byte[19];
+        Check(NexusNative.DirectPairIoLimited(Handle, ref attempt, input, (nuint)input.Length, output, (nuint)output.Length, out var count, out var peer));
         return (output[..checked((int)count)], NexusNative.ReadUuid(peer));
     }
 
@@ -371,11 +385,54 @@ public sealed class NexusClient : IDisposable
         return NexusNative.ReadUuid(peer);
     }
 
+    public enum DirectRoute { Unavailable, Lan, Apple, Host, Join, JoinWindows, Connected }
+
+    public DirectRoute DirectPlan(Guid id)
+    {
+        var peer = NexusNative.WriteUuid(id);
+        return (DirectRoute)NexusNative.DirectPlan(Handle, ref peer);
+    }
+
+    public bool PollDirect(Guid id, bool busy)
+    {
+        var peer = NexusNative.WriteUuid(id);
+        return NexusNative.DirectPoll(Handle, ref peer, busy ? 1 : 0) == 1;
+    }
+
     public bool DirectActive(Guid id)
     {
         var peer = NexusNative.WriteUuid(id);
         return NexusNative.DirectActive(Handle, ref peer) == 1;
     }
+
+    /// <summary>Route and measured quality for one device. Never blocks.</summary>
+    public NexusConnectionQuality Quality(Guid id)
+    {
+        var peer = NexusNative.WriteUuid(id);
+        Check(NexusNative.GetQuality(Handle, ref peer, out var quality));
+        return FromQuality(quality);
+    }
+
+    /// <summary>Connects the session if needed and pings the device. Blocks; call off the UI thread.</summary>
+    public NexusConnectionQuality MeasureQuality(Guid id)
+    {
+        var peer = NexusNative.WriteUuid(id);
+        Check(NexusNative.MeasureQuality(Handle, ref peer, out var quality));
+        return FromQuality(quality);
+    }
+
+    static NexusConnectionQuality FromQuality(NexusNative.Quality quality) => new()
+    {
+        Route = (DirectRoute)quality.route,
+        Direct = quality.direct != 0,
+        Lan = quality.lan != 0,
+        Bluetooth = quality.bluetooth != 0,
+        Online = quality.online != 0,
+        Session = quality.session != 0,
+        RttMs = quality.rtt_ms,
+        Resumes = quality.resumes,
+        ResumeFailures = quality.resume_failures,
+    };
 
     public void CloseDirect(Guid id)
     {
@@ -1038,6 +1095,20 @@ static class NexusNative
         public nuint count;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Quality
+    {
+        public int route;
+        public int direct;
+        public int lan;
+        public int bluetooth;
+        public int online;
+        public int session;
+        public int rtt_ms;
+        public int resumes;
+        public int resume_failures;
+    }
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_core_create")]
     public static extern IntPtr Create([MarshalAs(UnmanagedType.LPUTF8Str)] string dataDir, [MarshalAs(UnmanagedType.LPUTF8Str)] string deviceName, [MarshalAs(UnmanagedType.LPUTF8Str)] string saveDir, int autoPair, int autoFiles, int loopback);
 
@@ -1101,14 +1172,27 @@ static class NexusNative
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_pair_io")]
     public static extern Result DirectPairIo(IntPtr core, ref Uuid attempt, byte[] input, nuint length, [Out] byte[] output, out nuint count, out Uuid peer);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_pair_io_limited")]
+    public static extern Result DirectPairIoLimited(IntPtr core, ref Uuid attempt, byte[] input, nuint length, [Out] byte[] output, nuint outputLength, out nuint count, out Uuid peer);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_open")]
     public static extern Result DirectOpen(IntPtr core, ref Uuid attempt, byte[] local, byte[] host, out Uuid peer);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_plan")]
+    public static extern int DirectPlan(IntPtr core, ref Uuid peer);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_poll")]
+    public static extern int DirectPoll(IntPtr core, ref Uuid peer, int busy);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_active")]
     public static extern int DirectActive(IntPtr core, ref Uuid peer);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_close")]
     public static extern void DirectClose(IntPtr core, ref Uuid peer);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_quality")]
+    public static extern Result GetQuality(IntPtr core, ref Uuid peer, out Quality quality);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_quality_measure")]
+    public static extern Result MeasureQuality(IntPtr core, ref Uuid peer, out Quality quality);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_begin")]
     public static extern Result DirectBegin(IntPtr core, ref Uuid peer, int host, out Uuid attempt, [Out] byte[] offer);

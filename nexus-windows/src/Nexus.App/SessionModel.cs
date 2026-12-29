@@ -25,6 +25,8 @@ public sealed class SessionModel : IDisposable, IWebBackend
     BluetoothNearby? radio;
     Nexus.Direct.DirectService? direct;
     public Func<string, CancellationToken, Task<bool>>? ApproveDirect { get; set; }
+    public Func<bool>? DirectBusy { get; set; }
+    public bool DirectAvailable => direct is not null && client is not null;
     DeviceDetailStore? details;
     NearbyDevice? selected;
     bool disposed;
@@ -625,6 +627,10 @@ public sealed class SessionModel : IDisposable, IWebBackend
         if (core.DirectActive(device.DeviceId)) return device.DeviceId;
         if (device.CanTryDirect && direct != null)
         {
+            var route = core.DirectPlan(device.DeviceId);
+            if (route == NexusClient.DirectRoute.Lan) return core.ConnectDevice(device.DeviceId);
+            if (route == NexusClient.DirectRoute.Connected) return device.DeviceId;
+            if (route != NexusClient.DirectRoute.Host) throw new InvalidOperationException();
             var connected = direct.Request(device.DeviceId).GetAwaiter().GetResult();
             if (connected == Guid.Empty) throw new InvalidOperationException();
             return connected;
@@ -641,6 +647,29 @@ public sealed class SessionModel : IDisposable, IWebBackend
         }
 
         return core.ConnectDevice(device.DeviceId);
+    }
+
+    /// Opens a direct route for a feature such as media or a screen. The request runs off the window thread.
+    public Task<Guid> OpenDirectRoute(Guid deviceId)
+    {
+        var core = client;
+        var device = Devices.FirstOrDefault(item => item.DeviceId == deviceId);
+        if (core is null || device is null || direct is null)
+        {
+            return Task.FromResult(Guid.Empty);
+        }
+
+        return Task.Run(() =>
+        {
+            try
+            {
+                return ConnectForSend(core, device);
+            }
+            catch (Exception)
+            {
+                return Guid.Empty;
+            }
+        });
     }
 
     void SendOne(NexusClient core, NearbyDevice device, string path)
@@ -718,6 +747,8 @@ public sealed class SessionModel : IDisposable, IWebBackend
     }
 
     public Guid? Trusting { get; private set; }
+    public bool QualityChecking { get; private set; }
+    public Guid? QualityFailedFor { get; private set; }
 
     public void ConnectDirect(Guid deviceId)
     {
@@ -725,6 +756,52 @@ public sealed class SessionModel : IDisposable, IWebBackend
         {
             TrustDevice(deviceId);
         }
+    }
+
+    /// <summary>Route and measured quality for a device page, or null when the core cannot answer.</summary>
+    public NexusConnectionQuality? QualityOf(Guid deviceId)
+    {
+        try
+        {
+            return client?.Quality(deviceId);
+        }
+        catch (NexusException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Connects if needed and pings the device on a worker thread, then redraws its page.</summary>
+    public void MeasureQuality(Guid deviceId)
+    {
+        var core = client;
+        if (core is null || QualityChecking)
+        {
+            return;
+        }
+
+        QualityChecking = true;
+        QualityFailedFor = null;
+        Changed?.Invoke();
+        Task.Run(() =>
+        {
+            var ok = true;
+            try
+            {
+                core.MeasureQuality(deviceId);
+            }
+            catch (NexusException)
+            {
+                ok = false;
+            }
+
+            dispatcher.TryEnqueue(() =>
+            {
+                QualityChecking = false;
+                QualityFailedFor = ok ? null : deviceId;
+                Changed?.Invoke();
+            });
+        });
     }
 
     /// Connecting asks the other device to allow this PC. Once it allows, both sides keep the key.
@@ -740,17 +817,32 @@ public sealed class SessionModel : IDisposable, IWebBackend
         Trusting = deviceId;
         StatusMessage = "Waiting for the other device to allow this connection.";
         Changed?.Invoke();
+        var blePair = device.Trust == TrustState.Unknown && device.Online &&
+            device.Transports.Contains(TransportKind.Bluetooth) && device.Lan is null && !device.CanTryDirect;
+        var radioNearby = radio;
         Task.Run(() =>
         {
             string message;
             try
             {
-                ConnectForSend(core, device);
+                if (blePair)
+                {
+                    if (radioNearby is null) throw new InvalidOperationException();
+                    using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(160));
+                    radioNearby.PairAsync(deviceId, cancel.Token).GetAwaiter().GetResult();
+                }
+                else
+                {
+                    ConnectForSend(core, device);
+                }
                 message = "";
             }
             catch (Exception exception)
             {
-                message = device.CanTryDirect ? "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices."
+                message = blePair ? "The device could not be confirmed."
+                    : device.CanTryDirect && !Nexus.Direct.DirectHotspot.Available
+                    ? "Wi-Fi is in use. Nexus Direct needs a free Wi-Fi adapter on this PC."
+                    : device.CanTryDirect ? "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices."
                     : exception is NexusException nexus ? nexus.UserMessage : "The device could not be confirmed.";
                 Note(message);
             }
@@ -1228,6 +1320,8 @@ public sealed class SessionModel : IDisposable, IWebBackend
         {
             var selectedId = selected?.DeviceId;
             var live = client.Devices().Select(Map).OrderBy(device => device.DeviceId).ToArray();
+            foreach (var device in live.Where(d => d.Transports.Contains(TransportKind.Direct)))
+                client.PollDirect(device.DeviceId, DirectBusy?.Invoke() == true);
             // The original first-contact Mac pairing uses the PC as BLE central.
             direct?.Poll(live.Where(d => d.CanTryDirect && d.Platform == DevicePlatform.Macos && d.Trust == TrustState.Unknown)
                 .Select(d => d.DeviceId).ToArray());

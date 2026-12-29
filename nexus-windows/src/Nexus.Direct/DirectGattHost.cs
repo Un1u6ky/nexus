@@ -94,7 +94,7 @@ public static class DirectGattHost
             if (answer.Length != 1) throw new InvalidOperationException();
             if (answer[0] != 0) accepted?.Invoke();
             if (answer[0] is 2 or 3 && seen == peer && (userInitiated || answer[0] == 3))
-                peer = await PairAsync(core, seen, answer[0] == 2, channel, cancel);
+                peer = await PairLoopAsync(core, seen, answer[0] == 2, channel, cancel);
             else if (answer[0] != 1 || seen == peer)
                 throw new InvalidOperationException("Direct declined");
 
@@ -143,6 +143,44 @@ public static class DirectGattHost
         }
     }
 
+    /// First-contact pairing as the central with any platform's peripheral: probe 0x17, then 0x20/0x21.
+    public static async Task<Guid> PairAsync(NexusClient core, Guid peer, BluetoothLEDevice device, CancellationToken cancel)
+    {
+        const BluetoothCacheMode fresh = BluetoothCacheMode.Uncached;
+        var services = await device.GetGattServicesForUuidAsync(Service, fresh).AsTask(cancel);
+        if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0)
+            services = await device.GetGattServicesForUuidAsync(Nearby, fresh).AsTask(cancel);
+        if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0)
+            throw new InvalidOperationException("pairing service");
+        try
+        {
+            var service = services.Services[0];
+            await service.OpenAsync(GattSharingMode.SharedReadAndWrite).AsTask(cancel);
+            var chars = await service.GetCharacteristicsForUuidAsync(Exchange, fresh).AsTask(cancel);
+            if (chars.Status != GattCommunicationStatus.Success || chars.Characteristics.Count == 0)
+                throw new InvalidOperationException("pairing characteristic");
+            var channel = chars.Characteristics[0];
+            var sighting = await channel.ReadValueAsync(fresh).AsTask(cancel);
+            if (sighting.Status != GattCommunicationStatus.Success || sighting.Value.Length != 16)
+                throw new InvalidOperationException("pairing presence");
+            CryptographicBuffer.CopyToByteArray(sighting.Value, out var bytes);
+            var seen = new Guid(bytes, bigEndian: true);
+            if (seen != peer && core.ResolvePresence(seen) != peer) throw new InvalidOperationException("pairing device");
+            if (core.ResolvePresence(seen) != seen) throw new InvalidOperationException("pairing known");
+            var probe = new byte[17];
+            probe[0] = 0x17;
+            core.PresenceId().ToByteArray(bigEndian: true).CopyTo(probe, 1);
+            await WriteAsync(channel, probe, cancel);
+            var answer = await ReadAsync(channel, cancel);
+            if (answer.Length != 1 || answer[0] != 0x02) throw new InvalidOperationException("pairing declined");
+            return await PairLoopAsync(core, seen, true, channel, cancel);
+        }
+        finally
+        {
+            foreach (var service in services.Services) service.Dispose();
+        }
+    }
+
     static async Task<byte[]> ReadAsync(GattCharacteristic channel, CancellationToken cancel)
     {
         var value = await channel.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(cancel);
@@ -151,7 +189,7 @@ public static class DirectGattHost
         return bytes;
     }
 
-    static async Task<Guid> PairAsync(NexusClient core, Guid seen, bool outgoing, GattCharacteristic channel, CancellationToken cancel)
+    static async Task<Guid> PairLoopAsync(NexusClient core, Guid seen, bool outgoing, GattCharacteristic channel, CancellationToken cancel)
     {
         var attempt = core.BeginDirectPair(seen, outgoing);
         try

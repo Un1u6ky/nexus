@@ -39,6 +39,7 @@ public sealed class DesktopController : IDisposable
     Guid Announced() => Presence?.Invoke() ?? fallbackPresence;
 
     public bool Sharing { get; private set; }
+    public bool Viewing => viewer != null;
     public int FramesPerSecond { get; private set; } = 60;
     public int MonitorIndex { get; private set; }
     public int ResolutionWidth { get; private set; }

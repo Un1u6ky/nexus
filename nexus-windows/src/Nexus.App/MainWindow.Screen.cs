@@ -1,6 +1,8 @@
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Nexus.DeviceDiscovery;
 using Nexus.Localization;
 using Nexus.Pairing;
 using Nexus.Protocol;
@@ -17,10 +19,125 @@ public sealed partial class MainWindow
     /// When <see cref="pointerSide"/> was chosen, here or on the other computer; 0 before anyone chose.
     private uint pointerSideStamp;
     private bool fillingSide;
+    Guid? screenDirect;
+    bool screenDirectDisplay;
+    bool screenDirectReady;
+    int screenDirectGeneration;
+    Guid? screenDirectErrorDevice;
+    bool screenDirectErrorDisplay;
+    string screenDirectError = "";
+
+    bool CanScreenDirect(NearbyDevice? device) =>
+        device is not null
+        && model.DirectAvailable
+        && device.Trust == TrustState.Trusted
+        && device.Online
+        && !IsPhone(device.Platform)
+        && device.CanTryDirect;
+
+    void ClearScreenDirect()
+    {
+        screenDirectGeneration++;
+        screenDirect = null;
+        screenDirectReady = false;
+    }
+
+    void CancelScreenDirect()
+    {
+        ClearScreenDirect();
+        screenDirectError = "";
+        screenDirectErrorDevice = null;
+    }
+
+    void StartScreenDirect(bool displayMode)
+    {
+        var chosen = Chosen("screen");
+        if (chosen is null || screenDirect is not null || !CanScreenDirect(chosen))
+        {
+            return;
+        }
+
+        screenDirect = chosen.DeviceId;
+        screenDirectDisplay = displayMode;
+        screenDirectReady = false;
+        screenDirectError = "";
+        screenDirectErrorDevice = null;
+        var id = chosen.DeviceId;
+        var token = ++screenDirectGeneration;
+        Render();
+        _ = FinishScreenDirectAsync(id, token);
+    }
+
+    async Task FinishScreenDirectAsync(Guid id, int token)
+    {
+        var route = Guid.Empty;
+        try
+        {
+            route = await model.OpenDirectRoute(id).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (token != screenDirectGeneration || screenDirect != id)
+            {
+                return;
+            }
+
+            if (route == Guid.Empty || route != id)
+            {
+                var displayMode = screenDirectDisplay;
+                ClearScreenDirect();
+                screenDirectError = "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.";
+                screenDirectErrorDevice = id;
+                screenDirectErrorDisplay = displayMode;
+                Render();
+                return;
+            }
+
+            model.Refresh();
+            screenDirectReady = true;
+            Render();
+            _ = ScreenDirectTimeoutAsync(id, token);
+        });
+    }
+
+    async Task ScreenDirectTimeoutAsync(Guid id, int token)
+    {
+        await Task.Delay(12000);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (token != screenDirectGeneration || screenDirect != id || !screenDirectReady)
+            {
+                return;
+            }
+
+            var displayMode = screenDirectDisplay;
+            ClearScreenDirect();
+            screenDirectError = "Connected. Start screen sharing or Add Display on the computer.";
+            screenDirectErrorDevice = id;
+            screenDirectErrorDisplay = displayMode;
+            Render();
+        });
+    }
+
+    void OpenDisplayPeer(DesktopPeer peer)
+    {
+        // The monitor this window is on, in pixels.
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
+        var bounds = area.OuterBounds;
+        display.Use(peer, new DesktopDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height, area.IsPrimary, L.T("This screen")));
+    }
 
     /// Keeps the screen and display controllers told about the trusted computers, and the lists they found.
     private void SyncScreenPeers()
     {
+        if (screenDirect is not null && mode != "desktop" && mode != "display")
+        {
+            CancelScreenDirect();
+        }
         var computers = model.Devices
             .Where(device => device.Trust == TrustState.Trusted)
             .Select(device => new DesktopComputer
@@ -61,11 +178,44 @@ public sealed partial class MainWindow
     private void RenderDesktop()
     {
         var chosen = Chosen("screen");
+        if (screenDirect is Guid active && (chosen?.DeviceId != active || screenDirectDisplay))
+        {
+            ClearScreenDirect();
+        }
+        if (screenDirectErrorDevice is Guid errorDevice && (errorDevice != chosen?.DeviceId || screenDirectErrorDisplay))
+        {
+            screenDirectError = "";
+            screenDirectErrorDevice = null;
+        }
+
         var peer = desktopPeers.FirstOrDefault(item => item.Id == selectedDesktop);
+        if (chosen is not null && screenDirect == chosen.DeviceId && !screenDirectDisplay && screenDirectReady
+            && peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0)
+        {
+            var id = chosen.DeviceId;
+            ClearScreenDirect();
+            screenDirectError = "";
+            screenDirectErrorDevice = null;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (selectedDesktop == id && mode == "desktop")
+                {
+                    desktop.View(peer);
+                }
+            });
+        }
+
+        var pendingDirect = chosen is not null && screenDirect == chosen.DeviceId && !screenDirectDisplay;
         DesktopPeerName.Text = chosen?.DeviceName ?? L.T("No device");
         if (chosen is null)
         {
             DesktopPeerHost.Text = L.T("Add a device on the Devices page. It shows up here.");
+        }
+        else if (pendingDirect)
+        {
+            DesktopPeerHost.Text = screenDirectReady
+                ? L.F("Waiting for {0} to share its screen…", chosen.DeviceName)
+                : L.T("Connecting");
         }
         else if (peer is null)
         {
@@ -75,8 +225,32 @@ public sealed partial class MainWindow
         {
             DesktopPeerHost.Text = L.T("On the local network");
         }
+        if (!pendingDirect && chosen is not null && screenDirectErrorDevice == chosen.DeviceId && screenDirectError.Length > 0)
+        {
+            DesktopPeerHost.Text = L.T(screenDirectError);
+        }
 
-        ViewButton.IsEnabled = peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
+        if (pendingDirect)
+        {
+            ViewButton.Content = L.T("Cancel");
+            ViewButton.IsEnabled = true;
+        }
+        else if (peer is not null)
+        {
+            ViewButton.Content = L.T("View desktop");
+            ViewButton.IsEnabled = !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
+        }
+        else if (chosen is not null && CanScreenDirect(chosen))
+        {
+            ViewButton.Content = L.T("Connect");
+            ViewButton.IsEnabled = true;
+        }
+        else
+        {
+            ViewButton.Content = L.T("View desktop");
+            ViewButton.IsEnabled = false;
+        }
+
         DesktopStatus.Text = L.T(desktop.Status);
         if (desktop.Status == "The other computer stopped sharing.")
         {
@@ -99,7 +273,34 @@ public sealed partial class MainWindow
     private void RenderDisplay()
     {
         var chosen = Chosen("screen");
+        if (screenDirect is Guid active && (chosen?.DeviceId != active || !screenDirectDisplay))
+        {
+            ClearScreenDirect();
+        }
+        if (screenDirectErrorDevice is Guid errorDevice && (errorDevice != chosen?.DeviceId || !screenDirectErrorDisplay))
+        {
+            screenDirectError = "";
+            screenDirectErrorDevice = null;
+        }
+
         var peer = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
+        if (chosen is not null && screenDirect == chosen.DeviceId && screenDirectDisplay && screenDirectReady
+            && peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0)
+        {
+            var id = chosen.DeviceId;
+            ClearScreenDirect();
+            screenDirectError = "";
+            screenDirectErrorDevice = null;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (selectedDisplay == id && mode == "display")
+                {
+                    OpenDisplayPeer(peer);
+                }
+            });
+        }
+
+        var pendingDirect = chosen is not null && screenDirect == chosen.DeviceId && screenDirectDisplay;
         DisplayPeerName.Text = chosen?.DeviceName ?? L.T("No device");
         var iconKey = chosen is null ? "" : $"{chosen.Platform}{IsIPad(chosen)}";
         if (DisplayPeerIcon.Tag as string != iconKey)
@@ -113,6 +314,12 @@ public sealed partial class MainWindow
         if (chosen is null)
         {
             DisplayPeerHost.Text = L.T("Add a device on the Devices page. It shows up here.");
+        }
+        else if (pendingDirect)
+        {
+            DisplayPeerHost.Text = screenDirectReady
+                ? L.F("Waiting for {0} to offer itself as a display…", chosen.DeviceName)
+                : L.T("Connecting");
         }
         else if (IsPhone(chosen.Platform))
         {
@@ -133,9 +340,25 @@ public sealed partial class MainWindow
         {
             DisplayPeerHost.Text = L.T("On the local network");
         }
+        if (!pendingDirect && chosen is not null && screenDirectErrorDevice == chosen.DeviceId && screenDirectError.Length > 0)
+        {
+            DisplayPeerHost.Text = L.T(screenDirectError);
+        }
 
-        UseDisplayButton.IsEnabled = peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
-        UseDisplayButton.Visibility = chosen is not null && IsPhone(chosen.Platform) ? Visibility.Collapsed : Visibility.Visible;
+        if (pendingDirect)
+        {
+            UseDisplayButton.Content = L.T("Cancel");
+            UseDisplayButton.IsEnabled = true;
+            UseDisplayButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            var peerReady = peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
+            var canDirect = chosen is not null && !IsPhone(chosen.Platform) && CanScreenDirect(chosen);
+            UseDisplayButton.Content = peerReady || !canDirect ? L.T("Use as display") : L.T("Connect");
+            UseDisplayButton.IsEnabled = peerReady || canDirect;
+            UseDisplayButton.Visibility = chosen is not null && IsPhone(chosen.Platform) ? Visibility.Collapsed : Visibility.Visible;
+        }
         var host = display.Desktop;
         DisplayStatus.Text = L.T(host.Status);
         var driverReady = display.DriverInstalled && !display.DriverOutdated;
