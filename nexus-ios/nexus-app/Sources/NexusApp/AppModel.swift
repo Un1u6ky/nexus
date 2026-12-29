@@ -95,7 +95,10 @@ final class AppModel: ObservableObject {
     private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
     @Published var directConsent: DirectConsent?
     private var directDecision: ((Bool) -> Void)?
-    @Published var applePending: UUID?
+    @Published var applePending: UUID? {
+        didSet { updateSleep() }
+    }
+    private var directSend: Task<Void, Never>?
     @Published var directNetwork: DirectNetworkPrompt?
     @Published var hotspotPeer: UUID?
     @Published var hotspotMessage: String?
@@ -326,7 +329,7 @@ final class AppModel: ObservableObject {
             hotspot.busy = { [weak self] in
                 guard let self else { return true }
                 return !self.active || self.transfersRunning || self.features.sound.playing ||
-                    self.cameraCapture != nil || self.audioCapture != nil
+                    self.cameraCapture != nil || self.audioCapture != nil || self.display.showing != nil
             }
             hotspot.changed = { [weak self] id, message in
                 self?.hotspotPeer = id
@@ -337,6 +340,16 @@ final class AppModel: ObservableObject {
             hotspot.radio.confirmIncoming = { [weak self] id, decision in self?.confirmDirect(id, decision) ?? decision(false) }
             hotspot.radio.appleApprove = { [weak self] id, decision in self?.confirmDirect(id, decision) ?? decision(false) }
             hotspot.radio.appleAccepted = { [weak self] id in self?.appleDirect?.allow(id); self?.refresh() }
+            hotspot.radio.paired = { [weak self] peer in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.trusting == peer {
+                        self.trusting = nil
+                        self.statusMessage = nil
+                    }
+                    self.refresh()
+                }
+            }
             radio.direct = hotspot.radio
             radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
@@ -563,6 +576,7 @@ final class AppModel: ObservableObject {
             guard started else { return }
             let suspended = wasBackground
             wasBackground = false
+            if active && !suspended { hotspot?.poll() }
             guard !active || suspended else { return }
             active = true
             if suspended {
@@ -571,6 +585,7 @@ final class AppModel: ObservableObject {
                 browser?.restart()
             }
             radio?.resume()
+            hotspot?.poll()
             beginPolling()
             refresh()
             if pendingFind {
@@ -947,7 +962,8 @@ final class AppModel: ObservableObject {
     var trackpadOpen = false { didSet { updateSleep() } }
 
     private func updateSleep() {
-        UIApplication.shared.isIdleTimerDisabled = trackpadOpen || cameraCapture != nil || audioCapture != nil || display.showing != nil
+        UIApplication.shared.isIdleTimerDisabled = trackpadOpen || cameraCapture != nil || audioCapture != nil ||
+            display.showing != nil || applePending != nil
     }
 
     private func publishReady() {
@@ -1099,6 +1115,44 @@ final class AppModel: ObservableObject {
         guard !urls.isEmpty,
               let device = devices.first(where: { $0.deviceId == recipient }),
               device.canSendFiles else { return }
+        if device.lanService == nil {
+            // Hold the importer grants across the system Wi-Fi prompt and the
+            // trip to Settings. Do not start a transfer until the route exists.
+            guard directSend == nil, hotspotPeer == nil || hotspotPeer == recipient,
+                  applePending == nil || applePending == recipient else {
+                statusMessage = String(localized: "Finish the active session before changing Wi-Fi.")
+                urls.forEach { url in
+                    if importedVideos.contains(url) { SharedVideos.remove(url) }
+                    else { SendFileStaging.remove(url) }
+                }
+                return
+            }
+            let id = device.deviceId
+            let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+            statusMessage = String(localized: "Waiting for the other device to allow this connection.")
+            if hotspotPeer == nil && applePending == nil { toggleDirect(id) }
+            directSend = Task { @MainActor in
+                defer {
+                    scoped.forEach { $0.stopAccessingSecurityScopedResource() }
+                    directSend = nil
+                }
+                let end = Date().addingTimeInterval(140)
+                while !Task.isCancelled && Date() < end {
+                    if let ready = devices.first(where: { $0.deviceId == id && $0.trust == .trusted && $0.canSendFiles && $0.lanService != nil }) {
+                        send(urls: urls, to: ready.deviceId, importedVideos: importedVideos)
+                        return
+                    }
+                    guard hotspotPeer == id || applePending == id || refreshing else { break }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
+                urls.forEach { url in
+                    if importedVideos.contains(url) { SharedVideos.remove(url) }
+                    else { SendFileStaging.remove(url) }
+                }
+                statusMessage = Task.isCancelled ? nil : (hotspotMessage ?? String(localized: "The device is no longer available for Nexus Direct."))
+            }
+            return
+        }
         statusMessage = nil
         TransferChime.sending()
         let deviceId = device.deviceId
@@ -1191,7 +1245,15 @@ final class AppModel: ObservableObject {
         hotspot?.copyPassword(id) == true
     }
 
-    func cancelDirectNetwork() { hotspot?.stop() }
+    func confirmDirectNetwork(_ id: UUID) {
+        guard directNetwork?.id == id else { return }
+        hotspot?.poll(confirmedNetwork: id)
+    }
+
+    func cancelDirectNetwork() {
+        directSend?.cancel()
+        hotspot?.stop()
+    }
 
     struct DirectConsent: Identifiable {
         let id: UUID
@@ -1218,12 +1280,13 @@ final class AppModel: ObservableObject {
     }
 
     func toggleDirect(_ id: UUID) {
-        if hotspotPeer == id { hotspot?.stop(); return }
+        if hotspotPeer == id { cancelDirectNetwork(); return }
         guard let device = devices.first(where: { $0.deviceId == id }), device.trust == .trusted,
               device.online, device.transports.contains(.bluetooth), device.lanService == nil,
               applePending == nil else { return }
-        if device.platform == .ios || device.platform == .macos {
-            guard let client, let radio else { return }
+        guard let client, let radio else { return }
+        let plan = client.directPlan(id)
+        if plan == .apple {
             applePending = id
             radio.requestDirect(DirectRequest(core: client, peer: id, apple: true), windows: false) { [weak self] ok in
                 guard let self else { return }
@@ -1235,20 +1298,24 @@ final class AppModel: ObservableObject {
                     self.hotspotMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
                 }
             }
+        } else if plan == .join || plan == .joinWindows {
+            hotspot?.request(id, windows: plan == .joinWindows, bluetooth: radio)
+        } else if plan == .lan || plan == .connected {
+            refresh()
         } else {
-            hotspot?.request(id, windows: device.platform == .windows, bluetooth: radio)
+            hotspotMessage = String(localized: "The device is no longer available for Nexus Direct.")
         }
     }
 
     private func waitForAppleDirect(_ id: UUID, deadline: Date) {
         guard applePending == id else { return }
         refresh()
-        if devices.first(where: { $0.deviceId == id })?.transports.contains(.direct) == true {
+        if devices.first(where: { $0.deviceId == id })?.lanService != nil {
             applePending = nil
             hotspotMessage = nil
         } else if Date() >= deadline {
             applePending = nil
-            hotspotMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+            hotspotMessage = String(localized: "The peer-to-peer Wi-Fi connection timed out. Keep Nexus open on both devices.")
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.waitForAppleDirect(id, deadline: deadline)
@@ -1258,6 +1325,26 @@ final class AppModel: ObservableObject {
 
     func trustDevice(_ id: UUID) {
         guard trusting == nil else { return }
+        let device = devices.first(where: { $0.deviceId == id })
+        let bleOnly = device?.trust == .unknown && device?.online == true &&
+            device?.transports.contains(.bluetooth) == true && device?.lanService == nil
+        if bleOnly, let client, let radio {
+            trusting = id
+            statusMessage = String(localized: "Waiting for the other device to allow this connection.")
+            radio.requestPair(id, core: client) { [weak self] ok, _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.trusting = nil
+                    if ok {
+                        self.statusMessage = nil
+                        self.refresh()
+                    } else {
+                        self.statusMessage = String(localized: "The device could not be confirmed.")
+                    }
+                }
+            }
+            return
+        }
         trusting = id
         statusMessage = String(localized: "Waiting for the other device to allow this connection.")
         let client = client
@@ -1437,11 +1524,14 @@ final class AppModel: ObservableObject {
         // about 35 ms on the main thread, so only a change is written.
         if let found {
             if active { hotspot?.poll(); appleDirect?.update(found) }
+            display.directPorts = Dictionary(uniqueKeysWithValues: found.compactMap { device in
+                appleDirect?.desktopPort(device.id).map { (device.id, $0) }
+            })
             let next = retainDevices(found.map(nearbyDevice))
             if !Self.sameDevices(devices, next) {
                 devices = next
                 display.setComputers(next.filter { device in
-                    device.trust == .trusted && device.online && !device.transports.contains(.direct)
+                    device.trust == .trusted && device.online
                         && [.macos, .windows, .linux].contains(device.platform)
                 }.map { (id: $0.deviceId, name: $0.deviceName, host: $0.lanService?.host ?? "") })
             }
@@ -1487,6 +1577,29 @@ final class AppModel: ObservableObject {
         requestFreshDeviceDetails()
         features.updateSoundTarget()
         features.checkSending()
+    }
+
+    /// Route and last measured latency for a device page, read off the UI thread.
+    func connectionInfo(_ id: UUID) async -> DeviceConnectionInfo? {
+        guard let client else { return nil }
+        let quality = await Task.detached { client.quality(id) }.value
+        return quality.map(Self.mapConnection)
+    }
+
+    /// Connects the session if needed and pings the device, off the UI thread.
+    func measureConnection(_ id: UUID) async -> DeviceConnectionInfo? {
+        guard let client else { return nil }
+        let quality = await Task.detached { try? client.measureQuality(id) }.value
+        return quality.map(Self.mapConnection)
+    }
+
+    private static func mapConnection(_ quality: NexusConnectionQuality) -> DeviceConnectionInfo {
+        DeviceConnectionInfo(
+            route: quality.route.rawValue,
+            direct: quality.direct,
+            rttMs: quality.rttMs,
+            resumes: quality.resumes
+        )
     }
 
     /// A file handed over from the system share sheet.

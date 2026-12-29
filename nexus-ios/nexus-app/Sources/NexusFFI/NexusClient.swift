@@ -6,6 +6,18 @@ public enum NexusTrust: String, Sendable, Equatable {
     case blocked
 }
 
+public struct NexusConnectionQuality: Equatable, Sendable {
+    public var route: NexusClient.DirectPlan
+    public var direct: Bool
+    public var lan: Bool
+    public var bluetooth: Bool
+    public var online: Bool
+    public var session: Bool
+    public var rttMs: Int32
+    public var resumes: Int32
+    public var resumeFailures: Int32
+}
+
 public struct NexusDevice: Identifiable, Equatable, Sendable {
     public var id: UUID
     public var name: String
@@ -518,10 +530,10 @@ public final class NexusClient: @unchecked Sendable {
     public func pairDirect(_ id: UUID, input: Data) throws -> (Data, UUID?) {
         var attempt = NexusUuid(bytes: id.uuid)
         var peer = NexusUuid()
-        var output = [UInt8](repeating: 0, count: 128)
+        var output = [UInt8](repeating: 0, count: 19)
         var count = 0
         try input.withUnsafeBytes {
-            try check(nexus_direct_pair_io(core, &attempt, $0.bindMemory(to: UInt8.self).baseAddress, input.count, &output, &count, &peer))
+            try check(nexus_direct_pair_io_limited(core, &attempt, $0.bindMemory(to: UInt8.self).baseAddress, input.count, &output, output.count, &count, &peer))
         }
         let done = UUID(uuid: peer.bytes)
         return (Data(output.prefix(count)), done == UUID(uuid: NexusUuid().bytes) ? nil : done)
@@ -535,9 +547,51 @@ public final class NexusClient: @unchecked Sendable {
         return UUID(uuid: peer.bytes)
     }
 
+    public enum DirectPlan: Int32, Sendable { case unavailable, lan, apple, host, join, joinWindows, connected }
+
+    public func directPlan(_ id: UUID) -> DirectPlan {
+        var peer = NexusUuid(bytes: id.uuid)
+        return DirectPlan(rawValue: nexus_direct_plan(core, &peer)) ?? .unavailable
+    }
+
+    public func pollDirect(_ id: UUID, busy: Bool) -> Bool {
+        var peer = NexusUuid(bytes: id.uuid)
+        return nexus_direct_poll(core, &peer, busy ? 1 : 0) == 1
+    }
+
     public func directActive(_ id: UUID) -> Bool {
         var peer = NexusUuid(bytes: id.uuid)
         return nexus_direct_active(core, &peer) == 1
+    }
+
+    /// Route, open connections and measured round-trip for one device. Never blocks.
+    public func quality(_ id: UUID) -> NexusConnectionQuality? {
+        var peer = NexusUuid(bytes: id.uuid)
+        var raw = NexusQuality()
+        guard (try? check(nexus_quality(core, &peer, &raw))) != nil else { return nil }
+        return Self.connectionQuality(raw)
+    }
+
+    /// Connects the session if needed and sends a ping. Blocks; call off the UI thread.
+    public func measureQuality(_ id: UUID) throws -> NexusConnectionQuality {
+        var peer = NexusUuid(bytes: id.uuid)
+        var raw = NexusQuality()
+        try check(nexus_quality_measure(core, &peer, &raw))
+        return Self.connectionQuality(raw)
+    }
+
+    private static func connectionQuality(_ raw: NexusQuality) -> NexusConnectionQuality {
+        NexusConnectionQuality(
+            route: DirectPlan(rawValue: raw.route) ?? .unavailable,
+            direct: raw.direct != 0,
+            lan: raw.lan != 0,
+            bluetooth: raw.bluetooth != 0,
+            online: raw.online != 0,
+            session: raw.session != 0,
+            rttMs: raw.rtt_ms,
+            resumes: raw.resumes,
+            resumeFailures: raw.resume_failures
+        )
     }
 
     public func closeDirect(_ id: UUID) {

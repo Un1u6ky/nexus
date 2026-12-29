@@ -362,6 +362,7 @@ struct RootView: View {
                 model.displayWindow = windowID
                 model.display.use(peer, virtual: virtual)
             })
+            DirectDisplaySection(model: model, window: windowID, virtual: virtual)
         }
         .listStyle(.insetGrouped)
     }
@@ -532,7 +533,9 @@ struct RootView: View {
             stopSound: model.stopRemoteFind,
             landscape: landscape,
             actions: deviceActions,
-            permissions: devicePermissions
+            permissions: devicePermissions,
+            loadConnection: { id in await model.connectionInfo(id) },
+            measureConnection: { id in await model.measureConnection(id) }
         )
     }
 
@@ -636,7 +639,7 @@ struct RootView: View {
         let id = record.deviceId
         return Group {
             Toggle("Shared clipboard", isOn: permission(.clipboard, for: id))
-            if isPad && (record.platform == .ios || record.platform == .android) {
+            if isPad && record.platform == .android {
                 Toggle("Notifications from this device", isOn: permission(.notifications, for: id))
             }
             if isPad || (record.platform != .ios && record.platform != .android) {
@@ -846,9 +849,90 @@ struct RootView: View {
                     model.displayWindow = windowID
                     model.display.use(peer)
                 })
+                DirectDisplaySection(model: model, window: windowID, virtual: true, device: peer)
             }
         }
         .listStyle(.insetGrouped)
+    }
+}
+
+/// Keep the user's request in the window and screen mode that initiated it.
+/// Switching tabs or cancelling the wait must never open a viewer later.
+private struct DirectDisplaySection: View {
+    @ObservedObject var model: AppModel
+    let window: UUID
+    let virtual: Bool
+    var device: UUID?
+    @State private var pending: UUID?
+    @State private var message: String?
+
+    var body: some View {
+        let nearby = model.devices.filter {
+            $0.online && $0.trust == .trusted && $0.transports.contains(.bluetooth) &&
+                $0.lanService == nil && [.macos, .windows, .linux].contains($0.platform) &&
+                (device == nil || device == $0.deviceId)
+        }
+        if !nearby.isEmpty || pending != nil || message != nil {
+            Section("Nexus Direct") {
+                if let pending {
+                    HStack {
+                        ProgressView()
+                        Text("Waiting for the computer to share its screen…")
+                        Spacer()
+                        Button("Cancel") { self.pending = nil }
+                            .buttonStyle(.borderless)
+                    }
+                    .task(id: pending) { await wait(for: pending) }
+                    .onDisappear { if self.pending == pending { self.pending = nil } }
+                } else {
+                    ForEach(nearby, id: \.deviceId) { computer in
+                        Button {
+                            model.preferWindow(window)
+                            message = nil
+                            pending = computer.deviceId
+                            model.toggleDirect(computer.deviceId)
+                        } label: {
+                            Label("Connect to \(computer.deviceName)", systemImage: "wifi")
+                        }
+                        .disabled(model.hotspotPeer != nil || model.applePending != nil)
+                    }
+                    if let message { Text(verbatim: message).foregroundStyle(.secondary) }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func wait(for id: UUID) async {
+        let deadline = ContinuousClock.now + .seconds(140)
+        var probeDeadline: ContinuousClock.Instant?
+        while !Task.isCancelled && pending == id && .now < deadline {
+            guard model.display.showing == nil,
+                  model.trusted.contains(where: { $0.deviceId == id && $0.state == .trusted }) else {
+                pending = nil
+                return
+            }
+            if let computer = model.devices.first(where: { $0.deviceId == id && $0.online && $0.trust == .trusted }),
+               computer.lanService != nil {
+                if probeDeadline == nil { probeDeadline = .now + .seconds(12) }
+                let candidates = virtual ? model.display.peers : model.display.desktopPeers
+                if let peer = candidates.first(where: { $0.id == id && $0.virtual == virtual }),
+                   UIApplication.shared.applicationState == .active {
+                    pending = nil
+                    model.displayWindow = window
+                    model.display.use(peer, virtual: virtual)
+                    return
+                }
+                if let probeDeadline, .now >= probeDeadline { break }
+            } else if model.hotspotPeer != id && model.applePending != id {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        guard !Task.isCancelled && pending == id else { return }
+        pending = nil
+        message = probeDeadline != nil ? String(localized: "Connected. Start screen sharing or Add Display on the computer.")
+            : model.hotspotMessage
     }
 }
 
@@ -1029,6 +1113,8 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
     var landscape = false
     var actions: (TrustedDeviceRecord) -> Actions
     var permissions: (TrustedDeviceRecord) -> Permissions
+    var loadConnection: (UUID) async -> DeviceConnectionInfo? = { _ in nil }
+    var measureConnection: (UUID) async -> DeviceConnectionInfo? = { _ in nil }
 
     @State private var selectedInlineDevice: UUID?
     private var selectedRecord: TrustedDeviceRecord? {
@@ -1228,6 +1314,8 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
             block: { blockTrusted(id) },
             actions: { actions(record) },
             permissions: { permissions(record) },
+            loadConnection: { await loadConnection(id) },
+            measureConnection: { await measureConnection(id) },
             embedded: embedded
         )
     }
@@ -1314,7 +1402,7 @@ private struct AddDevicePage: View {
                                 EmptyView()
                             }
                             HStack(spacing: 8) {
-                                if device.canSendFiles {
+                                if device.canConfirm {
                                     Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
                                         trust(device.deviceId)
                                     }
@@ -1984,7 +2072,7 @@ private struct DirectNetworkSheet: View {
                     if network.previouslyJoined {
                         Text("Choose this network in Control Center or Settings → Wi-Fi. Copy the password only if asked, then return to Nexus.")
                     } else {
-                        Text("Open Settings → Wi-Fi, choose this network, paste the password and return to Nexus. If the network is saved, it may connect automatically.")
+                        Text("Copy the password. Open Control Center, press and hold Wi-Fi and choose this network. If asked, paste the password in Settings and return to Nexus.")
                     }
                 }
                 Section {
@@ -1994,7 +2082,13 @@ private struct DirectNetworkSheet: View {
                         Spacer()
                         Text(network.deadline, style: .timer).monospacedDigit()
                     }
+                    if network.checkNetwork {
+                        Button("I joined the Nexus network") { model.confirmDirectNetwork(network.id) }
+                    }
                 } footer: {
+                    if network.checkNetwork {
+                        Text("Both networks may use the same IP address. Confirm after you select the Nexus network.")
+                    }
                     Text("This network may have no internet access. Stay connected until the transfer finishes.")
                 }
             }

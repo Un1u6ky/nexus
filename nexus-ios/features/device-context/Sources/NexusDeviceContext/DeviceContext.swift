@@ -10,6 +10,34 @@ struct DeviceDetails: Equatable {
     var updated: Date
 }
 
+/// Route and last measured latency for a device's page, mapped from the core's quality snapshot.
+public struct DeviceConnectionInfo: Equatable, Sendable {
+    public var route: Int32
+    public var direct: Bool
+    public var rttMs: Int32
+    public var resumes: Int32
+
+    public init(route: Int32, direct: Bool, rttMs: Int32, resumes: Int32) {
+        self.route = route
+        self.direct = direct
+        self.rttMs = rttMs
+        self.resumes = resumes
+    }
+
+    public var summary: String {
+        let link: String
+        if route == 1 {
+            link = String(localized: "LAN")
+        } else if direct || route == 6 {
+            link = String(localized: "Nexus Direct")
+        } else {
+            link = String(localized: "Not connected")
+        }
+        guard rttMs >= 0 else { return link }
+        return "\(link) · \(String(localized: "\(Int(rttMs)) ms"))"
+    }
+}
+
 enum DeviceDetailStore {
     private struct Record: Codable {
         var id: UUID
@@ -253,10 +281,15 @@ struct DeviceDetailPage<Mark: View, Actions: View, Permissions: View>: View {
     var block: () -> Void
     @ViewBuilder var actions: () -> Actions
     @ViewBuilder var permissions: () -> Permissions
+    var loadConnection: () async -> DeviceConnectionInfo? = { nil }
+    var measureConnection: () async -> DeviceConnectionInfo? = { nil }
     var embedded = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingBlock = false
+    @State private var shownConnection: DeviceConnectionInfo?
+    @State private var checkingConnection = false
+    @State private var connectionError = false
 
     var body: some View {
         Group {
@@ -330,6 +363,44 @@ struct DeviceDetailPage<Mark: View, Actions: View, Permissions: View>: View {
 
             actions()
 
+            Section {
+                HStack(spacing: 12) {
+                    Text(shownConnection?.summary ?? String(localized: "Not connected"))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if checkingConnection {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button("Check connection") {
+                        guard !checkingConnection else { return }
+                        checkingConnection = true
+                        connectionError = false
+                        Task {
+                            let result = await measureConnection()
+                            checkingConnection = false
+                            if let result {
+                                shownConnection = result
+                            } else {
+                                connectionError = true
+                            }
+                        }
+                    }
+                    .disabled(!online || checkingConnection)
+                }
+                if let shownConnection, shownConnection.resumes > 0 {
+                    Text("Resumed transfers: \(Int(shownConnection.resumes))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                if connectionError {
+                    Text("Could not measure the connection.")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text("Connection")
+            }
+
             Section("Permissions") {
                 permissions()
             }
@@ -366,6 +437,14 @@ struct DeviceDetailPage<Mark: View, Actions: View, Permissions: View>: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
+        .task {
+            while !Task.isCancelled {
+                if let next = await loadConnection() {
+                    shownConnection = next
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 
     private func modelLine(_ details: DeviceDetails) -> String {

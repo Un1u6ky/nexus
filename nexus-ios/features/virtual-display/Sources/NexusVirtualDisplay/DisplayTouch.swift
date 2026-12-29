@@ -2,6 +2,14 @@ import Foundation
 
 /// The numbers behind the iPhone as a display. No system calls, so the tests can check them.
 enum DisplayPlan {
+    /// A probe reply can outlive a route change. A loopback relay belongs to
+    /// one computer and port, even when several Macs share the same address.
+    static func current(host: String, port: UInt16, addresses: String, directPort: UInt16?) -> Bool {
+        guard addresses.split(separator: ",").contains(where: { $0.trimmingCharacters(in: .whitespaces) == host })
+        else { return false }
+        return host == "127.0.0.1" ? port == directPort : port == 47623
+    }
+
     /// The phone's screen in pixels, turned landscape and fitted to what the hosts accept: at most 3840×2160,
     /// at least 640×480, even numbers. `width` and `height` are the screen as it stands, in either orientation.
     static func size(width: Int, height: Int) -> (width: Int, height: Int) {

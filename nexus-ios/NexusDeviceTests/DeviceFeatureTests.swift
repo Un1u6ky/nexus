@@ -1,4 +1,5 @@
 import class Nexus.AppleDirect
+@testable import class Nexus.BluetoothNearby
 import class Nexus.HotspotDirect
 @testable import class Nexus.LocalAlerts
 import struct Nexus.NexusDevice
@@ -9,6 +10,33 @@ import UniformTypeIdentifiers
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
+    func testCompactAndroidAdvertisementRequestsInfo() throws {
+        // Manufacturer ID, version, Android, rotating UUID, port, zero IPv4 addresses.
+        var response = Data([0x58, 0x4e, 2, 5])
+        response.append(contentsOf: 0...15)
+        response.append(contentsOf: [0xba, 0x06, 0])
+        let compact = try XCTUnwrap(BluetoothNearby.parse(response, fallbackName: nil))
+        XCTAssertEqual(compact.platform, "android")
+        XCTAssertEqual(compact.listenPort, 47622)
+        XCTAssertTrue(compact.hosts.isEmpty)
+
+        let radio = BluetoothNearby()
+        let peripheral = UUID()
+        var reads = 0
+        var hosts: [String] = []
+        radio.onNearby = { hosts.append($0.hosts) }
+        radio.handleAdvertisement(compact, from: peripheral) { reads += 1 }
+        XCTAssertEqual(reads, 1)
+        XCTAssertTrue(hosts.isEmpty)
+
+        var full = compact
+        full.hosts = "192.168.1.20"
+        radio.handleAdvertisement(full, from: peripheral) { reads += 1 }
+        radio.handleAdvertisement(compact, from: peripheral) { reads += 1 }
+        XCTAssertEqual(hosts, [full.hosts])
+        XCTAssertEqual(reads, 1, "A fresh sighting needs no further read")
+    }
+
     @MainActor
     func testEmptyFilterDoesNotSuppressAndroidOnRequest() throws {
         let suite = UUID().uuidString
@@ -25,6 +53,15 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertEqual(quiet.current, false)
         quiet.receive(try XCTUnwrap(FeatureWire.encode(QuietState(on: true, since: 10))), from: UUID())
         XCTAssertEqual(launches.count, 1)
+    }
+
+    func testDisplayRejectsStaleDirectEndpoints() {
+        let loop = "127.0.0.1"
+        XCTAssertTrue(DisplayPlan.current(host: loop, port: 52001, addresses: loop, directPort: 52001))
+        XCTAssertFalse(DisplayPlan.current(host: loop, port: 52001, addresses: loop, directPort: 52002))
+        XCTAssertFalse(DisplayPlan.current(host: loop, port: 52001, addresses: loop, directPort: nil))
+        XCTAssertFalse(DisplayPlan.current(host: "10.0.0.1", port: 47623, addresses: loop, directPort: 52001))
+        XCTAssertTrue(DisplayPlan.current(host: "10.0.0.1", port: 47623, addresses: "10.1.1.4, 10.0.0.1", directPort: nil))
     }
 
     @MainActor
@@ -285,6 +322,12 @@ final class DeviceFeatureTests: XCTestCase {
     func testDirectWaitsForAddressOnGroupSubnet() {
         let host: [UInt8] = [192, 168, 49, 1]
         XCTAssertTrue(HotspotDirect.sameSubnet([192, 168, 49, 8], [255, 255, 255, 0], host))
+        let old: [UInt8] = [192, 168, 49, 8]
+        XCTAssertFalse(HotspotDirect.readyToOpen(original: old, matching: old, confirmed: false))
+        XCTAssertFalse(HotspotDirect.readyToOpen(original: old, matching: nil, confirmed: true))
+        XCTAssertTrue(HotspotDirect.readyToOpen(original: old, matching: old, confirmed: true))
+        XCTAssertTrue(HotspotDirect.readyToOpen(original: old, matching: [192, 168, 49, 9], confirmed: false))
+        XCTAssertTrue(HotspotDirect.readyToOpen(original: nil, matching: old, confirmed: false))
         XCTAssertFalse(HotspotDirect.sameSubnet([192, 168, 1, 8], [255, 255, 255, 0], host))
         XCTAssertFalse(HotspotDirect.sameSubnet(host, [255, 255, 255, 0], host))
         XCTAssertFalse(HotspotDirect.sameSubnet([], [], host))

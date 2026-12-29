@@ -27,30 +27,117 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     weak var direct: DirectClient?
     private var wake: (peripheral: CBPeripheral, service: CBUUID, request: DirectRequest, token: UUID, done: (Bool) -> Void)?
+    private var directWait: (request: DirectRequest, windows: Bool, done: (Bool) -> Void, token: UUID, deadline: Date)?
+    private var wakeServiceRetries = 0
+    private var pairer: DirectPairingCentral?
+
+    /// First-contact pairing with an unconfirmed device nearby over BLE.
+    func requestPair(_ id: UUID, core: NexusClient, done: @escaping (Bool, UUID?) -> Void) {
+        queue.async { [weak self] in
+            guard let self, let central = self.central, central.state == .poweredOn,
+                  let peripheral = self.peripheralOf[id], self.pairer == nil, self.wake == nil else {
+                DispatchQueue.main.async { done(false, nil) }
+                return
+            }
+            self.reading[peripheral.identifier] = nil
+            self.infoReads[peripheral.identifier] = nil
+            let helper = DirectPairingCentral(core: core, central: central, peripheral: peripheral,
+                                              expected: id, queue: self.queue) { [weak self] ok, peer in
+                guard let self else { DispatchQueue.main.async { done(ok, peer) }; return }
+                self.pairer = nil
+                self.seen[peripheral.identifier] = nil
+                self.reading[peripheral.identifier] = nil
+                self.infoReads[peripheral.identifier] = nil
+                peripheral.delegate = self
+                DispatchQueue.main.async { done(ok, peer) }
+            }
+            self.pairer = helper
+            helper.start()
+        }
+    }
 
     func requestDirect(_ request: DirectRequest, windows: Bool, done: @escaping (Bool) -> Void) {
         queue.async { [weak self] in
-            guard let self, let central = self.central, central.state == .poweredOn,
-                  let peripheral = self.peripheralOf[request.peer], self.wake == nil else {
+            guard let self, let central = self.central, central.state == .poweredOn, self.wake == nil else {
                 DispatchQueue.main.async { done(false) }
                 return
             }
+            if let old = self.directWait {
+                self.directWait = nil
+                DispatchQueue.main.async { old.done(false) }
+            }
+            if let peripheral = self.peripheralOf[request.peer] {
+                self.beginWake(request, windows: windows, peripheral: peripheral, central: central, done: done)
+                return
+            }
+            // A computer that has not yet answered its Info read has no
+            // peripheral object. Wait for the read instead of failing at once.
             let token = UUID()
-            let service = windows ? Self.service : DirectClient.service
-            self.wake = (peripheral, service, request, token, done)
-            self.reading[peripheral.identifier] = nil
-            peripheral.delegate = self
-            if peripheral.state == .connected { peripheral.discoverServices([service]) }
-            else { central.connect(peripheral) }
-            queue.asyncAfter(deadline: .now() + 35) { [weak self] in
-                if self?.wake?.token == token { self?.finishWake(false) }
+            self.directWait = (request, windows, done, token, Date().addingTimeInterval(25))
+            central.stopScan()
+            self.scan(central)
+            self.waitForDirect(token)
+        }
+    }
+
+    private func waitForDirect(_ token: UUID) {
+        guard let pending = directWait, pending.token == token else { return }
+        if let peripheral = peripheralOf[pending.request.peer], wake == nil {
+            directWait = nil
+            if let central { beginWake(pending.request, windows: pending.windows, peripheral: peripheral, central: central, done: pending.done) }
+            return
+        }
+        if Date() >= pending.deadline {
+            directWait = nil
+            DispatchQueue.main.async { pending.done(false) }
+            return
+        }
+        queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.waitForDirect(token) }
+    }
+
+    private func beginWake(_ request: DirectRequest, windows: Bool, peripheral: CBPeripheral, central: CBCentralManager, done: @escaping (Bool) -> Void) {
+        let token = UUID()
+        let service = windows ? Self.service : DirectClient.service
+        wake = (peripheral, service, request, token, done)
+        wakeServiceRetries = 0
+        reading[peripheral.identifier] = nil
+        peripheral.delegate = self
+        if peripheral.state == .connected {
+            peripheral.discoverServices([service])
+            watchWakeDiscovery(peripheral, token: token)
+        } else { central.connect(peripheral) }
+        queue.asyncAfter(deadline: .now() + 35) { [weak self] in
+            if self?.wake?.token == token { self?.finishWake(false) }
+        }
+    }
+
+    private func watchWakeDiscovery(_ peripheral: CBPeripheral, token: UUID) {
+        queue.asyncAfter(deadline: .now() + 2.5) { [weak self, weak peripheral] in
+            guard let self, let peripheral, let wake = self.wake, wake.token == token,
+                  wake.peripheral === peripheral else { return }
+            if Self.services(of: peripheral).contains(where: { $0.uuid == wake.service }) { return }
+            if !self.retryWake(peripheral) { self.finishWake(false) }
+        }
+    }
+
+    private func retryWake(_ peripheral: CBPeripheral) -> Bool {
+        guard let wake, wake.peripheral === peripheral, wakeServiceRetries < 14 else { return false }
+        wakeServiceRetries += 1
+        queue.asyncAfter(deadline: .now() + 0.35) { [weak self, weak peripheral] in
+            guard let self, let peripheral, self.wake?.peripheral === peripheral else { return }
+            self.central?.cancelPeripheralConnection(peripheral)
+            self.queue.asyncAfter(deadline: .now() + 0.35) { [weak self, weak peripheral] in
+                guard let self, let peripheral, self.wake?.peripheral === peripheral else { return }
+                self.central?.connect(peripheral)
             }
         }
+        return true
     }
 
     private func finishWake(_ ok: Bool) {
         guard let wake else { return }
         self.wake = nil
+        wakeServiceRetries = 0
         wake.request.cancel()
         central?.cancelPeripheralConnection(wake.peripheral)
         DispatchQueue.main.async { wake.done(ok) }
@@ -237,7 +324,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private func readLinked(_ central: CBCentralManager) {
         notNexus = notNexus.filter { Date().timeIntervalSince($0.value) < 300 }
         for peripheral in central.retrieveConnectedPeripherals(withServices: [Self.service, Self.gap]) {
-            guard seen[peripheral.identifier] == nil, notNexus[peripheral.identifier] == nil, !readFailedRecently(peripheral) else { continue }
+            guard seen[peripheral.identifier] == nil, notNexus[peripheral.identifier] == nil, !readFailedRecently(peripheral.identifier) else { continue }
             if let known = nexusOf[peripheral.identifier], pending[known] == nil, !infoDue(known) {
                 continue
             }
@@ -263,24 +350,20 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard pairer?.peripheral !== peripheral, wake?.peripheral !== peripheral else { return }
         let fallback = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name
         if let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data, Self.nexusManufacturer(data), let sighting = resolvedSighting(from: data, fallbackName: fallback) {
-            remember(peripheral, nexus: sighting.id)
-            if sighting.hosts.isEmpty {
-                if infoDue(sighting.id), seen[peripheral.identifier] == nil {
-                    read(peripheral, central)
-                }
-            } else {
-                infoAt[sighting.id] = Date()
-                onNearby?(sighting)
+            if sighting.hosts.isEmpty && sighting.platform == "android" {
             }
-            if pending[sighting.id] != nil {
+            remember(peripheral, nexus: sighting.id)
+            handleAdvertisement(sighting, from: peripheral.identifier) { read(peripheral, central) }
+            if pending[sighting.id] != nil, reading[peripheral.identifier] == nil {
                 peripheral.delegate = self
                 central.connect(peripheral)
             }
             return
         }
-        guard seen[peripheral.identifier] == nil, !readFailedRecently(peripheral) else { return }
+        guard seen[peripheral.identifier] == nil, !readFailedRecently(peripheral.identifier) else { return }
         // A Mac, a Windows PC, or a Linux PC advertises only the service. It is read every 20 seconds, not on
         // every advertisement: with duplicates on, a link to it was open nearly all the time.
         if let known = nexusOf[peripheral.identifier], pending[known] == nil, !infoDue(known) {
@@ -289,10 +372,25 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         read(peripheral, central)
     }
 
+    func handleAdvertisement(_ sighting: NearbyAdvertisement, from identifier: UUID, readInfo: () -> Void) {
+        if sighting.hosts.isEmpty {
+            // `remember` puts even the first compact Android advertisement in `seen`.
+            // Only `reading` tells us whether we already requested the full info.
+            if reading[identifier] == nil, !readFailedRecently(identifier), infoDue(sighting.id) {
+                readInfo()
+            }
+        } else {
+            infoAt[sighting.id] = Date()
+            onNearby?(sighting)
+        }
+    }
+
     /// Connects to read the device's info. A connect never times out, and a link that dropped or hung kept the
     /// device in `seen`: it was never read again (a Linux PC lost BLE on the iPhone). After `readLinkSeconds`
     /// the read is given up.
     private func read(_ peripheral: CBPeripheral, _ central: CBCentralManager) {
+        guard reading[peripheral.identifier] == nil, !writingQuiet.contains(peripheral.identifier),
+              pairer?.peripheral !== peripheral, wake?.peripheral !== peripheral else { return }
         seen[peripheral.identifier] = peripheral
         peripheral.delegate = self
         let attempt = UUID()
@@ -314,6 +412,10 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     /// The link dropped: the device can be read again.
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        if let pairer, pairer.peripheral === peripheral {
+            pairer.connectionLost()
+            return
+        }
         writingQuiet.remove(peripheral.identifier)
         reading[peripheral.identifier] = nil
         infoReads[peripheral.identifier] = nil
@@ -321,10 +423,27 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        peripheral.discoverServices([wake.flatMap { $0.peripheral === peripheral ? $0.service : nil } ?? Self.service])
+        if let pairer, pairer.peripheral === peripheral {
+            pairer.connected()
+            return
+        }
+        if let wake, wake.peripheral === peripheral {
+            peripheral.discoverServices([wake.service])
+            watchWakeDiscovery(peripheral, token: wake.token)
+            return
+        }
+        peripheral.discoverServices([Self.service])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if let wake, wake.peripheral === peripheral {
+            if !retryWake(peripheral) { finishWake(false) }
+            return
+        }
+        if let pairer, pairer.peripheral === peripheral {
+            pairer.connectionLost()
+            return
+        }
         reading[peripheral.identifier] = nil
         if let nexus = nexusOf[peripheral.identifier] {
             infoFailed[nexus] = Date()
@@ -334,7 +453,10 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         if let wake, wake.peripheral === peripheral {
-            guard let service = Self.services(of: peripheral).first(where: { $0.uuid == wake.service }) else { finishWake(false); return }
+            guard let service = Self.services(of: peripheral).first(where: { $0.uuid == wake.service }) else {
+                if !retryWake(peripheral) { finishWake(false) }
+                return
+            }
             peripheral.discoverCharacteristics([DirectClient.exchange], for: service)
             return
         }
@@ -572,8 +694,8 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         return list.compactMap { $0 as? CBService }
     }
 
-    private func readFailedRecently(_ peripheral: CBPeripheral) -> Bool {
-        guard let failed = readFailedAt[peripheral.identifier] else { return false }
+    private func readFailedRecently(_ identifier: UUID) -> Bool {
+        guard let failed = readFailedAt[identifier] else { return false }
         return Date().timeIntervalSince(failed) < Self.readFailedSeconds
     }
 

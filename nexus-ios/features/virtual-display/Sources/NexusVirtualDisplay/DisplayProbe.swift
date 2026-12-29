@@ -45,9 +45,14 @@ final class DisplayProbe {
     private var running = false
 
     /// Sends one probe to every address of every target. The socket opens on the first call.
-    func send(_ targets: [(id: UUID, host: String)], localID: UUID) {
+    func send(_ targets: [(id: UUID, host: String)], localID: UUID, directPorts: [UUID: UInt16]) {
+        let targets = targets.compactMap { target -> (id: UUID, host: String, port: UInt16)? in
+            if target.host != "127.0.0.1" { return (target.id, target.host, DesktopProbeMessage.port) }
+            guard let port = directPorts[target.id] else { return nil }
+            return (target.id, target.host, port)
+        }
         lock.lock()
-        expected = Dictionary(targets.map { ($0.host, $0.id) }, uniquingKeysWith: { first, _ in first })
+        expected = Dictionary(targets.map { ("\($0.host):\($0.port)", $0.id) }, uniquingKeysWith: { first, _ in first })
         let wanted = Set(targets.map(\.id))
         seen = seen.filter { wanted.contains($0.key) && Date().timeIntervalSince($0.value.at) < Self.lifetime }
         lock.unlock()
@@ -55,7 +60,7 @@ final class DisplayProbe {
         guard !targets.isEmpty, let socket = open() else { return }
         let packet = DesktopPacket(kind: .probe, payload: DesktopProbeMessage.request(id: localID))
         for target in targets {
-            if let address = DesktopSocket.address(host: target.host, port: DesktopProbeMessage.port) {
+            if let address = DesktopSocket.address(host: target.host, port: target.port) {
                 socket.send(packet, to: address)
             }
         }
@@ -102,12 +107,13 @@ final class DisplayProbe {
         let host = DesktopSocket.host(address)
         lock.lock()
         // Only the computer that was asked at this address may answer for it.
-        guard expected[host] == id else {
+        let port = UInt16(bigEndian: address.sin_port)
+        guard expected["\(host):\(port)"] == id else {
             lock.unlock()
             return
         }
         if answer.mode == "display" || answer.mode.isEmpty {
-            seen[id] = (DisplayPeer(id: id, name: "", host: host, port: DesktopProbeMessage.port, virtual: answer.mode == "display"), Date())
+            seen[id] = (DisplayPeer(id: id, name: "", host: host, port: port, virtual: answer.mode == "display"), Date())
         } else {
             seen[id] = nil
         }

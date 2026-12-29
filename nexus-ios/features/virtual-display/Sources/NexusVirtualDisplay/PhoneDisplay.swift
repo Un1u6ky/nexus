@@ -24,6 +24,9 @@ final class PhoneDisplay: ObservableObject {
         didSet { probe.resolve = resolve }
     }
     var onShowingChanged: (() -> Void)?
+    var directPorts: [UUID: UInt16] = [:] {
+        didSet { if oldValue != directPorts { routesChanged() } }
+    }
 
     private(set) var viewer: DesktopViewer?
     private var computers: [(id: UUID, name: String, host: String)] = []
@@ -42,7 +45,12 @@ final class PhoneDisplay: ObservableObject {
     /// The trusted computers that are online, with the addresses the file session knows.
     func setComputers(_ list: [(id: UUID, name: String, host: String)]) {
         computers = list
+        routesChanged()
+    }
+
+    private func routesChanged() {
         publish()
+        if looking > 0 && showing == nil { sendProbe() }
     }
 
     /// The page with the list is on screen: ask the computers every 3 seconds.
@@ -130,12 +138,14 @@ final class PhoneDisplay: ObservableObject {
 
     private func sendProbe() {
         let targets = DisplayPlan.targets(computers.map { (id: $0.id, host: $0.host) })
-        probe.send(targets, localID: presence?() ?? UUID())
+        probe.send(targets, localID: presence?() ?? UUID(), directPorts: directPorts)
     }
 
     private func publish() {
         let next = computers.compactMap { computer -> DisplayPeer? in
             guard var peer = found.first(where: { $0.id == computer.id }) else { return nil }
+            guard DisplayPlan.current(host: peer.host, port: peer.port, addresses: computer.host,
+                                      directPort: directPorts[peer.id]) else { return nil }
             peer.name = computer.name
             return peer
         }

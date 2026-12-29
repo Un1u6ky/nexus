@@ -6,6 +6,7 @@ struct DirectNetworkPrompt: Identifiable {
     let id: UUID
     let name: String
     let previouslyJoined: Bool
+    let checkNetwork: Bool
     let deadline: Date
 }
 
@@ -18,11 +19,11 @@ public final class HotspotDirect {
     private var connected: UUID?
     private var attempt: UUID?
     private var network: String?
+    private var originalNetwork: (address: [UInt8], mask: [UInt8])?
     private var settings: (prompt: DirectNetworkPrompt, password: String, host: [UInt8])?
     var awaitingSettings: Bool { settings != nil }
     var showNetwork: (DirectNetworkPrompt?) -> Void = { _ in }
     private var generation = UUID()
-    private var idle = Date()
     var busy: () -> Bool = { true }
     var changed: (UUID?, String?) -> Void = { _, _ in }
 
@@ -43,8 +44,13 @@ public final class HotspotDirect {
             self?.join(key, credentials, host)
         }
         radio.failed = { [weak self] in
-            guard let self, self.target != nil, self.network == nil else { return }
+            guard let self else { return }
+            guard self.target != nil, self.network == nil else { return }
             self.fail()
+        }
+        radio.canPair = { [weak self] in
+            guard let self else { return false }
+            return self.target == nil && self.network == nil
         }
     }
 
@@ -62,6 +68,7 @@ public final class HotspotDirect {
     }
 
     private func wait(for id: UUID) {
+        if target == nil { originalNetwork = Self.wifiNetwork() }
         target = id
         radio.requested = id
         changed(id, nil)
@@ -87,10 +94,11 @@ public final class HotspotDirect {
         if !Self.enabled {
             let known = UserDefaults.standard.bool(forKey: Self.joinedKey(target))
             let prompt = DirectNetworkPrompt(id: token, name: credentials.ssid, previouslyJoined: known,
+                                             checkNetwork: originalNetwork.map { Self.sameSubnet($0.address, $0.mask, host) } ?? false,
                                              deadline: Date().addingTimeInterval(75))
             settings = (prompt, credentials.password, host)
             // Leave time for system Auto-Join on a previously verified pair.
-            if known {
+            if known && !prompt.checkNetwork {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                     guard let self, self.settings?.prompt.id == token else { return }
                     self.poll()
@@ -101,7 +109,7 @@ public final class HotspotDirect {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 75) { [weak self] in
                 guard let self, self.settings?.prompt.id == token else { return }
-                self.fail()
+                self.fail(String(localized: "Timed out waiting for Wi-Fi. Select the Nexus network and return to the app."))
             }
             poll()
             return
@@ -116,7 +124,7 @@ public final class HotspotDirect {
                 }
                 if let error = error as NSError?, error.code != NEHotspotConfigurationError.alreadyAssociated.rawValue {
                     if error.code == NEHotspotConfigurationError.userDenied.rawValue { self.stop() }
-                    else { self.fail() }
+                    else { self.fail(String(localized: "Could not join the temporary Wi-Fi network.")) }
                     return
                 }
                 self.open(key, host, token, deadline: Date().addingTimeInterval(12))
@@ -126,8 +134,8 @@ public final class HotspotDirect {
 
     private func open(_ key: UUID, _ host: [UInt8], _ token: UUID, deadline: Date) {
         guard generation == token else { return }
-        guard let local = Self.wifiAddress(host) else {
-            guard Date() < deadline else { fail(); return }
+        guard let local = Self.wifiNetwork(host)?.address else {
+            guard Date() < deadline else { fail(String(localized: "The temporary network did not assign an IP address.")); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 self?.open(key, host, token, deadline: deadline)
             }
@@ -140,11 +148,13 @@ public final class HotspotDirect {
                     if let peer { core.closeDirect(peer) }
                     return
                 }
-                guard let peer, peer == self.target else { self.fail(); return }
+                guard let peer, peer == self.target else {
+                    self.fail(String(localized: "Wi-Fi connected, but the secure session could not be established."))
+                    return
+                }
                 self.attempt = nil
                 if !Self.enabled { UserDefaults.standard.set(true, forKey: Self.joinedKey(peer)) }
                 self.connected = peer
-                self.idle = Date()
                 self.changed(peer, nil)
             }
         }
@@ -163,7 +173,7 @@ public final class HotspotDirect {
             local.indices.allSatisfy { (local[$0] & mask[$0]) == (host[$0] & mask[$0]) }
     }
 
-    private static func wifiAddress(_ host: [UInt8]) -> [UInt8]? {
+    private static func wifiNetwork(_ host: [UInt8]? = nil) -> (address: [UInt8], mask: [UInt8])? {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let list else { return nil }
         defer { freeifaddrs(list) }
@@ -178,7 +188,8 @@ public final class HotspotDirect {
             guard String(cString: item.ifa_name) == "en0", let ip = item.ifa_addr, ip.pointee.sa_family == AF_INET,
                   let mask = item.ifa_netmask else { continue }
             let local = bytes(ip)
-            if sameSubnet(local, bytes(mask), host) { return local }
+            if let host, !sameSubnet(local, bytes(mask), host) { continue }
+            return (local, bytes(mask))
         }
         return nil
     }
@@ -190,23 +201,37 @@ public final class HotspotDirect {
         return true
     }
 
-    func poll() {
+    // Unrelated hotspots often use the same subnet. In a free build there is
+    // no SSID entitlement. Preserve the one-shot grant until the address changes
+    // or the user confirms a switch that happened to keep the same address.
+    public static func readyToOpen(original: [UInt8]?, matching: [UInt8]?, confirmed: Bool) -> Bool {
+        guard let matching else { return false }
+        return matching != original || confirmed
+    }
+
+    func poll(confirmedNetwork: UUID? = nil) {
         if let settings, let attempt {
-            guard settings.prompt.deadline > Date() else { fail(); return }
-            guard !busy(), Self.wifiAddress(settings.host) != nil else { return }
+            guard settings.prompt.deadline > Date() else {
+                fail(String(localized: "Timed out waiting for Wi-Fi. Select the Nexus network and return to the app."))
+                return
+            }
+            guard !busy(), Self.readyToOpen(original: originalNetwork?.address, matching: Self.wifiNetwork(settings.host)?.address,
+                                            confirmed: confirmedNetwork == settings.prompt.id) else { return }
             self.settings = nil
             showNetwork(nil)
             open(attempt, settings.host, generation, deadline: settings.prompt.deadline)
             return
         }
         guard let connected else { return }
-        if busy() { idle = Date() }
-        if !core.directActive(connected) || Date().timeIntervalSince(idle) > 120 { stop() }
+        let alive = core.pollDirect(connected, busy: busy())
+        if !alive {
+            stop()
+        }
     }
 
-    private func fail() {
+    private func fail(_ message: String = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")) {
         stop()
-        changed(nil, String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices."))
+        changed(nil, message)
     }
 
     func stop() {
@@ -219,6 +244,7 @@ public final class HotspotDirect {
         showNetwork(nil)
         if Self.enabled, let network { NEHotspotConfigurationManager.shared.removeConfiguration(forSSID: network) }
         network = nil
+        originalNetwork = nil
         connected = nil
         target = nil
         attempt = nil

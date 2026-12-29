@@ -30,6 +30,7 @@
 	<array>
 		<string>_nexus._tcp</string>
 		<string>_nxs-direct._tcp</string>
+		<string>_nxs-rd._udp</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Nexus uses Bluetooth to notice a nearby computer when it is not on the same network.</string>
