@@ -3,6 +3,7 @@
 # A key here wins over the same key in ru.py, so "this PC" can replace "this Mac".
 
 RU_WINDOWS = {
+    "Wi-Fi is in use. Nexus Direct needs a free Wi-Fi adapter on this PC.": "Wi-Fi занят. Для Nexus Direct на этом компьютере нужен свободный адаптер Wi-Fi.",
     "Join the temporary Wi-Fi network created by %@?": "Подключиться к временной сети Wi-Fi устройства «%@»?",
     # Quiet mode
     "Could not change Do Not Disturb.": "Не удалось изменить режим «Не беспокоить».",

@@ -3,6 +3,9 @@
 # (Linux says "This PC" too), then this file, so a key here wins over the same key in both.
 
 RU_LINUX = {
+    "No compatible Wi-Fi adapter is available in NetworkManager.": "В NetworkManager нет доступного совместимого адаптера Wi-Fi.",
+    "NetworkManager could not activate the temporary Wi-Fi network.": "NetworkManager не удалось активировать временную сеть Wi-Fi.",
+    "This PC will leave its current Wi-Fi network. Nexus will try to restore it afterwards.": "Этот компьютер отключится от текущей сети Wi-Fi. После сеанса Nexus попробует восстановить подключение.",
     "NetworkManager may share this PC’s internet connection over the temporary Wi-Fi network.": "NetworkManager может раздавать интернет с этого компьютера через временную сеть Wi-Fi.",
     "Check Bluetooth and make sure NetworkManager has a free Wi-Fi adapter.": "Проверьте Bluetooth и убедитесь, что в NetworkManager есть свободный адаптер Wi-Fi.",
     # Media
