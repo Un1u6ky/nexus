@@ -45,6 +45,11 @@ public sealed partial class MainWindow
     /// page is not rebuilt and its permission switches do not flash.
     private Button? findTile;
     private TextBlock? findTileName;
+    /// Connection details of the open device page, updated without rebuilding its permission switches.
+    private TextBlock? qualityText;
+    private TextBlock? qualityResumeText;
+    private TextBlock? qualityErrorText;
+    private Button? qualityButton;
     private DeviceFacts? localFacts;
     private DateTimeOffset localFactsRead;
     /// Devices this PC rings now with Find. Each comes back by itself after 20 seconds.
@@ -643,19 +648,11 @@ public sealed partial class MainWindow
         var showDirect = device.Trust == TrustState.Trusted && device.CanTryDirect;
         var directEnabled = showDirect && model.Trusting is null;
         var quality = model.QualityOf(id);
-        var qualitySummary = "";
-        if (quality is not null)
-        {
-            var link = quality.Route == NexusClient.DirectRoute.Lan ? L.T("LAN")
-                : quality.Direct || quality.Route == NexusClient.DirectRoute.Connected ? L.T("Nexus Direct")
-                : L.T("Not connected");
-            qualitySummary = quality.RttMs >= 0 ? $"{link} · {L.F("{0} ms", quality.RttMs)}" : link;
-        }
-        var qualityState = model.QualityChecking ? "c" : model.QualityFailedFor == id ? "f" : "";
-        var key = $"{id}{device.DeviceName}{IsIPad(device)}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{wideDevices}{showDirect}{directEnabled}{qualitySummary}{quality?.Resumes ?? 0}{qualityState}";
+        var key = $"{id}{device.DeviceName}{IsIPad(device)}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{wideDevices}{showDirect}{directEnabled}";
         if (key == devicePageShown)
         {
             UpdateFindTile(device);
+            UpdateConnectionQuality(id, device, quality);
             return;
         }
 
@@ -693,33 +690,27 @@ public sealed partial class MainWindow
         }
 
         var connectionText = new StackPanel { Spacing = 2 };
-        connectionText.Children.Add(new TextBlock { Text = qualitySummary.Length > 0 ? qualitySummary : L.T("Not connected") });
-        if (quality is { Resumes: > 0 })
+        qualityText = new TextBlock();
+        qualityResumeText = Small("");
+        qualityResumeText.Visibility = Visibility.Collapsed;
+        qualityErrorText = new TextBlock
         {
-            connectionText.Children.Add(Small(L.F("Resumed transfers: {0}", quality.Resumes)));
-        }
-        if (model.QualityFailedFor == id)
-        {
-            connectionText.Children.Add(new TextBlock
-            {
-                Text = L.T("Could not measure the connection."),
-                Foreground = ThemeBrush.Get("SystemFillColorCriticalBrush"),
-                TextWrapping = TextWrapping.WrapWholeWords,
-            });
-        }
+            Text = L.T("Could not measure the connection."),
+            Foreground = ThemeBrush.Get("SystemFillColorCriticalBrush"),
+            TextWrapping = TextWrapping.WrapWholeWords,
+            Visibility = Visibility.Collapsed,
+        };
+        connectionText.Children.Add(qualityText);
+        connectionText.Children.Add(qualityResumeText);
+        connectionText.Children.Add(qualityErrorText);
         var qualityRow = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 0, 0, 12) };
         qualityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         qualityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         qualityRow.Children.Add(connectionText);
-        var checkConnection = new Button
-        {
-            Content = L.T(model.QualityChecking ? "Checking…" : "Check connection"),
-            IsEnabled = device.Online && !model.QualityChecking,
-            VerticalAlignment = VerticalAlignment.Top,
-        };
-        checkConnection.Click += (_, _) => model.MeasureQuality(id);
-        Grid.SetColumn(checkConnection, 1);
-        qualityRow.Children.Add(checkConnection);
+        qualityButton = new Button { VerticalAlignment = VerticalAlignment.Top };
+        qualityButton.Click += (_, _) => model.MeasureQuality(id);
+        Grid.SetColumn(qualityButton, 1);
+        qualityRow.Children.Add(qualityButton);
         DevicePagePanel.Children.Add(GroupTitle("Connection"));
         DevicePagePanel.Children.Add(qualityRow);
 
@@ -833,6 +824,46 @@ public sealed partial class MainWindow
         DevicePagePanel.Children.Add(hint);
         UiText.Translate(DevicePagePanel);
         UpdateFindTile(device);
+        UpdateConnectionQuality(id, device, quality);
+    }
+
+    /// Route and latency are updated in place so checking the connection does not rebuild the page and flash its switches.
+    private void UpdateConnectionQuality(Guid id, NearbyDevice device, NexusConnectionQuality? quality)
+    {
+        if (qualityText is null || qualityResumeText is null || qualityErrorText is null || qualityButton is null)
+        {
+            return;
+        }
+
+        var link = quality is null ? L.T("Not connected")
+            : quality.Direct || quality.Route == NexusClient.DirectRoute.Connected ? L.T("Nexus Direct")
+            : quality.Route == NexusClient.DirectRoute.Lan ? L.T("LAN")
+            : L.T("Not connected");
+        var summary = quality is not null && quality.RttMs >= 0 ? $"{link} · {L.F("{0} ms", quality.RttMs)}" : link;
+        if (qualityText.Text != summary)
+        {
+            qualityText.Text = summary;
+        }
+
+        var resumes = quality?.Resumes ?? 0;
+        qualityResumeText.Visibility = resumes > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (resumes > 0)
+        {
+            var text = L.F("Resumed transfers: {0}", resumes);
+            if (qualityResumeText.Text != text)
+            {
+                qualityResumeText.Text = text;
+            }
+        }
+
+        qualityErrorText.Visibility = model.QualityFailedFor == id ? Visibility.Visible : Visibility.Collapsed;
+        var checking = model.QualityChecking;
+        var label = L.T(checking ? "Checking…" : "Check connection");
+        if (qualityButton.Content as string != label)
+        {
+            qualityButton.Content = label;
+        }
+        qualityButton.IsEnabled = device.Online && !checking;
     }
 
     /// Find or Stop Sound, and whether the device can be rung now, without touching the rest of the page.

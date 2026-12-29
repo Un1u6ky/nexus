@@ -74,6 +74,28 @@ public class DeviceRowTests
     }
 
     [Fact]
+    public void ADirectRouteIsNamedNexusDirectEvenWithoutLan()
+    {
+        var direct = new NearbyDevice
+        {
+            DeviceId = Guid.NewGuid(),
+            DeviceName = "Redmi",
+            Platform = DevicePlatform.Android,
+            ProtocolVersion = 1,
+            PublicKeyX963 = Array.Empty<byte>(),
+            Capabilities = new[] { Capability.FileTransfer },
+            Transports = new HashSet<TransportKind> { TransportKind.Direct, TransportKind.Bluetooth },
+            Trust = TrustState.Trusted,
+            LastSeen = DateTimeOffset.UnixEpoch,
+            Online = true,
+        };
+        Assert.True(direct.CanSendFiles);
+        Assert.False(direct.CanTryDirect);
+        Assert.Contains("Nexus Direct", direct.Summary);
+        Assert.DoesNotContain("LAN", direct.Summary);
+    }
+
+    [Fact]
     public void AnIPadUsesTheTabletMarkAndLabel()
     {
         var ipad = Sample(Guid.NewGuid(), "192.168.1.2", platform: DevicePlatform.Ios, capabilities: new[] { Capability.FileTransfer, new Capability("phone-client") });
