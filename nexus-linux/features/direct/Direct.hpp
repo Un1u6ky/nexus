@@ -22,8 +22,8 @@ public:
     /// Opens a direct route for a feature. done runs once on the window thread with the result.
     void connectRoute(const QString& id, std::function<void(bool)> done);
     void cancelConnect(const QString& id);
-    /// First-contact pairing over Bluetooth with an unconfirmed device. done runs on the window thread.
-    void pair(const QString& id, std::function<void(bool)> done);
+    /// Manual pairing or trusted-only refresh. done runs on the window thread.
+    void pair(const QString& id, std::function<void(bool)> done, bool refresh = false);
     void stop();
     QString peer() const { return peer_; }
     std::function<void()> changed;
@@ -42,6 +42,7 @@ private:
         }
     };
     struct PairRun {
+        QString path;
         std::shared_ptr<Core> core;
         NexusUuid seen{}, key{};
         std::mutex keyMutex;
@@ -69,6 +70,8 @@ private:
     std::function<void(bool)> connectDone_;
     NexusUuid attempt_{}, target_{};
     NexusUuid pairKey_{};
+    bool refreshingPresence_ = false;
+    int pairLimit_ = 19;
     QByteArray reply_;
     qint64 deadline_ = 0;
     std::shared_ptr<Run> run_;

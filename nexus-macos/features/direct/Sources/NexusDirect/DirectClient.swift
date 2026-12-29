@@ -20,6 +20,9 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
     private var central: UUID?
     private var peer: UUID?
     private var pair: UUID?
+    private var pairDeadline = Date.distantPast
+    private var pairLimit = 19
+    private var refreshingPresence = false
     private var attempt: UUID?
     private var reply = Data()
     private var expires = Date.distantPast
@@ -75,12 +78,40 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
         if let pair { core.cancelDirect(pair) }
         if let attempt { core.cancelDirect(attempt) }
         pair = nil
+        pairLimit = 19
+        refreshingPresence = false
         attempt = nil
         central = nil
         peer = nil
         reply = Data()
         manual = false
         apple = false
+    }
+
+    private func beginPair(_ seen: UUID, outgoing: Bool, refresh: Bool) throws {
+        let id = try core.beginDirectPair(seen, outgoing: outgoing, refresh: refresh)
+        pair = id
+        pairLimit = 19
+        refreshingPresence = refresh
+        pairDeadline = Date().addingTimeInterval(refresh ? 30 : 150)
+        expires = Date().addingTimeInterval(15)
+        expirePair(id)
+    }
+
+    // CoreBluetooth has no peripheral disconnect callback for a read/write-only
+    // characteristic. A live central keeps polling even while the code is shown.
+    private func expirePair(_ id: UUID) {
+        guard pair == id else { return }
+        let remaining = expires.timeIntervalSinceNow
+        guard remaining > 0 else { reset(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { [weak self] in
+            self?.expirePair(id)
+        }
+    }
+
+    public func radioUnavailable() {
+        reset()
+        finish(.failure(Failure.radioUnavailable))
     }
 
     private func finish(_ result: Result<Credentials, Error>) {
@@ -93,8 +124,7 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
     public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         if peripheral.state == .unknown { return }
         guard peripheral.state == .poweredOn else {
-            reset()
-            return finish(.failure(Failure.radioUnavailable))
+            return radioUnavailable()
         }
         addService(to: peripheral)
     }
@@ -166,7 +196,7 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
             if target.trust == .unknown {
                 guard manual, id == seen else { return }
                 let outgoing = value.first != 0x11
-                pair = try core.beginDirectPair(seen, outgoing: outgoing)
+                try beginPair(seen, outgoing: outgoing, refresh: false)
                 reply = Data([outgoing ? 3 : 2])
                 return
             }
@@ -181,24 +211,26 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
         switch kind {
         case 0x10, 0x11, 0x13, 0x14, 0x15, 0x16:
             try probe(value)
-        case 0x17:
+        case 0x17, 0x18:
+            refreshingPresence = kind == 0x18
             guard value.count == 17, pair == nil, attempt == nil, canPair?() != false else {
                 reply = Data([0])
                 return nil
             }
             let seen = value.dropFirst().prefix(16).withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
-            guard let local = core.presenceID(), seen != local, core.resolvePresence(seen) == seen else {
+            guard let local = core.presenceID(), seen != local else {
                 reply = Data([0])
                 return nil
             }
-            pair = try core.beginDirectPair(seen, outgoing: false)
+            try beginPair(seen, outgoing: false, refresh: refreshingPresence)
             peer = nil
             reply = Data([0x02])
-            expires = Date().addingTimeInterval(150)
         case 0x20:
             guard value.count <= 129 else { throw Failure.rejected }
             if let pair {
-                let (output, done) = try core.pairDirect(pair, input: Data(value.dropFirst()))
+                // Keep replies small for legacy centrals until a larger write arrives.
+                pairLimit = max(pairLimit, value.count - 1)
+                let (output, done) = try core.pairDirect(pair, input: Data(value.dropFirst()), limit: pairLimit)
                 if let done {
                     self.pair = nil
                     peer = done
@@ -207,7 +239,7 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
                     DispatchQueue.main.async { [weak self] in self?.paired?(done) }
                 } else {
                     reply = Data([0x20]) + output
-                    expires = Date().addingTimeInterval(150)
+                    expires = min(pairDeadline, Date().addingTimeInterval(15))
                 }
             } else if reply != Data([0x21]) || value.count != 1 { throw Failure.rejected }
         case 1, 3, 5:
@@ -286,14 +318,15 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
         }
         do {
             central = first.central.identifier
-            expires = Date().addingTimeInterval(10)
+            if pair == nil { expires = Date().addingTimeInterval(10) }
             let action = try handle(value)
             if reply == Data([0x12]) { expires = Date().addingTimeInterval(30) }
             peripheral.respond(to: first, withResult: .success)
             if let action { DispatchQueue.main.async(execute: action) }
         } catch {
             Self.log.error("Direct GATT message \(value.first ?? 0) failed: \(String(describing: error), privacy: .private)")
-            peripheral.respond(to: first, withResult: .insufficientAuthentication)
+            // An automatic probe must never trigger the system Bluetooth pairing UI.
+            peripheral.respond(to: first, withResult: refreshingPresence ? .requestNotSupported : .insufficientAuthentication)
             let notify = manual
             reset()
             if notify { failed?() }
@@ -321,7 +354,7 @@ public final class DirectClient: NSObject, CBPeripheralManagerDelegate {
     }
 }
 
-/// First-contact pairing as the BLE central: probe 0x17, then 0x20 chunks and the 0x21 end marker.
+/// Manual pairing (0x17) or trusted-only presence refresh (0x18) as the BLE central.
 public final class DirectPairingCentral: NSObject, CBPeripheralDelegate {
     private enum Stage { case presence, probeWrite, probeReply, pairWrite, pairReply }
     private static let nearbyService = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757301")
@@ -329,6 +362,7 @@ public final class DirectPairingCentral: NSObject, CBPeripheralDelegate {
     private let central: CBCentralManager
     public let peripheral: CBPeripheral
     private let expected: UUID
+    private let refresh: Bool
     private let queue: DispatchQueue
     private let done: (Bool, UUID?) -> Void
     private let exchange = DirectClient.exchange
@@ -344,11 +378,12 @@ public final class DirectPairingCentral: NSObject, CBPeripheralDelegate {
     private var timeout: DispatchWorkItem?
 
     public init(core: NexusClient, central: CBCentralManager, peripheral: CBPeripheral, expected: UUID,
-                queue: DispatchQueue, done: @escaping (Bool, UUID?) -> Void) {
+                queue: DispatchQueue, refresh: Bool = false, done: @escaping (Bool, UUID?) -> Void) {
         self.core = core
         self.central = central
         self.peripheral = peripheral
         self.expected = expected
+        self.refresh = refresh
         self.queue = queue
         self.done = done
     }
@@ -358,7 +393,7 @@ public final class DirectPairingCentral: NSObject, CBPeripheralDelegate {
         peripheral.delegate = self
         let token = DispatchWorkItem { [weak self] in self?.fail() }
         timeout = token
-        queue.asyncAfter(deadline: .now() + 150, execute: token)
+        queue.asyncAfter(deadline: .now() + (refresh ? 35 : 150), execute: token)
         if peripheral.state == .connected {
             discover()
         } else {
@@ -433,11 +468,11 @@ public final class DirectPairingCentral: NSObject, CBPeripheralDelegate {
             guard let local = core.presenceID(), local != id else { fail(); return }
             seen = id
             stage = .probeWrite
-            let probe = Data([0x17]) + withUnsafeBytes(of: local.uuid) { Data($0) }
+            let probe = Data([refresh ? 0x18 : 0x17]) + withUnsafeBytes(of: local.uuid) { Data($0) }
             peripheral.writeValue(probe, for: characteristic, type: .withResponse)
         case .probeReply:
             guard value == Data([0x02]), let seen else { fail(); return }
-            do { attempt = try core.beginDirectPair(seen, outgoing: true) } catch { fail(); return }
+            do { attempt = try core.beginDirectPair(seen, outgoing: true, refresh: refresh) } catch { fail(); return }
             pendingInput = Data()
             localPeer = nil
             remoteDone = false
@@ -467,7 +502,9 @@ public final class DirectPairingCentral: NSObject, CBPeripheralDelegate {
         }
         var output = Data()
         if localPeer == nil {
-            guard let attempt, let result = try? core.pairDirect(attempt, input: pendingInput) else {
+            // The unfragmented ATT payload excludes the opcode and handle. Reserve a byte for 0x20.
+            let limit = peripheral.maximumWriteValueLength(for: .withoutResponse) - 1
+            guard let attempt, let result = try? core.pairDirect(attempt, input: pendingInput, limit: limit) else {
                 fail(); return
             }
             pendingInput = Data()

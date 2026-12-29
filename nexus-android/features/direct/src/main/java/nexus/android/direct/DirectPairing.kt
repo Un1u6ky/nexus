@@ -16,7 +16,7 @@ import nexus.android.core.NexusClient
 import nexus.android.core.uuidBytes
 import nexus.android.core.uuidOf
 
-/** First-contact pairing as the BLE central: probe 0x17, then 0x20 chunks and the 0x21 end marker. */
+/** Manual pairing (0x17) or trusted-only presence refresh (0x18) as the BLE central. */
 @TargetApi(29)
 @SuppressLint("MissingPermission")
 internal class DirectPairing(
@@ -24,6 +24,7 @@ internal class DirectPairing(
     private val core: NexusClient,
     private val target: BluetoothDevice,
     private val expected: UUID,
+    private val refresh: Boolean,
     private val done: (Boolean, UUID?) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -37,15 +38,16 @@ internal class DirectPairing(
     private var attempt: ByteArray? = null
     private var localPeer: UUID? = null
     private var remoteDone = false
+    private var payloadLimit = 19
     private var pendingInput = ByteArray(0)
     private var finished = false
     private val timeout = Runnable { fail() }
 
-    private enum class Stage { CONNECTING, PRESENCE, PROBE_WRITE, PROBE_READ, PAIR_WRITE, PAIR_READ }
+    private enum class Stage { CONNECTING, MTU, PRESENCE, PROBE_WRITE, PROBE_READ, PAIR_WRITE, PAIR_READ }
 
     fun start() {
         if (finished) return
-        main.postDelayed(timeout, 150_000L)
+        main.postDelayed(timeout, if (refresh) 35_000L else 150_000L)
         val link = target.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
         if (link == null) {
             fail()
@@ -129,8 +131,18 @@ internal class DirectPairing(
             if (status != BluetoothGatt.GATT_SUCCESS || newState != BluetoothProfile.STATE_CONNECTED) {
                 error("connect")
             }
+            stage = Stage.MTU
+            if (!link.requestMtu(185)) discover(link)
+            else main.postDelayed({ event(link) { if (stage == Stage.MTU) discover(link) } }, 2500)
+        }
+
+        override fun onMtuChanged(link: BluetoothGatt, mtu: Int, status: Int) = event(link) {
+            if (status == BluetoothGatt.GATT_SUCCESS) payloadLimit = (mtu - 4).coerceIn(19, 128)
+            if (stage == Stage.MTU) discover(link)
+        }
+
+        private fun discover(link: BluetoothGatt) {
             stage = Stage.PRESENCE
-            // Every frame is at most 20 bytes and fits the default 23-byte ATT MTU, so no MTU exchange is needed.
             if (!link.discoverServices()) error("services")
         }
 
@@ -174,12 +186,12 @@ internal class DirectPairing(
                     val local = core.presenceId() ?: error("presence")
                     if (local == id) error("own id")
                     stage = Stage.PROBE_WRITE
-                    write(byteArrayOf(0x17) + uuidBytes(local))
+                    write(byteArrayOf(if (refresh) 0x18 else 0x17) + uuidBytes(local))
                 }
                 Stage.PROBE_READ -> {
                     if (!value.contentEquals(byteArrayOf(0x02))) error("declined")
                     val peerSeen = seen ?: error("presence")
-                    attempt = core.beginDirectPair(peerSeen, true)
+                    attempt = core.beginDirectPair(peerSeen, true, refresh)
                     pendingInput = ByteArray(0)
                     pump()
                 }
@@ -213,7 +225,7 @@ internal class DirectPairing(
                 fail()
                 return
             }
-            val result = runCatching { core.pairDirect(key, pendingInput) }.getOrNull() ?: run {
+            val result = runCatching { core.pairDirect(key, pendingInput, payloadLimit) }.getOrNull() ?: run {
                 fail()
                 return
             }

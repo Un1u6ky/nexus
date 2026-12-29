@@ -44,6 +44,7 @@ data class NearbyAdvertisement(
 class BluetoothNearby(private val context: Context) {
     var directRead: ((String) -> ByteArray?)? = null
     var directWrite: ((String, ByteArray) -> Boolean)? = null
+    var directDisconnected: ((String) -> Unit)? = null
     private val directService = UUID.fromString("E7584E58-5553-426C-4500-4E6578757305")
     private val directExchange = UUID.fromString("E7584E58-5553-426C-4500-4E6578757306")
     private val directParts = LinkedHashMap<String, ByteArray>()
@@ -807,6 +808,7 @@ class BluetoothNearby(private val context: Context) {
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 partial.forget(device.address)
                 synchronized(directParts) { directParts.remove(device.address) }
+                directDisconnected?.invoke(device.address)
                 notificationDevices.remove(device.address)
                 notificationMtus.remove(device.address)
                 main.post { onNotificationLink?.invoke(device.address, false) }

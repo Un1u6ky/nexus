@@ -1670,18 +1670,37 @@ async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client
     bound_handshake(link, tls_fp, shared, client, expect, files_only, None).await
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DirectTarget {
+    Radio(Uuid), // rotating id, possibly not yet recognized
+    Refresh { seen: Uuid, peer: Uuid, revision: u64 },
+    Wifi(Uuid),  // trusted device id
+}
+
+#[derive(Clone, Copy)]
+struct DirectBinding {
+    local: [u8; 16],
+    remote: [u8; 16],
+    target: DirectTarget,
+}
+
 /// The two signed HELLO nonces come from the TLS exporter on Direct. A radio
 /// pairing uses the advertised ids, Wi-Fi uses a secret from that BLE exchange.
 pub(crate) async fn direct_handshake(
-    link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, trusted: Option<Uuid>, context: &[u8],
+    link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, target: DirectTarget, context: &[u8],
 ) -> Result<VerifiedPeer, NexusError> {
     let binding = link.direct_exporter(context).map_err(|_| NexusError::Rejected)?;
     let mut first = [0; 16];
     let mut second = [0; 16];
     first.copy_from_slice(&binding[..16]);
     second.copy_from_slice(&binding[16..]);
-    let nonces = if client { (first, second) } else { (second, first) };
-    let peer = bound_handshake(link, tls_fp, shared, client, trusted, false, Some(nonces)).await?;
+    let (local, remote) = if client { (first, second) } else { (second, first) };
+    let trusted = match target {
+        DirectTarget::Wifi(id) => Some(id),
+        DirectTarget::Radio(_) | DirectTarget::Refresh { .. } => None,
+    };
+    let binding = DirectBinding { local, remote, target };
+    let peer = bound_handshake(link, tls_fp, shared, client, trusted, false, Some(binding)).await?;
     if peer.guest || !peer_trusted(shared, &peer) {
         return Err(NexusError::Rejected);
     }
@@ -1702,27 +1721,57 @@ pub(crate) async fn run_direct(
     release(&shared, id);
 }
 
-async fn bound_handshake(
-    link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, expect: Option<Uuid>,
-    files_only: bool, binding: Option<([u8; 16], [u8; 16])>,
-) -> Result<VerifiedPeer, NexusError> {
-    let check = |peer: &VerifiedPeer| -> Result<(), NexusError> {
-        if binding.is_some() {
-            let trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(id) = expect {
-                if id != peer.info.device_id || trust.evaluate(id, &peer.info.fingerprint) != TrustDecision::Trusted {
-                    return Err(NexusError::Rejected);
-                }
-            } else if trust.stored(peer.info.device_id) != TrustDecision::Unknown || trust.hidden(peer.info.device_id) {
+fn direct_refresh_target(shared: &Shared, peer: &VerifiedPeer, target: DirectTarget) -> Result<Option<Uuid>, NexusError> {
+    let trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
+    let id = peer.info.device_id;
+    match target {
+        DirectTarget::Wifi(expected) => {
+            if expected != id || trust.evaluate(id, &peer.info.fingerprint) != TrustDecision::Trusted {
                 return Err(NexusError::Rejected);
             }
         }
-        Ok(())
+        DirectTarget::Radio(seen) | DirectTarget::Refresh { seen, .. } => {
+            if let DirectTarget::Refresh { peer: expected, revision, .. } = target {
+                if !peer.was_trusted || expected != id || peer.trust_revision != revision {
+                    return Err(NexusError::Rejected);
+                }
+            }
+            let known = trust.resolve_presence(seen.as_bytes());
+            if trust.hidden(id) || known.is_some_and(|expected| expected != id) {
+                return Err(NexusError::Rejected);
+            }
+            if peer.was_trusted {
+                check_radio_trust(&trust, peer)?;
+                return Ok(Some(seen));
+            }
+            if known.is_some() || trust.stored(id) != TrustDecision::Unknown {
+                return Err(NexusError::Rejected);
+            }
+        }
+    }
+    Ok(None)
+}
+
+async fn bound_handshake(
+    link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, expect: Option<Uuid>,
+    files_only: bool, binding: Option<DirectBinding>,
+) -> Result<VerifiedPeer, NexusError> {
+    if client {
+        send_msg(link, ProtocolMessage::Hello(hello(shared, binding.map(|b| b.local))?)).await?;
+    }
+    let remote = expect_hello(link, tls_fp, shared, binding.map(|b| b.remote)).await?;
+    let refresh = match binding {
+        Some(b) => direct_refresh_target(shared, &remote, b.target)?,
+        None => None,
     };
+    if !client {
+        send_msg(link, ProtocolMessage::Hello(hello(shared, binding.map(|b| b.local))?)).await?;
+    }
+    if let Some(seen) = refresh {
+        refresh_radio_presence(link, shared, &remote, seen, client).await?;
+        return Ok(remote);
+    }
     let peer = if client {
-        send_msg(link, ProtocolMessage::Hello(hello(shared, binding.map(|b| b.0))?)).await?;
-        let remote = expect_hello(link, tls_fp, shared, binding.map(|b| b.1)).await?;
-        check(&remote)?;
         if let Some(expected) = expect {
             check_expected(shared, &remote, expected)?;
         }
@@ -1734,9 +1783,6 @@ async fn bound_handshake(
         let remote_caps = expect_capabilities(link, shared, &remote).await?;
         finish_peer(shared, remote, remote_caps)
     } else {
-        let remote = expect_hello(link, tls_fp, shared, binding.map(|b| b.1)).await?;
-        check(&remote)?;
-        send_msg(link, ProtocolMessage::Hello(hello(shared, binding.map(|b| b.0))?)).await?;
         let remote_caps = expect_capabilities(link, shared, &remote).await?;
         if let Some((request, _)) = pending_revocation(shared, &remote) {
             deliver_revocation(link, shared, &remote, request).await?;
@@ -1768,6 +1814,60 @@ async fn bound_handshake(
             Err(NexusError::Rejected)
         }
     }
+}
+
+fn check_radio_trust(trust: &TrustStore, peer: &VerifiedPeer) -> Result<(), NexusError> {
+    let id = peer.info.device_id;
+    if trust.revision(id) != peer.trust_revision || trust.evaluate(id, &peer.info.fingerprint) != TrustDecision::Trusted {
+        return Err(NexusError::Rejected);
+    }
+    Ok(())
+}
+
+/// Only mutually trusted radios take this branch. First contact sends CAPABILITIES
+/// instead, so asymmetric trust fails before either side sends a key or asks to pair.
+async fn refresh_radio_presence(
+    link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, seen: Uuid, client: bool,
+) -> Result<(), NexusError> {
+    const REFRESH: &str = "NXS-PRESENCE-REFRESH-v1";
+    let ready = PingBody { nonce: REFRESH.into() };
+    if client {
+        send_msg(link, ProtocolMessage::Ping(ready)).await?;
+        if !matches!(recv_handshake(link).await?, ProtocolMessage::Pong(p) if p.nonce == REFRESH) {
+            return Err(NexusError::Rejected);
+        }
+    } else {
+        if !matches!(recv_handshake(link).await?, ProtocolMessage::Ping(p) if p.nonce == REFRESH) {
+            return Err(NexusError::Rejected);
+        }
+        send_msg(link, ProtocolMessage::Pong(ready)).await?;
+    }
+    let local = || -> Result<ProtocolMessage, NexusError> {
+        let trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
+        check_radio_trust(&trust, peer)?;
+        Ok(ProtocolMessage::PresenceKey(PresenceKeyBody { key: b64(&current_presence(shared)) }))
+    };
+    if client {
+        send_msg(link, local()?).await?;
+    }
+    let ProtocolMessage::PresenceKey(body) = recv_handshake(link).await? else {
+        return Err(NexusError::Rejected);
+    };
+    let key = decode_array::<32>(&body.key)?;
+    if !nexus_protocol::presence_matches(&key, seen.as_bytes()) {
+        return Err(NexusError::Rejected);
+    }
+    {
+        let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
+        check_radio_trust(&trust, peer)?;
+        trust.saved_change(&shared.trust_path, |next| {
+            next.set_presence_key(peer.info.device_id, &peer.info.fingerprint, &key)
+        })?;
+    }
+    if !client {
+        send_msg(link, local()?).await?;
+    }
+    Ok(())
 }
 
 fn finish_peer(shared: &Shared, mut peer: VerifiedPeer, remote_caps: Vec<String>) -> VerifiedPeer {

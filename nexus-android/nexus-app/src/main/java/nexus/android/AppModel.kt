@@ -470,6 +470,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             nearby.directRead = session::read
             nearby.directWrite = session::write
+            nearby.directDisconnected = session::disconnected
             nearby.onFind = { receiveFind(it) }
             nearby.onStatus = { log(it, LogTag.BLUETOOTH) }
             nearby.onBlocked = { bluetoothNote = it }
@@ -653,6 +654,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (found != null) {
                     logDevices(devices, found)
                     devices = found
+                    if (trusting == null && client === core && found.any { it.bluetooth && it.trust == TRUST_UNKNOWN }) {
+                        direct?.refreshPresence()
+                    }
                     greetNewcomers(found)
                     display.setComputers(
                         found.filter { it.trust == TRUST_TRUSTED && it.online && it.platform.lowercase() in setOf("macos", "windows", "linux") }

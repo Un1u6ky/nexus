@@ -31,8 +31,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var wakeServiceRetries = 0
     private var pairer: DirectPairingCentral?
 
-    /// First-contact pairing with an unconfirmed device nearby over BLE.
-    func requestPair(_ id: UUID, core: NexusClient, done: @escaping (Bool, UUID?) -> Void) {
+    func requestPair(_ id: UUID, core: NexusClient, refresh: Bool = false, done: @escaping (Bool, UUID?) -> Void) {
         queue.async { [weak self] in
             guard let self, let central = self.central, central.state == .poweredOn,
                   let peripheral = self.peripheralOf[id], self.pairer == nil, self.wake == nil else {
@@ -42,9 +41,10 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             self.reading[peripheral.identifier] = nil
             self.infoReads[peripheral.identifier] = nil
             let helper = DirectPairingCentral(core: core, central: central, peripheral: peripheral,
-                                              expected: id, queue: self.queue) { [weak self] ok, peer in
+                                              expected: id, queue: self.queue, refresh: refresh) { [weak self] ok, peer in
                 guard let self else { DispatchQueue.main.async { done(ok, peer) }; return }
                 self.pairer = nil
+                if let peer, ok { self.peripheralOf[peer] = peripheral }
                 self.seen[peripheral.identifier] = nil
                 self.reading[peripheral.identifier] = nil
                 self.infoReads[peripheral.identifier] = nil
@@ -305,6 +305,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state != .poweredOn { pairer?.connectionLost() }
         guard central.state == .poweredOn, scanning else { return }
         scan(central)
     }
@@ -345,7 +346,10 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
-        guard peripheral.state == .poweredOn else { return }
+        guard peripheral.state == .poweredOn else {
+            DispatchQueue.main.async { [weak direct] in direct?.radioUnavailable() }
+            return
+        }
         publish()
     }
 

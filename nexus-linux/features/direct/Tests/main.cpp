@@ -2,6 +2,8 @@
 
 int main() {
     using namespace nexus::direct;
+    static_assert(pairPayload(0) == 19 && pairPayload(23) == 19);
+    static_assert(pairPayload(100) == 96 && pairPayload(517) == 128);
     AdapterOptions options;
     options.include(100, 3, 0x40);
     if (options.canJoin || options.canHost) return 5;

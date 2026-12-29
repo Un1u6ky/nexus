@@ -61,8 +61,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var wake: (peripheral: CBPeripheral, service: CBUUID, request: DirectRequest, token: UUID, done: (Bool) -> Void)?
     private var pairer: DirectPairingCentral?
 
-    /// First-contact pairing with an unconfirmed device nearby over BLE.
-    func requestPair(_ id: UUID, core: NexusClient, done: @escaping (Bool, UUID?) -> Void) {
+    func requestPair(_ id: UUID, core: NexusClient, refresh: Bool = false, done: @escaping (Bool, UUID?) -> Void) {
         DispatchQueue.main.async { [weak self] in
             guard let self, let central = self.central, central.state == .poweredOn,
                   let peripheral = self.peripheralOf[id], self.pairer == nil, self.wake == nil else {
@@ -71,9 +70,10 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             }
             self.reading[peripheral.identifier] = nil
             let helper = DirectPairingCentral(core: core, central: central, peripheral: peripheral,
-                                              expected: id, queue: .main) { [weak self] ok, peer in
+                                              expected: id, queue: .main, refresh: refresh) { [weak self] ok, peer in
                 guard let self else { done(ok, peer); return }
                 self.pairer = nil
+                if let peer, ok { self.peripheralOf[peer] = peripheral }
                 self.seen[peripheral.identifier] = nil
                 self.reading[peripheral.identifier] = nil
                 peripheral.delegate = self
@@ -219,18 +219,19 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        guard central.state == .poweredOn else { return }
+        guard central.state == .poweredOn else { pairer?.connectionLost(); return }
         scan(central)
     }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         linked = LinkFind()
         linkCharacteristic = nil
-        guard peripheral.state == .poweredOn else { return }
+        guard peripheral.state == .poweredOn else { direct?.radioUnavailable(); return }
         publish()
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard pairer?.peripheral !== peripheral, wake?.peripheral !== peripheral else { return }
         let fallback = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
@@ -284,6 +285,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     /// `seen`: it was never read again and lost BLE until Nexus restarted (seen with a Linux PC that was
     /// connecting to this Mac at the same moment). After `readLinkSeconds` the read is given up.
     private func read(_ peripheral: CBPeripheral, _ central: CBCentralManager) {
+        guard pairer?.peripheral !== peripheral, wake?.peripheral !== peripheral else { return }
         seen[peripheral.identifier] = peripheral
         peripheral.delegate = self
         let attempt = UUID()

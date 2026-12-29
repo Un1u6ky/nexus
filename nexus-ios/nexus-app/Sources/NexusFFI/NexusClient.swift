@@ -520,17 +520,25 @@ public final class NexusClient: @unchecked Sendable {
         return UUID(uuid: out.bytes)
     }
 
-    public func beginDirectPair(_ id: UUID, outgoing: Bool) throws -> UUID {
+    public func presenceRefreshCandidate() -> UUID? {
+        var seen = NexusUuid()
+        guard (try? check(nexus_presence_refresh_candidate(core, &seen))) != nil else { return nil }
+        let id = UUID(uuid: seen.bytes)
+        return id == UUID(uuid: NexusUuid().bytes) ? nil : id
+    }
+
+    public func beginDirectPair(_ id: UUID, outgoing: Bool, refresh: Bool = false) throws -> UUID {
         var seen = NexusUuid(bytes: id.uuid)
         var attempt = NexusUuid()
-        try check(nexus_direct_pair_begin(core, &seen, outgoing ? 1 : 0, &attempt))
+        let mode: Int32 = (refresh ? 2 : 0) + (outgoing ? 1 : 0)
+        try check(nexus_direct_pair_begin(core, &seen, mode, &attempt))
         return UUID(uuid: attempt.bytes)
     }
 
-    public func pairDirect(_ id: UUID, input: Data) throws -> (Data, UUID?) {
+    public func pairDirect(_ id: UUID, input: Data, limit: Int = 19) throws -> (Data, UUID?) {
         var attempt = NexusUuid(bytes: id.uuid)
         var peer = NexusUuid()
-        var output = [UInt8](repeating: 0, count: 19)
+        var output = [UInt8](repeating: 0, count: min(128, max(19, limit)))
         var count = 0
         try input.withUnsafeBytes {
             try check(nexus_direct_pair_io_limited(core, &attempt, $0.bindMemory(to: UInt8.self).baseAddress, input.count, &output, output.count, &count, &peer))

@@ -223,7 +223,11 @@ NexusResult nexus_resolve_presence(NexusCore *core, const NexusUuid *seen, Nexus
 NexusResult nexus_direct_begin(NexusCore *core, const NexusUuid *peer, int32_t role, NexusUuid *out_attempt, uint8_t out_packet[17]);
 NexusResult nexus_direct_step(NexusCore *core, const NexusUuid *attempt, const uint8_t *input, size_t len, uint8_t out_packet[17]);
 NexusResult nexus_direct_credentials(NexusCore *core, const NexusUuid *attempt, uint8_t out_ssid[33], uint8_t out_password[33]);
-/* Pairing uses the normal prompt. Pump 0..128 bytes until out_peer is nonzero.
+/* Poll for a BLE presence refresh. Nil UUID means no work. Use probe 0x18 and
+   modes 2 (incoming) or 3 (outgoing); manual probe 0x17 uses 0 or 1. */
+NexusResult nexus_presence_refresh_candidate(NexusCore *core, NexusUuid *seen);
+/* Pass the raw rotating id. Mutually trusted peers refresh presence without a prompt;
+   first pairing uses the normal prompt. Pump 0..128 bytes until out_peer is nonzero.
    Open blocks on a worker thread. IPv4 addresses are in network byte order. */
 NexusResult nexus_direct_pair_begin(NexusCore *core, const NexusUuid *seen, int32_t outgoing, NexusUuid *attempt);
 NexusResult nexus_direct_pair_io(NexusCore *core, const NexusUuid *attempt, const uint8_t *input, size_t len, uint8_t output[128], size_t *count, NexusUuid *out_peer);

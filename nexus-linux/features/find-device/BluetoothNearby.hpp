@@ -34,6 +34,12 @@ public:
     void start(std::function<std::vector<std::uint8_t>()> payload);
     std::function<QByteArray(const QString&)> directRead;
     std::function<bool(const QString&, const QByteArray&)> directWrite;
+    std::function<void(const QString&)> directDisconnected;
+    std::function<bool(const QString&)> directBusy;
+    QString devicePath(const QString& id) const {
+        const auto found = pathOf_.find(id);
+        return found == pathOf_.end() ? QString{} : found->second;
+    }
     void directChannel(const QString& id, std::function<void(QString, std::string, std::string)> done, bool raw = false);
     void ring(const std::string& deviceId, const std::vector<std::uint8_t>& packet);
     void sendQuiet(const std::string& deviceId, const std::vector<std::uint8_t>& packet);

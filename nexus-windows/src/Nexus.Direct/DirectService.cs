@@ -12,6 +12,11 @@ public sealed class DirectService(NexusClient core, Func<Guid, bool, Cancellatio
     DateTime next;
     int cursor;
 
+    public bool Busy
+    {
+        get { lock (gate) return !worker.IsCompleted; }
+    }
+
     public void Poll(IReadOnlyList<Guid> nearby)
     {
         lock (gate)

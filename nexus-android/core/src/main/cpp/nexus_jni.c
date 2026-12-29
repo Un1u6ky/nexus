@@ -974,35 +974,43 @@ JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeDirectEnd(JNIEn
     else nexus_direct_cancel(core_of(handle), &key);
 }
 
-JNIEXPORT jstring JNICALL Java_nexus_android_core_NexusClient_nativeDirectPairBegin(JNIEnv *env, jobject self, jlong handle, jbyteArray seen_array, jboolean outgoing) {
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativePresenceRefreshCandidate(JNIEnv *env, jobject self, jlong handle) {
+    (void)self;
+    NexusUuid seen;
+    if (failed(env, nexus_presence_refresh_candidate(core_of(handle), &seen))) return NULL;
+    if (memcmp(seen.bytes, (uint8_t[16]){0}, 16) == 0) return NULL;
+    return jbytes(env, seen.bytes, 16);
+}
+
+JNIEXPORT jstring JNICALL Java_nexus_android_core_NexusClient_nativeDirectPairBegin(JNIEnv *env, jobject self, jlong handle, jbyteArray seen_array, jint mode) {
     (void)self;
     NexusUuid seen, attempt;
     if (!read_uuid(env, seen_array, &seen)) return NULL;
-    if (failed(env, nexus_direct_pair_begin(core_of(handle), &seen, outgoing ? 1 : 0, &attempt))) return NULL;
+    if (failed(env, nexus_direct_pair_begin(core_of(handle), &seen, mode, &attempt))) return NULL;
     char text[37];
     uuid_text(attempt.bytes, text);
     return jstr(env, text);
 }
 
-JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectPairIo(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jbyteArray input) {
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeDirectPairIo(JNIEnv *env, jobject self, jlong handle, jbyteArray id, jbyteArray input, jint limit) {
     (void)self;
     NexusUuid attempt, peer;
     memset(&peer, 0, sizeof(peer));
     if (!read_uuid(env, id, &attempt)) return NULL;
     jsize len = input ? (*env)->GetArrayLength(env, input) : 0;
-    if (len < 0 || len > 512) return NULL;
+    if (len < 0 || len > 512 || limit < 19 || limit > 128) return NULL;
     jbyte *in = NULL;
     if (input && len > 0) {
         in = (*env)->GetByteArrayElements(env, input, NULL);
         if (!in) return NULL;
     }
-    uint8_t output[19];
+    uint8_t output[128];
     size_t count = 0;
-    NexusResult result = nexus_direct_pair_io_limited(core_of(handle), &attempt, (const uint8_t *)in, (size_t)len, output, sizeof(output), &count, &peer);
+    NexusResult result = nexus_direct_pair_io_limited(core_of(handle), &attempt, (const uint8_t *)in, (size_t)len, output, (size_t)limit, &count, &peer);
     if (in) (*env)->ReleaseByteArrayElements(env, input, in, JNI_ABORT);
     if (failed(env, result)) return NULL;
     if (count > sizeof(output)) count = sizeof(output);
-    uint8_t framed[16 + 19];
+    uint8_t framed[16 + sizeof(output)];
     memcpy(framed, peer.bytes, 16);
     memcpy(framed + 16, output, count);
     return jbytes(env, framed, 16 + (jsize)count);

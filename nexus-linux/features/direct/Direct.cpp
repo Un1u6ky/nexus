@@ -1,4 +1,5 @@
 #include "Direct.hpp"
+#include "DirectPolicy.hpp"
 #include "DirectNetwork.hpp"
 #include "BluetoothNearby.hpp"
 #include "LeAtt.hpp"
@@ -10,6 +11,7 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusReply>
+#include <QDBusVariant>
 #include <QPointer>
 #include <QMessageBox>
 #include <QPushButton>
@@ -46,6 +48,14 @@ public:
         if (!result.isValid()) return {};
         const auto value = result.value();
         return AttBytes(value.begin(), value.end());
+    }
+    int pairLimit() const {
+        if (path_.isEmpty()) return direct::pairPayload(mtu_);
+        // Older BlueZ releases omit MTU. Keep the default ATT size in that case.
+        auto get = QDBusMessage::createMethodCall("org.bluez", path_, "org.freedesktop.DBus.Properties", "Get");
+        get << QString("org.bluez.GattCharacteristic1") << QString("MTU");
+        QDBusReply<QDBusVariant> result = QDBusConnection::systemBus().call(get, QDBus::Block, 1000);
+        return direct::pairPayload(result.isValid() ? result.value().variant().toInt() : 0);
     }
     bool write(const AttBytes& value) {
         if (path_.isEmpty()) return attWrite(link_, uuid_, value, 5000, mtu_);
@@ -139,6 +149,13 @@ Direct::Direct(Session* session, BluetoothNearby* radio, QObject* parent)
     : QObject(parent), session_(session), radio_(radio) {
     radio->directRead = [this](const QString& from) { return read(from); };
     radio->directWrite = [this](const QString& from, const QByteArray& data) { return write(from, data); };
+    radio->directBusy = [self = QPointer<Direct>(this)](const QString& path) {
+        return self && (self->owner_ == path || (self->pairRun_ && self->pairRun_->path == path));
+    };
+    radio->directDisconnected = [self = QPointer<Direct>(this)](const QString& path) {
+        if (self && self->owner_ == path && (!same(self->pairKey_, {}) || self->reply_ == QByteArray(1, 0x21)))
+            self->reset();
+    };
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &Direct::poll);
     timer->start(500);
@@ -208,7 +225,7 @@ void Direct::cancelConnect(const QString& id) {
     stop();
 }
 
-void Direct::pair(const QString& id, std::function<void(bool)> done) {
+void Direct::pair(const QString& id, std::function<void(bool)> done, bool refresh) {
     if (!done) return;
     if (pairRun_ || run_ || !owner_.isEmpty() || !waiting_.isEmpty() || !same(pairKey_, NexusUuid{})) {
         done(false);
@@ -220,6 +237,7 @@ void Direct::pair(const QString& id, std::function<void(bool)> done) {
         return;
     }
     auto state = std::make_shared<PairRun>();
+    state->path = radio_->devicePath(id);
     state->core = session_->sharedCore();
     state->seen = target;
     if (!state->core) {
@@ -228,7 +246,7 @@ void Direct::pair(const QString& id, std::function<void(bool)> done) {
     }
     pairRun_ = state;
     QPointer<Direct> self(this);
-    radio_->directChannel(id, [self, state, target, done](QString path, std::string address, std::string type) {
+    radio_->directChannel(id, [self, state, target, done, refresh](QString path, std::string address, std::string type) {
         if (!self || self->pairRun_ != state) {
             done(false);
             return;
@@ -239,7 +257,7 @@ void Direct::pair(const QString& id, std::function<void(bool)> done) {
             return;
         }
         const auto core = state->core;
-        std::thread([self, state, core, target, path, address, type, done] {
+        std::thread([self, state, core, target, path, address, type, done, refresh] {
             Channel link;
             NexusUuid seen{}, local{};
             bool ok = link.open(path, address, type);
@@ -252,7 +270,7 @@ void Direct::pair(const QString& id, std::function<void(bool)> done) {
                      same(seen, target) && core->check(nexus_presence_id(core->raw(), &local)) && !same(local, seen);
             }
             if (ok && !state->stop) {
-                AttBytes probe{0x17};
+                AttBytes probe{static_cast<std::uint8_t>(refresh ? 0x18 : 0x17)};
                 probe.insert(probe.end(), std::begin(local.bytes), std::end(local.bytes));
                 ok = link.write(probe);
                 auto answer = ok ? link.read() : std::nullopt;
@@ -266,7 +284,7 @@ void Direct::pair(const QString& id, std::function<void(bool)> done) {
                     std::lock_guard<std::mutex> lock(state->keyMutex);
                     state->key = {};
                 }
-                ok = core->check(nexus_direct_pair_begin(core->raw(), &seen, 1, &key));
+                ok = core->check(nexus_direct_pair_begin(core->raw(), &seen, refresh ? 3 : 1, &key));
                 if (ok) {
                     std::lock_guard<std::mutex> lock(state->keyMutex);
                     state->key = key;
@@ -275,15 +293,16 @@ void Direct::pair(const QString& id, std::function<void(bool)> done) {
                 ok = false;
             }
             bool remoteDone = false;
+            const int limit = ok ? link.pairLimit() : 19;
             AttBytes input;
             while (ok && !state->stop) {
                 if (remoteDone && !same(peer, NexusUuid{})) break;
                 AttBytes output;
                 if (same(peer, NexusUuid{})) {
-                    std::uint8_t out[19]{};
+                    std::uint8_t out[128]{};
                     size_t count = 0;
                     if (!core->check(nexus_direct_pair_io_limited(core->raw(), &key, input.empty() ? nullptr : input.data(),
-                            input.size(), out, sizeof(out), &count, &peer))) {
+                            input.size(), out, limit, &count, &peer))) {
                         ok = false;
                         break;
                     }
@@ -591,19 +610,20 @@ bool Direct::write(const QString& from, const QByteArray& input) {
     if (run_ || pairRun_ || from.isEmpty() || input.isEmpty()) return false;
     auto& core = *session_->core();
     const auto kind = std::uint8_t(input[0]);
-    if (kind == 0x17) {
+    if (kind == 0x17 || kind == 0x18) {
         if (!owner_.isEmpty() || !same(pairKey_, {}) || !same(attempt_, {}) || !waiting_.isEmpty() || input.size() != 17) {
             return false;
         }
-        NexusUuid seen{}, local{}, resolved{}, key{};
+        NexusUuid seen{}, local{}, key{};
         std::copy_n(input.constData() + 1, 16, seen.bytes);
         if (!core.check(nexus_presence_id(core.raw(), &local)) || same(seen, local)) return false;
-        if (!core.check(nexus_resolve_presence(core.raw(), &seen, &resolved)) || !same(seen, resolved)) return false;
-        if (!core.check(nexus_direct_pair_begin(core.raw(), &seen, 0, &key))) return false;
+        refreshingPresence_ = kind == 0x18;
+        if (!core.check(nexus_direct_pair_begin(core.raw(), &seen, refreshingPresence_ ? 2 : 0, &key))) return false;
         pairKey_ = key;
+        pairLimit_ = 19;
         owner_ = from;
         reply_ = QByteArray(1, 0x02);
-        deadline_ = QDateTime::currentMSecsSinceEpoch() + 150000;
+        deadline_ = QDateTime::currentMSecsSinceEpoch() + (refreshingPresence_ ? 30000 : 150000);
         return true;
     }
     if (kind == 0x20 && same(pairKey_, {})) {
@@ -611,12 +631,13 @@ bool Direct::write(const QString& from, const QByteArray& input) {
     }
     if (kind == 0x20 && !same(pairKey_, {})) {
         if (owner_ != from || input.size() > 129) return false;
-        std::uint8_t out[19]{};
+        pairLimit_ = std::max(pairLimit_, static_cast<int>(input.size()) - 1);
+        std::uint8_t out[128]{};
         size_t count = 0;
         NexusUuid peer{};
         const NexusResult result = nexus_direct_pair_io_limited(
             core.raw(), &pairKey_, reinterpret_cast<const std::uint8_t*>(input.constData() + 1), input.size() - 1,
-            out, sizeof(out), &count, &peer);
+            out, pairLimit_, &count, &peer);
         if (!core.check(result)) {
             nexus_direct_cancel(core.raw(), &pairKey_);
             pairKey_ = {};
@@ -625,7 +646,7 @@ bool Direct::write(const QString& from, const QByteArray& input) {
             deadline_ = 0;
             return false;
         }
-        deadline_ = QDateTime::currentMSecsSinceEpoch() + 150000;
+        if (!refreshingPresence_) deadline_ = QDateTime::currentMSecsSinceEpoch() + 150000;
         if (!same(peer, {})) {
             pairKey_ = {};
             reply_ = QByteArray(1, 0x21);

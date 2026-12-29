@@ -143,8 +143,8 @@ public static class DirectGattHost
         }
     }
 
-    /// First-contact pairing as the central with any platform's peripheral: probe 0x17, then 0x20/0x21.
-    public static async Task<Guid> PairAsync(NexusClient core, Guid peer, BluetoothLEDevice device, CancellationToken cancel)
+    /// Manual pairing (0x17) or trusted-only presence refresh (0x18) as the BLE central.
+    public static async Task<Guid> PairAsync(NexusClient core, Guid peer, BluetoothLEDevice device, CancellationToken cancel, bool refresh = false)
     {
         const BluetoothCacheMode fresh = BluetoothCacheMode.Uncached;
         var services = await device.GetGattServicesForUuidAsync(Service, fresh).AsTask(cancel);
@@ -168,12 +168,12 @@ public static class DirectGattHost
             if (seen != peer && core.ResolvePresence(seen) != peer) throw new InvalidOperationException("pairing device");
             if (core.ResolvePresence(seen) != seen) throw new InvalidOperationException("pairing known");
             var probe = new byte[17];
-            probe[0] = 0x17;
+            probe[0] = refresh ? (byte)0x18 : (byte)0x17;
             core.PresenceId().ToByteArray(bigEndian: true).CopyTo(probe, 1);
             await WriteAsync(channel, probe, cancel);
             var answer = await ReadAsync(channel, cancel);
             if (answer.Length != 1 || answer[0] != 0x02) throw new InvalidOperationException("pairing declined");
-            return await PairLoopAsync(core, seen, true, channel, cancel);
+            return await PairLoopAsync(core, seen, true, channel, cancel, refresh);
         }
         finally
         {
@@ -189,9 +189,10 @@ public static class DirectGattHost
         return bytes;
     }
 
-    static async Task<Guid> PairLoopAsync(NexusClient core, Guid seen, bool outgoing, GattCharacteristic channel, CancellationToken cancel)
+    static async Task<Guid> PairLoopAsync(NexusClient core, Guid seen, bool outgoing, GattCharacteristic channel, CancellationToken cancel, bool refresh = false)
     {
-        var attempt = core.BeginDirectPair(seen, outgoing);
+        using var session = channel.Service.Session;
+        var attempt = core.BeginDirectPair(seen, outgoing, refresh);
         try
         {
             byte[] input = [];
@@ -201,7 +202,8 @@ public static class DirectGattHost
             {
                 cancel.ThrowIfCancellationRequested();
                 byte[] output = [];
-                if (peer == Guid.Empty) (output, peer) = core.PairDirect(attempt, input);
+                // ATT write opcode, handle and the 0x20 frame marker take four bytes.
+                if (peer == Guid.Empty) (output, peer) = core.PairDirect(attempt, input, session.MaxPduSize - 4);
                 if (remoteDone && peer != Guid.Empty) return peer;
                 await WriteAsync(channel, [0x20, .. output], cancel);
                 var reply = await ReadAsync(channel, cancel);

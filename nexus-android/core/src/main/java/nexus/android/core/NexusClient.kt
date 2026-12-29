@@ -120,19 +120,23 @@ class NexusClient {
     fun directActive(peer: UUID) = nativeDirectActive(handle, uuidBytes(peer))
 
     /** First-contact pairing over a BLE GATT pipe. Keep pumping pairDirect until it returns a peer. */
-    fun beginDirectPair(seen: UUID, outgoing: Boolean): ByteArray =
-        uuidBytes(UUID.fromString(nativeDirectPairBegin(handle, uuidBytes(seen), outgoing)))
+    fun presenceRefreshCandidate(): UUID? = nativePresenceRefreshCandidate(handle)?.let { uuidOf(it) }
+    fun beginDirectPair(seen: UUID, outgoing: Boolean, refresh: Boolean = false): ByteArray {
+        val mode = (if (refresh) 2 else 0) + (if (outgoing) 1 else 0)
+        return uuidBytes(UUID.fromString(nativeDirectPairBegin(handle, uuidBytes(seen), mode)))
+    }
 
-    fun pairDirect(attempt: ByteArray, input: ByteArray): Pair<ByteArray, UUID?> {
-        val raw = nativeDirectPairIo(handle, attempt, input)
+    fun pairDirect(attempt: ByteArray, input: ByteArray, limit: Int = 19): Pair<ByteArray, UUID?> {
+        val raw = nativeDirectPairIo(handle, attempt, input, limit.coerceIn(19, 128))
         if (raw.size < 16) return ByteArray(0) to null
         val peerBytes = raw.copyOfRange(0, 16)
         val done = peerBytes.any { it.toInt() != 0 }
         return raw.copyOfRange(16, raw.size) to if (done) uuidOf(peerBytes) else null
     }
 
-    private external fun nativeDirectPairBegin(handle: Long, seen: ByteArray, outgoing: Boolean): String
-    private external fun nativeDirectPairIo(handle: Long, attempt: ByteArray, input: ByteArray): ByteArray
+    private external fun nativePresenceRefreshCandidate(handle: Long): ByteArray?
+    private external fun nativeDirectPairBegin(handle: Long, seen: ByteArray, mode: Int): String
+    private external fun nativeDirectPairIo(handle: Long, attempt: ByteArray, input: ByteArray, limit: Int): ByteArray
 
     /** Route and measured quality without blocking. */
     fun quality(peer: UUID): ConnectionQuality? = nativeQuality(handle, uuidBytes(peer))?.let(::connectionQuality)

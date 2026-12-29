@@ -2182,6 +2182,13 @@ final class AppModel: ObservableObject {
         // The poll runs every second. Publishing a list that did not change redraws the open page each time,
         // and on the Clipboard page every such redraw leaves a tracking record behind in SwiftUI.
         if let found = try? client.devices() {
+            if trusting == nil, let radio, direct?.radio.canPair?() == true,
+               found.contains(where: { $0.bluetooth && $0.trust == .unknown }),
+               let seen = client.presenceRefreshCandidate() {
+                radio.requestPair(seen, core: client, refresh: true) { [weak self] ok, _ in
+                    if ok { self?.refresh() }
+                }
+            }
             appleDirect?.update(found)
             let ports = Dictionary(uniqueKeysWithValues: found.compactMap { device in
                 appleDirect?.desktopPort(device.id).map { (device.id, $0) }

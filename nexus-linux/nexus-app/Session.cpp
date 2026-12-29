@@ -14,6 +14,7 @@
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QTimer>
+#include <QUuid>
 
 #include <algorithm>
 #include <chrono>
@@ -289,6 +290,14 @@ void Session::refresh() {
     const auto previousDevices = devices_;
     const auto previousSelected = selectedId_;
     devices_ = keepDevices(withOffline(core_->discover()), held_, nowMs());
+    if (trusting_.isEmpty() && pairOverBluetooth && std::any_of(devices_.begin(), devices_.end(),
+            [](const Device& d) { return d.trust == 0 && d.online && d.bluetooth; })) {
+        NexusUuid seen{};
+        if (core_->check(nexus_presence_refresh_candidate(core_->raw(), &seen))) {
+            const auto id = QString::fromStdString(formatUuid(seen.bytes));
+            if (!QUuid(id).isNull()) pairOverBluetooth(id, true, [](bool) {});
+        }
+    }
     // A short BLE presence may omit the name and platform; a confirmed device keeps its trusted identity.
     for (auto& device : devices_) {
         if (!device.name.empty() && !device.platform.empty()) {
@@ -619,7 +628,7 @@ void Session::trustDevice(const QString& id) {
             emit changed();
             return;
         }
-        pairOverBluetooth(id, [self](bool connected) {
+        pairOverBluetooth(id, false, [self](bool connected) {
             QMetaObject::invokeMethod(qApp, [self, connected] {
                 if (!self) {
                     return;

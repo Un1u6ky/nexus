@@ -154,6 +154,7 @@ pub struct IdentityInfo {
 
 struct Inner {
     radio: Mutex<Option<radio::Pairing>>,
+    refresh_probes: Mutex<radio::RefreshProbes>,
     active_direct: Mutex<Option<direct::Active>>,
     direct: Mutex<Option<direct::Attempt>>,
     config: NodeConfig,
@@ -466,6 +467,7 @@ impl NexusNode {
             runtime,
             inner: Arc::new(Inner {
                 radio: Mutex::new(None),
+                refresh_probes: Mutex::default(),
                 active_direct: Mutex::new(None),
                 direct: Mutex::new(None),
                 advertised: Arc::new(Mutex::new(identity.capabilities.clone())),

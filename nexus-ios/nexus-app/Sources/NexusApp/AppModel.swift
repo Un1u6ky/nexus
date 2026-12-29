@@ -1524,6 +1524,13 @@ final class AppModel: ObservableObject {
         // about 35 ms on the main thread, so only a change is written.
         if let found {
             if active { hotspot?.poll(); appleDirect?.update(found) }
+            if active, trusting == nil, let client, let radio, hotspot?.radio.canPair?() == true,
+               found.contains(where: { $0.bluetooth && $0.trust == .unknown }),
+               let seen = client.presenceRefreshCandidate() {
+                radio.requestPair(seen, core: client, refresh: true) { [weak self] ok, _ in
+                    Task { @MainActor in if ok { self?.refresh() } }
+                }
+            }
             display.directPorts = Dictionary(uniqueKeysWithValues: found.compactMap { device in
                 appleDirect?.desktopPort(device.id).map { (device.id, $0) }
             })

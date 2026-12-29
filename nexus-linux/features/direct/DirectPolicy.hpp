@@ -1,10 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
 
 namespace nexus::direct {
+
+// ATT opcode and handle plus the Direct frame marker occupy four bytes.
+constexpr int pairPayload(int mtu) { return std::clamp(mtu - 4, 19, 128); }
 
 using Address = std::array<std::uint8_t, 4>;
 bool canHost(const std::string& platform, int trust, bool nearby, bool lan);

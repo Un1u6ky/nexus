@@ -13,6 +13,9 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
     string? owner;
     Guid peer, attempt;
     bool pairing;
+    bool refreshingPresence;
+    int pairLimit;
+    GattSession? pairSession;
     byte[] reply = [];
     byte[]? address;
     DateTime expires;
@@ -76,6 +79,12 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
                 try
                 {
                     Advance(session, packet);
+                    if (pairing && pairSession == null)
+                    {
+                        pairSession = args.Session;
+                        pairSession.SessionStatusChanged += PairStatusChanged;
+                        if (pairSession.SessionStatus == GattSessionStatus.Closed) Reset();
+                    }
                     request.Respond();
                 }
                 catch (Exception)
@@ -89,19 +98,30 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
         finally { deferral.Complete(); }
     }
 
+    void PairStatusChanged(GattSession sender, GattSessionStatusChangedEventArgs change)
+    {
+        if (change.Status != GattSessionStatus.Closed) return;
+        lock (gate)
+        {
+            if (sender == pairSession) Reset();
+        }
+    }
+
     void Advance(string session, byte[] packet)
     {
         if (owner == null)
         {
             if (packet.Length != 17) throw new InvalidOperationException();
             var seen = new Guid(packet.AsSpan(1), bigEndian: true);
-            if (packet[0] == 0x17)
+            if (packet[0] is 0x17 or 0x18)
             {
-                if (core.ResolvePresence(seen) != seen || seen == core.PresenceId()) throw new InvalidOperationException();
-                attempt = core.BeginDirectPair(seen, false);
+                if (seen == core.PresenceId()) throw new InvalidOperationException();
+                refreshingPresence = packet[0] == 0x18;
+                attempt = core.BeginDirectPair(seen, false, refreshingPresence);
                 pairing = true;
+                pairLimit = 19;
                 owner = session;
-                expires = DateTime.UtcNow.AddSeconds(150);
+                expires = DateTime.UtcNow.AddSeconds(refreshingPresence ? 30 : 150);
                 reply = [0x02];
                 return;
             }
@@ -134,7 +154,8 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
         if (pairing)
         {
             if (packet.Length == 0 || packet.Length > 129 || packet[0] != 0x20) throw new InvalidOperationException();
-            var (output, done) = core.PairDirect(attempt, packet[1..]);
+            pairLimit = Math.Max(pairLimit, packet.Length - 1);
+            var (output, done) = core.PairDirect(attempt, packet[1..], pairLimit);
             if (done != Guid.Empty)
             {
                 attempt = Guid.Empty;
@@ -145,7 +166,7 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
             else
             {
                 reply = [0x20, .. output];
-                expires = DateTime.UtcNow.AddSeconds(150);
+                if (!refreshingPresence) expires = DateTime.UtcNow.AddSeconds(150);
             }
             return;
         }
@@ -225,6 +246,11 @@ public sealed class DirectReceiver(NexusClient core, Func<string, CancellationTo
 
     void Reset()
     {
+        if (pairSession != null)
+        {
+            pairSession.SessionStatusChanged -= PairStatusChanged;
+            pairSession = null;
+        }
         if (attempt != Guid.Empty) core.CancelDirect(attempt);
         attempt = Guid.Empty;
         pairing = false;

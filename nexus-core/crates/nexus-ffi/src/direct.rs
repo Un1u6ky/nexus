@@ -184,6 +184,19 @@ pub unsafe extern "C" fn nexus_direct_cancel(core: *mut NexusCore, attempt: *con
 }
 
 /// # Safety
+/// `seen` must be writable and `core` live. A nil UUID means no work.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_presence_refresh_candidate(core: *mut NexusCore, seen: *mut NexusUuid) -> NexusResult {
+    guard(|| {
+        if core.is_null() || seen.is_null() {
+            return bad_argument();
+        }
+        *seen = uuid_of((*core).node.presence_refresh_candidate().unwrap_or_default());
+        ok()
+    })
+}
+
+/// # Safety
 /// The UUIDs and core follow the crate rules.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_direct_pair_begin(
@@ -193,13 +206,16 @@ pub unsafe extern "C" fn nexus_direct_pair_begin(
     attempt: *mut NexusUuid,
 ) -> NexusResult {
     guard(|| {
-        if core.is_null() || seen.is_null() || attempt.is_null() || !matches!(outgoing, 0 | 1) {
+        if core.is_null() || seen.is_null() || attempt.is_null() || !matches!(outgoing, 0..=3) {
             return bad_argument();
         }
-        match (*core)
-            .node
-            .direct_pair_begin(uuid_from(&*seen), outgoing != 0)
-        {
+        let node = &(*core).node;
+        let result = if outgoing >= 2 {
+            node.direct_refresh_begin(uuid_from(&*seen), outgoing == 3)
+        } else {
+            node.direct_pair_begin(uuid_from(&*seen), outgoing == 1)
+        };
+        match result {
             Ok(id) => {
                 *attempt = uuid_of(id);
                 ok()

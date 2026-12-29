@@ -648,7 +648,7 @@ impl NexusNode {
                     fp,
                     &shared,
                     !server,
-                    Some(peer),
+                    session::DirectTarget::Wifi(peer),
                     &binding[..],
                 )
                 .await?;
@@ -1064,17 +1064,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn first_contact_over_ble_compares_one_code_and_never_needs_a_lan() {
+    fn radio_exchange(a: &NexusNode, b: &NexusNode, first_contact: bool) -> Result<(), NexusError> {
+        let outgoing = a.direct_pair_begin(b.presence_id(), true)?;
+        let incoming = b.direct_pair_begin(a.presence_id(), false)?;
+        pump_radio(a, b, outgoing, incoming, first_contact)
+    }
+
+    fn pump_radio(a: &NexusNode, b: &NexusNode, outgoing: Uuid, incoming: Uuid, first_contact: bool) -> Result<(), NexusError> {
         use crate::NexusEvent;
-        let pair = Pair {
-            host: node(),
-            client: node(),
-        };
-        let a = &pair.host;
-        let b = &pair.client;
-        let outgoing = a.direct_pair_begin(b.presence_id(), true).unwrap();
-        let incoming = b.direct_pair_begin(a.presence_id(), false).unwrap();
         let mut ids = [None, None];
         let mut codes = [None, None];
         let mut pending = vec![];
@@ -1086,7 +1083,7 @@ mod tests {
                     continue;
                 }
                 let mut output = [0; 19];
-                let (n, done) = node.direct_pair_io(id, &pending, &mut output).unwrap();
+                let (n, done) = node.direct_pair_io(id, &pending, &mut output)?;
                 assert!(n <= 19);
                 ids[i] = done;
                 pending = output[..n].to_vec();
@@ -1095,6 +1092,7 @@ mod tests {
                         device_id, code, ..
                     } = event
                     {
+                        assert!(first_contact, "presence recovery must never ask to pair");
                         if codes[i].is_none() {
                             codes[i] = Some(code);
                             node.decide_pairing(device_id, true).unwrap();
@@ -1104,7 +1102,8 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(codes[0].is_some() && codes[0] == codes[1]);
+        assert_eq!(codes[0].is_some(), first_contact);
+        assert_eq!(codes[0], codes[1]);
         assert_eq!(
             ids,
             [Some(b.identity().device_id), Some(a.identity().device_id)]
@@ -1112,7 +1111,146 @@ mod tests {
         assert_eq!(a.resolve_presence(b.presence_id()), b.identity().device_id);
         assert_eq!(b.resolve_presence(a.presence_id()), a.identity().device_id);
         assert!(!a.direct_busy() && !b.direct_busy());
+        Ok(())
+    }
+
+    #[test]
+    fn first_contact_over_ble_compares_one_code_and_never_needs_a_lan() {
+        let pair = Pair { host: node(), client: node() };
+        radio_exchange(&pair.host, &pair.client, true).unwrap();
         pair.challenge();
+    }
+
+    #[test]
+    fn ble_recovers_a_missed_rotation_without_pairing_or_a_lan() {
+        let pair = Pair::new();
+        let (a, b) = (&pair.host, &pair.client);
+        let others = Pair::new();
+        let c = &others.host;
+        trust(a, c);
+        trust(c, a);
+        radio_exchange(b, a, false).unwrap();
+        radio_exchange(c, a, false).unwrap();
+        a.remove_trust(c.identity().device_id).unwrap();
+        let seen = a.presence_id();
+        assert_eq!(b.resolve_presence(seen), seen);
+        assert_eq!(a.resolve_presence(b.presence_id()), b.identity().device_id);
+        b.note_nearby(seen, "nearby", "macos", "");
+        radio_exchange(b, a, false).unwrap();
+        let saved = crate::TrustStore::load(&b.inner.trust_path).unwrap();
+        assert_eq!(saved.resolve_presence(seen.as_bytes()), Some(a.identity().device_id));
+        let peers = b.discover().unwrap();
+        assert!(peers.iter().any(|p| p.device_id == a.identity().device_id && p.bluetooth));
+        assert!(!peers.iter().any(|p| p.device_id == seen));
+        assert_eq!(a.direct_pair_begin(c.presence_id(), false), Err(NexusError::Rejected));
+        assert_eq!(c.resolve_presence(seen), seen);
+        pair.challenge();
+    }
+
+    fn scheduled(a: &NexusNode) -> Option<Uuid> {
+        a.presence_refresh_candidate().or_else(|| a.refresh_candidate_at(Instant::now() + Duration::from_secs(4)))
+    }
+
+    #[test]
+    fn auto_refresh_recovers_offline_peer_and_stops_probing() {
+        let pair = Pair::new();
+        let (a, b) = (&pair.host, &pair.client);
+        radio_exchange(a, b, false).unwrap();
+        b.rotate_presence_key().unwrap();
+        let seen = b.presence_id();
+        let info = b.identity();
+        a.note_nearby(seen, &info.device_name, &info.platform, "");
+        assert_eq!(scheduled(a), Some(seen));
+        assert_eq!(a.presence_refresh_candidate(), None);
+        let outgoing = a.direct_refresh_begin(seen, true).unwrap();
+        let incoming = b.direct_refresh_begin(a.presence_id(), false).unwrap();
+        pump_radio(a, b, outgoing, incoming, false).unwrap();
+        assert_eq!(a.resolve_presence(seen), info.device_id);
+        assert_eq!(a.direct_refresh_begin(seen, true), Err(NexusError::Rejected));
+        let saved = crate::TrustStore::load(&a.inner.trust_path).unwrap();
+        assert_eq!(saved.resolve_presence(seen.as_bytes()), Some(info.device_id));
+        pair.challenge();
+    }
+
+    #[test]
+    fn automatic_probes_stagger_and_recover_when_both_keys_changed() {
+        let pair = Pair::new();
+        let (a, b) = (&pair.host, &pair.client);
+        radio_exchange(a, b, false).unwrap();
+        a.rotate_presence_key().unwrap();
+        b.rotate_presence_key().unwrap();
+        let (first, second) = if a.presence_id() < b.presence_id() { (a, b) } else { (b, a) };
+        for (local, other) in [(first, second), (second, first)] {
+            local.note_nearby(other.presence_id(), "", &other.identity().platform, "");
+        }
+        assert_eq!(second.presence_refresh_candidate(), None);
+        assert_eq!(first.presence_refresh_candidate(), Some(second.presence_id()));
+        let outgoing = first.direct_refresh_begin(second.presence_id(), true).unwrap();
+        let incoming = second.direct_refresh_begin(first.presence_id(), false).unwrap();
+        pump_radio(first, second, outgoing, incoming, false).unwrap();
+        for (local, other) in [(first, second), (second, first)] {
+            let now = Instant::now() + Duration::from_secs(70);
+            local.note_observed_at(other.presence_id(), "", &other.identity().platform, "", "", 0, super::super::SightSource::Bluetooth, now);
+            assert_eq!(local.refresh_candidate_at(now), None);
+            assert_eq!(local.refresh_candidate_at(now + Duration::from_secs(4)), None);
+        }
+    }
+
+    #[test]
+    fn automatic_probe_obeys_cooldown_and_removal() {
+        let pair = Pair::new();
+        let (a, b) = (&pair.host, &pair.client);
+        let info = b.identity();
+        let seen = b.presence_id();
+        a.note_nearby(seen, &info.device_name, &info.platform, "");
+        assert_eq!(scheduled(a), Some(seen));
+        assert_eq!(a.refresh_candidate_at(Instant::now() + Duration::from_secs(20)), None);
+        a.remove_trust(info.device_id).unwrap();
+        let outgoing = a.direct_refresh_begin(seen, true).unwrap();
+        let incoming = b.direct_refresh_begin(a.presence_id(), false).unwrap();
+        assert!(pump_radio(a, b, outgoing, incoming, false).is_err());
+        assert_eq!(b.resolve_presence(a.presence_id()), a.presence_id());
+    }
+
+    #[test]
+    fn auto_refresh_rejects_a_namesake_and_never_falls_back_to_pairing() {
+        let pair = Pair::new();
+        let other = Pair::new();
+        let (a, stranger) = (&pair.host, &other.host);
+        let seen = stranger.presence_id();
+        let info = pair.client.identity();
+        a.note_nearby(seen, &info.device_name, &info.platform, "");
+        assert_eq!(scheduled(a), Some(seen));
+        let outgoing = a.direct_refresh_begin(seen, true).unwrap();
+        let incoming = stranger.direct_refresh_begin(a.presence_id(), false).unwrap();
+        assert!(pump_radio(a, stranger, outgoing, incoming, false).is_err());
+        assert_eq!(a.resolve_presence(seen), seen);
+        assert_eq!(stranger.resolve_presence(a.presence_id()), a.presence_id());
+        assert_eq!(a.trust_label(stranger.identity().device_id, ""), "unknown");
+    }
+
+    #[test]
+    fn ble_refresh_handles_two_rotations_and_rejects_asymmetric_trust() {
+        let pair = Pair::new();
+        let (a, b) = (&pair.host, &pair.client);
+        radio_exchange(a, b, false).unwrap();
+        a.rotate_presence_key().unwrap();
+        b.rotate_presence_key().unwrap();
+        radio_exchange(a, b, false).unwrap();
+        a.block(b.identity().device_id).unwrap();
+        assert_eq!(a.direct_pair_begin(b.presence_id(), false), Err(NexusError::Rejected));
+
+        for client_trusted in [true, false] {
+            let one = Pair { host: node(), client: node() };
+            if client_trusted {
+                trust(&one.client, &one.host);
+            } else {
+                trust(&one.host, &one.client);
+            }
+            assert!(radio_exchange(&one.client, &one.host, false).is_err());
+            assert_eq!(one.host.resolve_presence(one.client.presence_id()), one.client.presence_id());
+            assert_eq!(one.client.resolve_presence(one.host.presence_id()), one.host.presence_id());
+        }
     }
 
     #[test]

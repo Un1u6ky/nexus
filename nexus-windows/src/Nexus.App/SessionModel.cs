@@ -24,6 +24,8 @@ public sealed class SessionModel : IDisposable, IWebBackend
     NexusClient? client;
     BluetoothNearby? radio;
     Nexus.Direct.DirectService? direct;
+    readonly CancellationTokenSource stopPresence = new();
+    Task presenceRefresh = Task.CompletedTask;
     public Func<string, CancellationToken, Task<bool>>? ApproveDirect { get; set; }
     public Func<bool>? DirectBusy { get; set; }
     public bool DirectAvailable => direct is not null && client is not null;
@@ -1027,11 +1029,14 @@ public sealed class SessionModel : IDisposable, IWebBackend
         }
 
         disposed = true;
+        stopPresence.Cancel();
         FindTone.Stop();
         if (client is { } core && direct is { } service)
-            _ = Task.WhenAll(service.StopAsync(), radio?.DirectReceiver?.StopAsync() ?? Task.CompletedTask).ContinueWith(_ => { radio?.Dispose(); core.Dispose(); }, TaskScheduler.Default);
+            _ = Task.WhenAll(presenceRefresh, service.StopAsync(), radio?.DirectReceiver?.StopAsync() ?? Task.CompletedTask)
+                .ContinueWith(_ => { stopPresence.Dispose(); radio?.Dispose(); core.Dispose(); }, TaskScheduler.Default);
         else
         {
+            stopPresence.Dispose();
             radio?.Dispose();
             client?.Dispose();
         }
@@ -1309,6 +1314,21 @@ public sealed class SessionModel : IDisposable, IWebBackend
         return "File";
     }
 
+    async Task RefreshPresenceAsync(BluetoothNearby nearby, Guid seen)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopPresence.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(35));
+            await nearby.PairAsync(seen, timeout.Token, refresh: true).ConfigureAwait(false);
+            dispatcher.TryEnqueue(Refresh);
+        }
+        catch (Exception)
+        {
+            // A stale sighting or a peer without refresh support is normal.
+        }
+    }
+
     public void Refresh()
     {
         if (client is null)
@@ -1320,11 +1340,18 @@ public sealed class SessionModel : IDisposable, IWebBackend
         {
             var selectedId = selected?.DeviceId;
             var live = client.Devices().Select(Map).OrderBy(device => device.DeviceId).ToArray();
+            if (!disposed && presenceRefresh.IsCompleted && direct?.Busy != true && Trusting is null && radio is { } nearby && DirectBusy?.Invoke() != true &&
+                live.Any(d => d.Trust == TrustState.Unknown && d.Transports.Contains(TransportKind.Bluetooth)))
+            {
+                var seen = client.PresenceRefreshCandidate();
+                if (seen != Guid.Empty) presenceRefresh = Task.Run(() => RefreshPresenceAsync(nearby, seen));
+            }
             foreach (var device in live.Where(d => d.Transports.Contains(TransportKind.Direct)))
                 client.PollDirect(device.DeviceId, DirectBusy?.Invoke() == true);
             // The original first-contact Mac pairing uses the PC as BLE central.
-            direct?.Poll(live.Where(d => d.CanTryDirect && d.Platform == DevicePlatform.Macos && d.Trust == TrustState.Unknown)
-                .Select(d => d.DeviceId).ToArray());
+            if (presenceRefresh.IsCompleted)
+                direct?.Poll(live.Where(d => d.CanTryDirect && d.Platform == DevicePlatform.Macos && d.Trust == TrustState.Unknown)
+                    .Select(d => d.DeviceId).ToArray());
 
             var trusted = client.Trusted().OrderBy(record => record.Id).ToArray();
             var found = DeviceRows.Keep(WithOffline(live, trusted), keptDevices, DateTimeOffset.UtcNow);

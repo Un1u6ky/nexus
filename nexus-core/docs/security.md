@@ -72,6 +72,7 @@ Linux также проверяет состояние блокировки ра
 
 - Телефон и компьютер объявляют сервис Nexus по Bluetooth LE. В объявлении и в читаемой характеристике лежат сменяемый идентификатор (тот же, что в mDNS), порт, IPv4-адреса и имя устройства. Постоянного идентификатора нет; узнать устройство при следующей встрече посторонний может по имени и адресам, но не по идентификатору. Bluetooth-адрес радио меняют сами системы (iOS, macOS, Android); BlueZ на Linux и Windows могут держать постоянный адрес.
 - Команда поиска по Bluetooth проверяется так же, как по сети: подпись, срок, доверенный ключ.
+- При автоматическом обновлении ключей присутствия (`0x18`) совпадение имени и платформы может вызвать пробу. До передачи сертификатов обе стороны доказывают знание общего ключа пары на свежих случайных числах. Ядро сверяет подписанное `HELLO` с той же записью доверия. Чужое устройство не получает ключ присутствия и не вызывает окно сопряжения этой пробой.
 - **может предложить сопряжение по Bluetooth**: незнакомое устройство рядом может записать пробу `0x17` со своим сменяемым идентификатором; в ответ оно получает `0x02` и канал GATT для обычного NXS1/TLS. Доверия это не даёт: оба человека всё равно подтверждают один и тот же шестизначный код, а обмен до подтверждения ограничен теми же сроками и лимитами сопряжения. Старые сборки пробу не понимают и отклоняют её.
 - Уведомления iPhone на Windows и Linux идут по ANCS через обычное системное сопряжение Bluetooth. Их защищает шифрование Bluetooth, а не Nexus.
 
@@ -206,6 +207,7 @@ Anyone on the same Wi-Fi or the same Tailscale network:
 
 - The phone and the computer announce a Nexus service over Bluetooth LE. The announcement and a readable characteristic hold the rotating identifier (the same as in mDNS), the port, the IPv4 addresses, and the device name. There is no permanent identifier; a stranger can recognize the device next time by its name and addresses, but not by an identifier. The systems change the radio's Bluetooth address themselves (iOS, macOS, Android); BlueZ on Linux and Windows may keep a fixed one.
 - The find command over Bluetooth is checked the same way as over the network: signature, expiry, trusted key.
+- During automatic presence key refresh (`0x18`), a matching name and platform can trigger a probe. Before sending certificates, both sides prove knowledge of the shared pair key using fresh random challenges. The core checks the signed `HELLO` against the same trust record. A stranger cannot obtain the presence key or trigger a pairing prompt through this probe.
 - **can offer pairing over Bluetooth**: a stranger nearby can write probe `0x17` with its rotating identifier; in reply it gets `0x02` and a GATT channel for the ordinary NXS1/TLS pairing. This grants no trust: both people still confirm the same six-digit code, and the pre-confirmation exchange stays within the same pairing timeouts and limits. Older builds do not know the probe and reject it.
 - iPhone notifications on Windows and Linux come over ANCS through ordinary system Bluetooth pairing. Bluetooth encryption protects them, not Nexus.
 

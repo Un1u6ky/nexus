@@ -23,6 +23,7 @@ sealed class BluetoothNearby : IDisposable
 
     readonly NexusClient client;
     readonly HashSet<ulong> reading = new();
+    readonly HashSet<ulong> pairing = new();
     /// What the last read of a device gave (a Mac, an iPhone): its address type, name, and the payload.
     readonly Dictionary<ulong, (BluetoothAddressType Type, string Name, byte[] Data)> readKnown = new();
     readonly Dictionary<ulong, DateTimeOffset> lastGatt = new();
@@ -134,18 +135,27 @@ sealed class BluetoothNearby : IDisposable
         this.client = client;
     }
 
-    /// First-contact pairing with an unconfirmed device nearby over BLE.
-    public async Task<Guid> PairAsync(Guid id, CancellationToken cancel)
+    public async Task<Guid> PairAsync(Guid id, CancellationToken cancel, bool refresh = false)
     {
         Radio radio;
         lock (radiosGate)
         {
             if (!radios.TryGetValue(id, out radio)) throw new InvalidOperationException();
+            if (!pairing.Add(radio.Address)) throw new InvalidOperationException();
         }
-        using var quiet = Quiet();
-        using var device = await BluetoothLEDevice.FromBluetoothAddressAsync(radio.Address, radio.Type).AsTask(cancel);
-        if (device == null) throw new InvalidOperationException();
-        return await Nexus.Direct.DirectGattHost.PairAsync(client, id, device, cancel);
+        try
+        {
+            using var quiet = Quiet();
+            using var device = await BluetoothLEDevice.FromBluetoothAddressAsync(radio.Address, radio.Type).AsTask(cancel);
+            if (device == null) throw new InvalidOperationException();
+            var peer = await Nexus.Direct.DirectGattHost.PairAsync(client, id, device, cancel, refresh);
+            lock (radiosGate) radios[peer] = radio;
+            return peer;
+        }
+        finally
+        {
+            lock (radiosGate) pairing.Remove(radio.Address);
+        }
     }
 
     public async Task<Nexus.Direct.DirectHotspot> PrepareDirectAsync(Guid id, bool manual, CancellationToken cancel, Action accepted)
@@ -834,6 +844,7 @@ sealed class BluetoothNearby : IDisposable
 
     void StartRead(ulong address, BluetoothAddressType type, string name)
     {
+        if (IsPairing(address)) return;
         lock (lastGatt)
         {
             if (lastGatt.TryGetValue(address, out var seen) && DateTimeOffset.UtcNow - seen < TimeSpan.FromSeconds(4))
@@ -962,6 +973,7 @@ sealed class BluetoothNearby : IDisposable
                                     pending = null;
                                 }
                                 await Task.Delay(TimeSpan.FromSeconds(12), stop);
+                                while (IsPairing(address)) await Task.Delay(500, stop);
                                 quiet = Quiet(pauseService: false);
                                 var fresh = await info.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(stop).WaitAsync(limit, stop);
                                 if (fresh.Status != GattCommunicationStatus.Success) break;
@@ -1136,8 +1148,14 @@ sealed class BluetoothNearby : IDisposable
     /// A phone without the link characteristic (Android, an older Nexus) is asked again after this.
     static readonly TimeSpan NoLinkFor = TimeSpan.FromMinutes(5);
 
+    bool IsPairing(ulong address)
+    {
+        lock (radiosGate) return pairing.Contains(address);
+    }
+
     async Task ShareIfLinked(ulong address, BluetoothAddressType type)
     {
+        if (IsPairing(address)) return;
         lock (linkedPhones)
         {
             if (noLink.TryGetValue(address, out var at) && DateTimeOffset.UtcNow - at < NoLinkFor)

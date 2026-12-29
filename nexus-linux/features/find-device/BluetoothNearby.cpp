@@ -383,6 +383,7 @@ void BluetoothNearby::propertiesChanged(const QDBusMessage& message) {
         }
         // A half-written ring from a device that went away is not kept.
         writes_.forget(path.toStdString());
+        if (directDisconnected) directDisconnected(path);
         for (auto it = linkFinds_.begin(); it != linkFinds_.end();) {
             it = it->first.startsWith(path + "/") ? linkFinds_.erase(it) : std::next(it);
         }
@@ -490,6 +491,7 @@ void BluetoothNearby::seen(const QString& path, const QVariantMap& device, bool 
 }
 
 void BluetoothNearby::readInfo(const QString& path) {
+    if (directBusy && directBusy(path)) return;
     for (const auto& [id, knownPath] : pathOf_) {
         if (knownPath != path) continue;
         const auto known = knownPresence_.find(id);

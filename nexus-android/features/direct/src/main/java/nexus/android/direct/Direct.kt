@@ -70,6 +70,8 @@ class Direct(
     private var closed = false
     private var onReady: ((Boolean) -> Unit)? = null
     private var pairAttempt: ByteArray? = null
+    private var refreshingPresence = false
+    private var pairLimit = 19
     private var pairing: DirectPairing? = null
     /** Called on the main thread when a pairing over BLE finishes on either side. */
     var onPaired: ((UUID) -> Unit)? = null
@@ -129,8 +131,14 @@ class Direct(
         complete(false)
     }
 
-    /** First-contact pairing with an untrusted device nearby over BLE. */
-    @Synchronized fun pair(id: UUID, done: (Boolean) -> Unit) {
+    @Synchronized fun refreshPresence() {
+        expireOwner()
+        if (closed || Build.VERSION.SDK_INT < 29 || pairing != null || running || attempt != null || group != null || owner != null || busy()) return
+        val id = core.presenceRefreshCandidate() ?: return
+        pair(id, refresh = true) {}
+    }
+
+    @Synchronized fun pair(id: UUID, refresh: Boolean = false, done: (Boolean) -> Unit) {
         if (closed || Build.VERSION.SDK_INT < 29 || pairing != null || running || attempt != null || group != null || owner != null) {
             done(false)
             return
@@ -141,7 +149,7 @@ class Direct(
             return
         }
         var created: DirectPairing? = null
-        created = DirectPairing(context, core, target, id) { ok, peer ->
+        created = DirectPairing(context, core, target, id, refresh) { ok, peer ->
             main.post {
                 synchronized(this@Direct) {
                     if (pairing === created) pairing = null
@@ -151,7 +159,13 @@ class Direct(
             }
         }
         pairing = created
-        created.start()
+        try {
+            created.start()
+        } catch (_: SecurityException) {
+            created.cancel()
+            pairing = null
+            done(false)
+        }
     }
 
     private fun complete(ok: Boolean) {
@@ -268,6 +282,12 @@ class Direct(
         expires = 0
     }
 
+    @Synchronized fun disconnected(address: String) {
+        if (owner == address && (pairAttempt != null || reply?.contentEquals(byteArrayOf(0x21)) == true)) {
+            failPairing()
+        }
+    }
+
     @Synchronized fun read(address: String): ByteArray? {
         if (closed || Build.VERSION.SDK_INT < 29) return null
         expireOwner()
@@ -285,17 +305,19 @@ class Direct(
         val now = SystemClock.elapsedRealtime()
         return runCatching {
             val kind = bytes[0].toInt() and 0xff
-            if (kind == 0x17) {
+            if (kind == 0x17 || kind == 0x18) {
                 if (owner != null || attempt != null || pairAttempt != null || running || busy()) return false
                 if (bytes.size != 17) return false
                 val seen = uuidOf(bytes.copyOfRange(1, 17))
                 val local = core.presenceId() ?: return false
-                if (seen == local || core.resolvePresence(seen) != seen) return false
-                val key = core.beginDirectPair(seen, outgoing = false)
+                if (seen == local) return false
+                refreshingPresence = kind == 0x18
+                pairLimit = 19
+                val key = core.beginDirectPair(seen, outgoing = false, refresh = refreshingPresence)
                 pairAttempt = key
                 owner = address
                 reply = byteArrayOf(0x02)
-                expires = SystemClock.elapsedRealtime() + 150_000L
+                expires = SystemClock.elapsedRealtime() + if (refreshingPresence) 30_000L else 150_000L
                 return true
             }
             if (kind == 0x20) {
@@ -304,8 +326,9 @@ class Direct(
                 }
                 val key = pairAttempt ?: return false
                 if (owner != address || bytes.size > 129) return false
-                val (output, done) = core.pairDirect(key, bytes.copyOfRange(1, bytes.size))
-                expires = SystemClock.elapsedRealtime() + 150_000L
+                pairLimit = maxOf(pairLimit, bytes.size - 1)
+                val (output, done) = core.pairDirect(key, bytes.copyOfRange(1, bytes.size), pairLimit)
+                if (!refreshingPresence) expires = SystemClock.elapsedRealtime() + 150_000L
                 if (done != null) {
                     pairAttempt = null
                     reply = byteArrayOf(0x21)

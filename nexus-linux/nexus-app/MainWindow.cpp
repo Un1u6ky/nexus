@@ -215,8 +215,8 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     auto cancelDirect = [find](const QString& id) {
         if (auto* link = find->direct()) link->cancelConnect(id);
     };
-    session_->pairOverBluetooth = [find](const QString& id, std::function<void(bool)> done) {
-        if (auto* link = find->direct()) link->pair(id, std::move(done));
+    session_->pairOverBluetooth = [find](const QString& id, bool refresh, std::function<void(bool)> done) {
+        if (auto* link = find->direct()) link->pair(id, std::move(done), refresh);
         else done(false);
     };
     media->connectDirect = connectDirect;

@@ -225,6 +225,7 @@ NexusResult nexus_direct_step(NexusCore *core, const NexusUuid *attempt, const u
 NexusResult nexus_direct_credentials(NexusCore *core, const NexusUuid *attempt, uint8_t out_ssid[33], uint8_t out_password[33]);
 /* Pairing uses the normal prompt. Pump 0..128 bytes until out_peer is nonzero.
    Open blocks on a worker thread. IPv4 addresses are in network byte order. */
+NexusResult nexus_presence_refresh_candidate(NexusCore *core, NexusUuid *seen);
 NexusResult nexus_direct_pair_begin(NexusCore *core, const NexusUuid *seen, int32_t outgoing, NexusUuid *attempt);
 NexusResult nexus_direct_pair_io(NexusCore *core, const NexusUuid *attempt, const uint8_t *input, size_t len, uint8_t output[128], size_t *count, NexusUuid *out_peer);
 /* As nexus_direct_pair_io, with an explicit output buffer capacity (1..512); writes at most output_len bytes. */

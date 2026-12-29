@@ -362,17 +362,24 @@ public sealed class NexusClient : IDisposable
         return secret;
     }
 
-    public Guid BeginDirectPair(Guid id, bool outgoing)
+    public Guid PresenceRefreshCandidate()
+    {
+        Check(NexusNative.PresenceRefreshCandidate(Handle, out var seen));
+        return NexusNative.ReadUuid(seen);
+    }
+
+    public Guid BeginDirectPair(Guid id, bool outgoing, bool refresh = false)
     {
         var seen = NexusNative.WriteUuid(id);
-        Check(NexusNative.DirectPairBegin(Handle, ref seen, outgoing ? 1 : 0, out var attempt));
+        var mode = (refresh ? 2 : 0) + (outgoing ? 1 : 0);
+        Check(NexusNative.DirectPairBegin(Handle, ref seen, mode, out var attempt));
         return NexusNative.ReadUuid(attempt);
     }
 
-    public (byte[] Packet, Guid Peer) PairDirect(Guid id, byte[] input)
+    public (byte[] Packet, Guid Peer) PairDirect(Guid id, byte[] input, int limit = 19)
     {
         var attempt = NexusNative.WriteUuid(id);
-        var output = new byte[19];
+        var output = new byte[Math.Clamp(limit, 19, 128)];
         Check(NexusNative.DirectPairIoLimited(Handle, ref attempt, input, (nuint)input.Length, output, (nuint)output.Length, out var count, out var peer));
         return (output[..checked((int)count)], NexusNative.ReadUuid(peer));
     }
@@ -1165,6 +1172,9 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_udp_key")]
     public static extern Result UdpKey(IntPtr core, ref Uuid device, byte[] context, UIntPtr contextLen, byte[] key);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_presence_refresh_candidate")]
+    public static extern Result PresenceRefreshCandidate(IntPtr core, out Uuid seen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_pair_begin")]
     public static extern Result DirectPairBegin(IntPtr core, ref Uuid seen, int outgoing, out Uuid attempt);
