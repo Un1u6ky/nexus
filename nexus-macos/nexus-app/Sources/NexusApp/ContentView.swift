@@ -589,6 +589,8 @@ struct ContentView: View {
             connectDirect: { model.connectDirect(id) },
             connecting: model.trusting,
             statusMessage: model.statusMessage,
+            quality: model.connectionQuality,
+            measureConnection: { await model.measureConnection(id) },
             openArea: { area in
                 switch area {
                 case .remoteCamera: model.cameraSelection = id

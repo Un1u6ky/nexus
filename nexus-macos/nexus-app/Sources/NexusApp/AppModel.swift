@@ -237,6 +237,8 @@ final class AppModel: ObservableObject {
     /// The device that started the sound playing on this Mac now. Stop here sends the stop back to it.
     private var findRinger: UUID?
     @Published var deviceDetails: [UUID: DeviceDetails] = [:]
+    /// Route and last measured latency of the device page that is open, for the connection box.
+    @Published var connectionQuality: DeviceConnectionInfo?
     private var rememberedDevices: [UUID: (device: NearbyDevice, seen: Date)] = [:]
     private var statusAsked: [UUID: Date] = [:]
     private var deviceTimer: Timer?
@@ -2099,6 +2101,37 @@ final class AppModel: ObservableObject {
         syncPointer()
         requestFreshDeviceDetails()
         features.refreshPhones()
+        refreshConnectionQuality()
+    }
+
+    private func refreshConnectionQuality() {
+        guard let id = deviceDetail, let quality = client?.quality(id) else {
+            if connectionQuality != nil { connectionQuality = nil }
+            return
+        }
+        let next = Self.connectionInfo(quality)
+        if next != connectionQuality { connectionQuality = next }
+    }
+
+    private static func connectionInfo(_ quality: NexusConnectionQuality) -> DeviceConnectionInfo {
+        DeviceConnectionInfo(
+            route: quality.route.rawValue,
+            direct: quality.direct,
+            rttMs: quality.rttMs,
+            resumes: quality.resumes
+        )
+    }
+
+    /// Connects if needed, pings the device and records its round-trip. Runs off the UI thread.
+    func measureConnection(_ id: UUID) async -> DeviceConnectionInfo? {
+        guard let client else { return nil }
+        let quality = await Task.detached { try? client.measureQuality(id) }.value
+        guard let quality else { return nil }
+        let next = Self.connectionInfo(quality)
+        await MainActor.run {
+            if deviceDetail == id { connectionQuality = next }
+        }
+        return next
     }
 
     /// The same devices in the same order. The time a device was last seen and its Bluetooth signal are new

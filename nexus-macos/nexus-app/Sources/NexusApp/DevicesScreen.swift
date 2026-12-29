@@ -121,7 +121,7 @@ struct DevicesScreen: View {
         }
     }
 
-    /// Add device: the devices waiting on this network, while Nexus keeps looking for new ones.
+    /// Add device: show the current discovery routes before confirmation.
     private var addDevice: some View {
         DeviceBox(padding: 0) {
             VStack(spacing: 0) {
@@ -134,7 +134,7 @@ struct DevicesScreen: View {
                                 .font(.title3)
                                 .foregroundStyle(.green)
                                 .waitingEffect()
-                            Text("Looking for new devices on this network…")
+                            Text("Looking for devices on the local network and via Bluetooth…")
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(waiting) { device in
@@ -142,12 +142,14 @@ struct DevicesScreen: View {
                                 DeviceTileIcon(platform: device.platform, size: 30, online: device.online, pending: true, isIPad: isIPad(device))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.deviceName).fontWeight(.medium)
-                                    Text(isIPad(device) ? "iPadOS" : device.platform.label)
+                                    let platform = isIPad(device) ? "iPadOS" : device.platform.label
+                                    let links = device.online ? DeviceLink.links(device.transports) : []
+                                    Text(verbatim: ([platform] + links).joined(separator: " · "))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if device.canSendFiles || device.canTryDirect {
+                                if device.canConfirm {
                                     Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
                                         trust(device.deviceId)
                                     }
@@ -209,11 +211,15 @@ struct DeviceDetailScreen: View {
     var connectDirect: () -> Void
     var connecting: UUID?
     var statusMessage: String?
+    var quality: DeviceConnectionInfo?
+    var measureConnection: () async -> DeviceConnectionInfo?
     var openArea: (AppArea) -> Void
     var remove: () -> Void
     var block: () -> Void
 
     @State private var confirmingBlock = false
+    @State private var checkingConnection = false
+    @State private var connectionError = false
 
     private var online: Bool { device?.online ?? false }
     private var phone: Bool { record.platform == .ios || record.platform == .android }
@@ -286,6 +292,47 @@ struct DeviceDetailScreen: View {
                         }
                         if pageVisibility.shows(.sharedPointer) {
                             ActionTile(title: String(localized: "Pointer"), symbol: "cursorarrow", enabled: online) { openArea(.sharedPointer) }
+                        }
+                    }
+                }
+
+                if !web {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Connection")
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 4)
+                        DeviceBox {
+                            HStack(alignment: .top, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(quality?.summary ?? String(localized: "Not connected"))
+                                    if let quality, quality.resumes > 0 {
+                                        Text("Resumed transfers: \(Int(quality.resumes))")
+                                            .font(.callout)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if connectionError {
+                                        Text("Could not measure the connection.")
+                                            .font(.callout)
+                                            .foregroundStyle(.red)
+                                    }
+                                }
+                                Spacer(minLength: 8)
+                                if checkingConnection {
+                                    ProgressView().controlSize(.small)
+                                }
+                                Button("Check connection") {
+                                    guard !checkingConnection else { return }
+                                    checkingConnection = true
+                                    connectionError = false
+                                    Task {
+                                        let result = await measureConnection()
+                                        checkingConnection = false
+                                        if result == nil { connectionError = true }
+                                    }
+                                }
+                                .disabled(!online || checkingConnection)
+                            }
                         }
                     }
                 }

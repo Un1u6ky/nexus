@@ -37,13 +37,19 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
     }
 
     public var canTryDirect: Bool {
-        online && (platform == .windows ? trust != .blocked : trust == .trusted) && transports.contains(.bluetooth) && lanService == nil
+        online && (platform == .windows ? trust != .blocked : trust == .trusted)
+            && transports.contains(.bluetooth) && !transports.contains(.direct) && lanService == nil
     }
 
     public var canSendFiles: Bool {
         let files = capabilities.isEmpty || capabilities.contains(.fileTransfer)
         let lan = transports.contains(.localNetwork) && lanService?.host?.isEmpty == false && (lanService?.port ?? 0) != 0
-        return trust != .blocked && online && files && (lan || (canTryDirect && trust == .trusted))
+        return trust != .blocked && online && files && (lan || transports.contains(.direct) || (canTryDirect && trust == .trusted))
+    }
+
+    /// An unconfirmed device can be confirmed in a shared network or, without one, over Bluetooth.
+    public var canConfirm: Bool {
+        online && trust == .unknown && (canSendFiles || transports.contains(.bluetooth))
     }
 
     public init(

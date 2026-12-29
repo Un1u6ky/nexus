@@ -89,6 +89,7 @@ check(DeviceLink.line(lan: false) == "Nearby via Bluetooth", "a computer without
 check(DeviceLink.line(lan: true, online: false) == "Offline", "a device that left the network is offline")
 check(DeviceLink.links([.direct, .localNetwork, .bluetooth]) == ["Nexus Direct", "BLE"], "a verified direct route replaces the LAN badge")
 check(DeviceLink.links([.bluetooth]) == ["BLE"], "a sighting alone is not a direct route")
+check(DeviceLink.links([.localNetwork, .bluetooth]) == ["LAN", "BLE"], "show both discovery routes before confirmation")
 check(DeviceLink.summary(platform: "Mac", lan: true, bluetooth: false, online: true, capabilities: ["file-transfer"], trust: .trusted) == "Mac · LAN · Online · file-transfer · Trusted", "a device row lists how it was found")
 
 let ipad = NearbyDevice(deviceId: UUID(), deviceName: "iPad", platform: .ios, protocolVersion: 1, publicKeyX963: Data(), capabilities: [Capability(rawValue: "phone-client")], transports: [])

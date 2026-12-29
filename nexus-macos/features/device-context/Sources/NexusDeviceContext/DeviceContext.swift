@@ -24,6 +24,34 @@ public struct DeviceDetails: Equatable {
     }
 }
 
+/// Route and last measured latency for a device's page, mapped from the core's quality snapshot.
+public struct DeviceConnectionInfo: Equatable, Sendable {
+    public var route: Int32
+    public var direct: Bool
+    public var rttMs: Int32
+    public var resumes: Int32
+
+    public init(route: Int32, direct: Bool, rttMs: Int32, resumes: Int32) {
+        self.route = route
+        self.direct = direct
+        self.rttMs = rttMs
+        self.resumes = resumes
+    }
+
+    public var summary: String {
+        let link: String
+        if direct || route == 6 {
+            link = String(localized: "Nexus Direct")
+        } else if route == 1 {
+            link = String(localized: "LAN")
+        } else {
+            link = String(localized: "Not connected")
+        }
+        guard rttMs >= 0 else { return link }
+        return "\(link) · \(String(localized: "\(Int(rttMs)) ms"))"
+    }
+}
+
 public enum DeviceDetailStore {
     private struct Record: Codable {
         var id: UUID

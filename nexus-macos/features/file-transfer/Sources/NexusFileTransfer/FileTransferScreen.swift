@@ -18,14 +18,16 @@ public enum DeviceLink {
     /// The links a device is reached over right now: "LAN", "BLE", both, or none. Wire names, not translated.
     public static func links(_ transports: Set<TransportKind>) -> [String] {
         var parts: [String] = []
-        if transports.contains(.localNetwork) { parts.append(transports.contains(.direct) ? "Nexus Direct" : "LAN") }
+        if transports.contains(.direct) { parts.append("Nexus Direct") }
+        else if transports.contains(.localNetwork) { parts.append("LAN") }
         if transports.contains(.bluetooth) { parts.append("BLE") }
         return parts
     }
 
     public static func summary(platform: String, lan: Bool, direct: Bool = false, bluetooth: Bool, online: Bool, capabilities: [String], trust: TrustState) -> String {
         var parts = [platform]
-        if lan { parts.append(direct ? "Nexus Direct" : "LAN") }
+        if direct { parts.append("Nexus Direct") }
+        else if lan { parts.append("LAN") }
         if bluetooth { parts.append("BLE") }
         parts.append(online ? String(localized: "Online") : String(localized: "Offline"))
         if !capabilities.isEmpty {
