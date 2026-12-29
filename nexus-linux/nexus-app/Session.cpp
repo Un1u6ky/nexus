@@ -142,6 +142,7 @@ bool Session::sendFilesTo(const QString& id, const QStringList& paths) {
     if (!address || !core_) {
         return false;
     }
+    if (!paths.isEmpty()) transferChime_.play(TransferChime::Sending);
     bool sent = true;
     for (const auto& path : paths) {
         if (!core_->sendFile(address->id, path.toStdString())) {
@@ -478,6 +479,7 @@ void Session::dispatch(const AppEvent& event) {
         break;
     case NEXUS_EVENT_TRANSFER_REQUESTED:
         rememberTransfer(event.transferId.toStdString(), event.name.toStdString(), "Waiting");
+        transferChime_.play(TransferChime::Receiving);
         note("Incoming " + event.name);
         if (const auto entry = expected_.find(event.deviceId); entry != expected_.end() && entry->second.first > 0 && entry->second.second > nowMs()) {
             // Asked for from this computer (Photos › Download): no question.
@@ -517,6 +519,7 @@ void Session::dispatch(const AppEvent& event) {
             // The core names the saved files of a received transfer, one per line.
             row->path = event.message.section('\n', 0, 0).toStdString();
         }
+        transferChime_.play(event.message.isEmpty() ? TransferChime::Sent : TransferChime::Received);
         note("Transfer completed");
         emit changed();
         break;

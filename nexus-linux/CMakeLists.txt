@@ -230,6 +230,7 @@ add_executable(Nexus
     nexus-app/ui/WindowChrome.cpp
     ${NEXUS_RESOURCES}
     features/file-transfer/FilePage.cpp
+    features/file-transfer/TransferChime.cpp
     features/device-context/DevicePage.cpp
     features/clipboard-sync/ClipboardPage.cpp
     features/direct/Direct.cpp
@@ -357,6 +358,7 @@ add_custom_command(TARGET Nexus PRE_LINK
 add_executable(nexus_session_tests
     nexus-app/Tests/SessionTests.cpp
     nexus-app/Session.cpp
+    features/file-transfer/TransferChime.cpp
     nexus-app/Core.cpp
     nexus-app/KeyStore.cpp
     nexus-app/Uuid.cpp

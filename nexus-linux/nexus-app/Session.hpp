@@ -2,6 +2,7 @@
 
 #include "Core.hpp"
 #include "DevicePermissions.hpp"
+#include "TransferChime.hpp"
 
 #include <QObject>
 #include <QString>
@@ -153,6 +154,7 @@ signals:
     void deviceDisconnected(QString peerId);
 
 private:
+    TransferChime transferChime_;
     // Creates and starts the core once the device key can be read.
     void open();
     bool network_ = true;
