@@ -216,9 +216,16 @@ codesign --force --sign "$SIGN" --entitlements App/Nexus.entitlements "$APP"
 echo "Built $APP (arm64 and x86_64)"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R "$APP" || true
 OBS_PLUGIN="${HOME}/Library/Application Support/obs-studio/plugins/nexus-camera.plugin"
-if [ -d "/Applications/OBS.app" ] && [ -d "$APP/Contents/Resources/nexus-camera.plugin" ]; then
-    mkdir -p "$(dirname "$OBS_PLUGIN")"
-    rm -rf "$OBS_PLUGIN"
-    cp -R "$APP/Contents/Resources/nexus-camera.plugin" "$OBS_PLUGIN"
-    echo "Installed Nexus Camera for OBS. Quit OBS and open it again."
+OBS_BUNDLED="$APP/Contents/Resources/nexus-camera.plugin"
+OBS_HASH="$(cat "$OBS_BUNDLED/Contents/Resources/source-hash" 2>/dev/null || true)"
+if [ -d "/Applications/OBS.app" ] && [ -d "$OBS_BUNDLED" ]; then
+    if [ -n "$OBS_HASH" ] && [ -x "$OBS_PLUGIN/Contents/MacOS/nexus-camera" ] &&
+        [ "$(cat "$OBS_PLUGIN/Contents/Resources/source-hash" 2>/dev/null || true)" = "$OBS_HASH" ]; then
+        echo "Nexus Camera for OBS is up to date. Left it in place."
+    else
+        mkdir -p "$(dirname "$OBS_PLUGIN")"
+        rm -rf "$OBS_PLUGIN"
+        cp -R "$OBS_BUNDLED" "$OBS_PLUGIN"
+        echo "Installed Nexus Camera for OBS. Quit OBS and open it again."
+    fi
 fi

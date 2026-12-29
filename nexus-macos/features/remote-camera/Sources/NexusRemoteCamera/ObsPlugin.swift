@@ -32,7 +32,20 @@ public enum ObsPlugin {
     }
 
     public static func currentStatus() -> Status {
-        status(bundled: bundled.flatMap(binary), installed: binary(destination))
+        guard let bundled else { return .notBundled }
+        guard let installed = binary(destination) else { return .notInstalled }
+        if let bundledHash = sourceHash(bundled), !bundledHash.isEmpty {
+            return sourceHash(destination) == bundledHash ? .installed : .outdated
+        }
+        return status(bundled: binary(bundled), installed: installed)
+    }
+
+    private static func sourceHash(_ plugin: URL) -> String? {
+        guard let text = try? String(contentsOf: plugin.appendingPathComponent("Contents/Resources/source-hash"), encoding: .utf8) else {
+            return nil
+        }
+        let hash = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hash.isEmpty ? nil : hash
     }
 
     /// The plug-in binary compared byte for byte: the same bytes mean the same build and signature.

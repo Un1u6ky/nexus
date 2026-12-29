@@ -53,16 +53,19 @@ if [ -n "$BUNDLE_DIR" ]; then
 else
     DEST="${HOME}/Library/Application Support/obs-studio/plugins/nexus-camera.plugin"
 fi
-rm -rf "$DEST"
-mkdir -p "$DEST/Contents/MacOS"
+
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/nexus-obs-plugin.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+PLUGIN="$STAGE/nexus-camera.plugin"
+mkdir -p "$PLUGIN/Contents/MacOS"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 clang -bundle -undefined dynamic_lookup -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 \
     -isysroot "$SDK" \
     -I"$SRC/libobs" \
     -I"$SIMDE" \
-    -o "$DEST/Contents/MacOS/nexus-camera" \
+    -o "$PLUGIN/Contents/MacOS/nexus-camera" \
     features/remote-camera/obs-plugin/NexusCameraSource.c
-cp features/remote-camera/obs-plugin/Info.plist "$DEST/Contents/Info.plist"
+cp features/remote-camera/obs-plugin/Info.plist "$PLUGIN/Contents/Info.plist"
 
 SIGN="${NEXUS_SIGN:-}"
 if [ -z "$SIGN" ]; then
@@ -71,7 +74,37 @@ fi
 if [ -z "$SIGN" ]; then
     SIGN="-"
 fi
-codesign --force --sign "$SIGN" "$DEST"
+# The linked binary gets a new Mach-O UUID/signature on every build, so
+# compare the inputs that define the plug-in instead of the binary bytes.
+PLUGIN_HASH="$(
+    {
+        cat features/remote-camera/obs-plugin/NexusCameraSource.c
+        cat features/remote-camera/obs-plugin/Info.plist
+        printf '%s\n%s\n%s\n' "$VER" "$SIGN" \
+            'clang -bundle -undefined dynamic_lookup -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=14.0'
+    } | shasum -a 256 | cut -d' ' -f1
+)"
+mkdir -p "$PLUGIN/Contents/Resources"
+printf '%s\n' "$PLUGIN_HASH" > "$PLUGIN/Contents/Resources/source-hash"
+codesign --force --sign "$SIGN" "$PLUGIN"
+
+same_plugin() {
+    [ -x "$DEST/Contents/MacOS/nexus-camera" ] &&
+        [ "$(cat "$DEST/Contents/Resources/source-hash" 2>/dev/null || true)" = "$PLUGIN_HASH" ]
+}
+
+if same_plugin; then
+    if [ -n "$BUNDLE_DIR" ]; then
+        echo "Nexus Camera for OBS ${VER} is up to date at ${DEST}"
+    else
+        echo "Nexus Camera for OBS ${VER} is up to date at ${DEST}. Left it in place."
+    fi
+    exit 0
+fi
+
+mkdir -p "$(dirname "$DEST")"
+rm -rf "$DEST"
+cp -R "$PLUGIN" "$DEST"
 if [ -n "$BUNDLE_DIR" ]; then
     echo "Built Nexus Camera for OBS ${VER} at ${DEST}"
 else
