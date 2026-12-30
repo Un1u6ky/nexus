@@ -406,11 +406,13 @@ struct ContentView: View {
                     .labelsHidden()
                 } label: {
                     if let target {
-                        HStack(spacing: 7) {
-                            DeviceTileIcon(platform: target.platform, size: 20, online: nil, isIPad: model.isIPad(target))
+                        Label {
                             Text(target.deviceName)
                                 .lineLimit(1)
+                        } icon: {
+                            Image(systemName: model.isIPad(target) ? "ipad" : (target.platform.symbol ?? "desktopcomputer"))
                         }
+                        .labelStyle(.titleAndIcon)
                     }
                 }
                 .menuIndicator(.visible)

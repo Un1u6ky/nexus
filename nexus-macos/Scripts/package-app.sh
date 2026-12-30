@@ -18,15 +18,20 @@ lipo -create "$ROOT/target/aarch64-apple-darwin/release/libnexus_ffi.a" \
 # Only the app: the test programs use @testable and build in debug (swift run).
 APP_SLICES=()
 HEADSET_SLICES=()
+# SwiftPM records the deployment target as the build SDK (14.0), which makes macOS
+# fall back to the old control and toolbar appearance. Link with the real SDK version,
+# as the release runner does, so local builds match the published app.
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+PLATFORM_FLAGS=(-Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$SDK_VERSION")
 for arch in arm64 x86_64; do
     # Some SwiftPM versions use the same product path for every architecture.
     build_args=(--scratch-path ".build/universal/$arch" -c release --arch "$arch")
     bin_dir="$(swift build "${build_args[@]}" --show-bin-path)"
     # SwiftPM does not track the archive passed as a linker flag.
     rm -f "$bin_dir/Nexus"
-    swift build "${build_args[@]}" --product Nexus
+    swift build "${build_args[@]}" "${PLATFORM_FLAGS[@]}" --product Nexus
     APP_SLICES+=("$bin_dir/Nexus")
-    swift build "${build_args[@]}" --product NexusHeadset
+    swift build "${build_args[@]}" "${PLATFORM_FLAGS[@]}" --product NexusHeadset
     HEADSET_SLICES+=("$bin_dir/NexusHeadset")
 done
 APP="$OUT/Nexus.app"
