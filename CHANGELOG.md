@@ -6,6 +6,19 @@
 
 Здесь записано, что меняется от версии к версии. Новые записи — сверху. Номера версий: `основная.дополнительная`, например 1.0, 1.1, 2.0.
 
+### 2.0
+
+- **Nexus Web.** На Mac, Windows и Linux в приложении включается локальный сервер, и браузер на любом устройстве получает доступ к компьютеру по локальной сети. Браузер сопрягается одноразовым восьмизначным кодом и получает отдельные разрешения: устройства, файлы, буфер обмена, «Продолжение», экран с управлением, тачпад со скрытой клавиатурой, громкость и звук компьютера, камера и микрофон браузера для компьютера. Сервер выключен по умолчанию, в интернет не ходит, а первое подключение требует установить локальный сертификат и сверить отпечаток.
+- **Nexus Direct.** Доверенные устройства соединяются без общей сети — напрямую, в том числе после подготовки по Bluetooth. По прямому маршруту идут файлы, буфер обмена, камера и микрофон, удалённый экран и виртуальный монитор. На странице устройства видны текущий маршрут (LAN или Nexus Direct), задержка, число возобновлённых передач и кнопка «Проверить соединение».
+- **Звонки, сообщения и гарнитура.** Компьютер на Mac, Windows или Linux может работать Bluetooth-гарнитурой (HFP) сопряжённого Android или iPhone: отвечать, отклонять и завершать звонок, удерживать его и выключать микрофон. На Windows и Linux звук звонка идёт через компьютер, на Mac звонком можно управлять, а звук остаётся на телефоне. На Mac, Windows и Linux доступны управление звонками Android, журнал звонков, чтение и отправка SMS; входящий звонок открывается в отдельном окне, даже когда Nexus свёрнут.
+- **«Не беспокоить» на всех устройствах.** Режим синхронизируется между Mac, Windows, iPhone, iPad, Android и Linux по локальной сети и по Bluetooth: изменение на одном устройстве доходит до остальных, побеждает последнее. На iPhone и iPad для этого есть действие в «Командах» и личная автоматизация, на Mac — «Команды».
+- **iPad.** Собственное рабочее пространство с разделами «Устройства», «Обмен», «Экран», «Телефон», «Медиа» и «Пульт», адаптивная компоновка и многооконность. iPad смотрит экран компьютера и управляет им, принимает уведомления Android по сети и Bluetooth, отправляет запросы звонка и сообщения, читает фотографии, контакты и календарь, отдаёт и принимает камеру, микрофон и звук. Видео и ссылки отправляются через системное меню «Поделиться».
+- **Планшеты Android.** Рабочее пространство с шестью разделами, боковой панелью и карточкой устройства, поддержкой складных экранов и многооконности. Экран компьютера открывается с управлением с планшета, а файлы, фотографии и видео можно перетаскивать из других приложений.
+- **Медиа на компьютерах.** Камера, микрофон и звук собраны в разделе «Медиа». Mac, Windows и Linux показывают и передают друг другу камеру, микрофон и звук, а также принимают камеру и микрофон телефона или браузера.
+- **Передача файлов.** Прерванная передача продолжается с уже принятых байтов, а не начинается заново. На странице устройства видны маршрут, задержка и число возобновлённых передач; на Linux Nexus подаёт короткие звуковые сигналы при начале отправки, входящем запросе и завершении передачи.
+- **Bluetooth.** Windows и Linux стали видны по Bluetooth LE, ключи присутствия автоматически обновляются по Bluetooth, а iPad получает уведомления Android в фоне по BLE.
+- **Исправления.** Устранено падение при выборе файла на Windows, плагин Nexus Camera для OBS не переустанавливается без изменений, заголовок окна macOS не остаётся поверх заставки запуска, а AppImage для Linux несёт платформенную тему GTK.
+
 ### 1.3
 
 - **Обновления через SideStore.** В релиз рядом с `latest.json` кладётся `sidestore.json` — source для SideStore и AltStore. Nexus, установленный на iPhone из этого source, обновляется через SideStore: он замечает новую версию и показывает обновление, когда его проверяет.
@@ -61,6 +74,19 @@
 ## English
 
 This file records what changes from version to version. New entries go on top. Version numbers are `major.minor`, for example 1.0, 1.1, 2.0.
+
+### 2.0
+
+- **Nexus Web.** On the Mac, Windows, and Linux, the app can run a local server and let a browser on any device reach the computer over the local network. The browser is paired with a one-time eight-digit code and gets separate permissions: devices, files, the clipboard, Handoff, the screen with input, a touchpad with a hidden keyboard, the computer's volume and sound, and the browser's camera and microphone for the computer. The server is off by default, never goes to the internet, and the first connection needs the local certificate installed and its fingerprint checked.
+- **Nexus Direct.** Trusted devices connect without a shared network — directly, including setup over Bluetooth. Files, the clipboard, camera and microphone, remote screen, and virtual display use the direct route. The device page shows the current route (LAN or Nexus Direct), latency, the number of resumed transfers, and a Check connection button.
+- **Calls, messages, and headset.** A Mac, Windows PC, or Linux PC can act as a Bluetooth headset (HFP) for a paired Android phone or iPhone: answer, decline, and end a call, hold it, and mute the microphone. On Windows and Linux call audio goes through the computer; on the Mac the computer controls the call and audio stays on the phone. On the Mac, Windows, and Linux you can control Android calls, see the call log, and read and send SMS; an incoming call opens in a separate window even when Nexus is minimized.
+- **Do Not Disturb everywhere.** The mode syncs between the Mac, Windows, iPhone, iPad, Android, and Linux over the local network and Bluetooth: a change on one device reaches the others, and the latest change wins. On the iPhone and iPad this uses a Shortcuts action and a personal automation, and on the Mac Shortcuts.
+- **iPad.** A workspace of its own with the Devices, Share, Screen, Phone, Media, and Remote sections, an adaptive layout, and multitasking. The iPad views and controls a computer's screen, receives Android notifications over the network and Bluetooth, requests calls and messages, reads photos, contacts, and the calendar, and sends and receives camera, microphone, and sound. Videos and links are shared through the system share sheet.
+- **Android tablets.** A workspace with six sections, a sidebar, and a device pane, with foldable screens and multi-window support. A computer's screen opens with input from the tablet, and files, photos, and videos can be dropped in from other apps.
+- **Media between computers.** Camera, microphone, and sound now live in the Media section. The Mac, Windows, and Linux show and send each other camera, microphone, and sound, and also take in a phone's or a browser's camera and microphone.
+- **File transfer.** An interrupted transfer resumes from the bytes already received instead of starting over. The device page shows the route, latency, and number of resumed transfers; on Linux Nexus plays short chimes when sending starts, an incoming request arrives, and a transfer succeeds.
+- **Bluetooth.** Windows and Linux are now visible over Bluetooth LE, presence keys refresh over Bluetooth automatically, and the iPad receives Android notifications in the background over BLE.
+- **Fixes.** Fixed a crash when picking a file on Windows, the Nexus Camera plug-in for OBS is not reinstalled when unchanged, the macOS title bar no longer stays over the launch splash, and the Linux AppImage bundles the GTK platform theme.
 
 ### 1.3
 
