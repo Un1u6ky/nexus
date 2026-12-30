@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Collects the release artifacts of one run, writes SHA256SUMS, and verifies them.
 
-    release_files.py collect --artifacts DIR --out DIR --app-version 1.3 --package-version 1.3.0
-    release_files.py checksums --dir DIR --app-version 1.3 --package-version 1.3.0
-    release_files.py check --dir DIR --app-version 1.3 --package-version 1.3.0
+    release_files.py collect --artifacts DIR --out DIR --app-version 2.0 --package-version 2.0.0
+    release_files.py checksums --dir DIR --app-version 2.0 --package-version 2.0.0
+    release_files.py check --dir DIR --app-version 2.0 --package-version 2.0.0
 """
 
 import argparse

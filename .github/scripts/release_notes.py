@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the release notes files from CHANGELOG.md for a release version.
 
-    python3 .github/scripts/release_notes.py --version 1.3 \
+    python3 .github/scripts/release_notes.py --version 2.0 \
         --notes-file build/notes.txt --body-file build/release-body.md
 
 The notes file is the bilingual plain text kept in latest.json. The body is the

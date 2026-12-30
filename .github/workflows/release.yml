@@ -1,5 +1,5 @@
 # Builds, signs, uploads, re-downloads, verifies and publishes an official
-# release for a version tag such as v1.3. A manual run takes an existing tag;
+# release for a version tag such as v2.0. A manual run takes an existing tag;
 # dry_run=true stops after the verified draft without publishing it.
 name: Release
 
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to release, for example v1.3
+        description: Existing version tag to release, for example v2.0
         required: true
         type: string
       dry_run:
@@ -49,7 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]]; then
-            echo "::error::Release tags must look like v1.3 or v1.3.0, got '$TAG'"
+            echo "::error::Release tags must look like v2.0 or v2.0.0, got '$TAG'"
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"

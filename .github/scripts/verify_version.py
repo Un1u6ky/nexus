@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks that a release tag matches every version of Nexus in the checkout.
 
-    python3 .github/scripts/verify_version.py v1.3 [--github-output "$GITHUB_OUTPUT"]
+    python3 .github/scripts/verify_version.py v2.0 [--github-output "$GITHUB_OUTPUT"]
 
 Prints the tag version, the app version used by macOS, Linux, Android, and iOS,
 and the three-part package version used by Windows and the Linux packages.
@@ -50,13 +50,13 @@ def read_regex(relative, pattern, description):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("tag", help="release tag such as v1.3 or v1.3.0")
+    parser.add_argument("tag", help="release tag such as v2.0 or v2.0.0")
     parser.add_argument("--github-output", help="append key=value outputs to this file")
     args = parser.parse_args()
 
     match = TAG_RE.fullmatch(args.tag)
     if not match:
-        fail(f"Release tags must look like v1.3 or v1.3.0, got {args.tag!r}")
+        fail(f"Release tags must look like v2.0 or v2.0.0, got {args.tag!r}")
     tag_version = match.group(1)
     tag_norm = normalize(tag_version)
 
