@@ -3637,6 +3637,9 @@ async fn receive_one(
                         return Err(NexusError::HashMismatch);
                     }
                     partials.clear();
+                    if resumed {
+                        note_resume(&shared.resume_stats, peer.info.device_id, true);
+                    }
                     send_msg(
                         link,
                         ProtocolMessage::FileTransferComplete(FileTransferCompleteBody {
@@ -3658,9 +3661,6 @@ async fn receive_one(
                             drag_id,
                             paths: dragged_roots(&save_dir, &metas),
                         });
-                    }
-                    if resumed {
-                        note_resume(&shared.resume_stats, peer.info.device_id, true);
                     }
                     if let Some(token) = resume_attempt {
                         finish_resume_attempt(shared, request.transfer_id, token);
