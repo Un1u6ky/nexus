@@ -489,7 +489,8 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private func remember(_ peripheral: CBPeripheral, nexus: UUID) {
         peripheralOf[nexus] = peripheral
         nexusOf[peripheral.identifier] = nexus
-        seen[peripheral.identifier] = peripheral
+        // `seen` is for an open read or link only. An advertisement with data needs no connection,
+        // and marking it here blocked the link when the same phone later advertised without data.
     }
 
     private func publish() {
