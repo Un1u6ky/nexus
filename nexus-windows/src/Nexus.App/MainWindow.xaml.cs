@@ -178,8 +178,8 @@ public sealed partial class MainWindow : Window
         PlatformLook.Lookup = id => model.Devices.FirstOrDefault(item => item.DeviceId == id)?.Platform
             ?? model.Trusted.FirstOrDefault(item => item.DeviceId == id)?.Platform;
         PlatformLook.TabletLookup = id => model.Devices.FirstOrDefault(item => item.DeviceId == id) is { } device
-            ? IsIPad(device)
-            : model.Trusted.FirstOrDefault(item => item.DeviceId == id) is { } record && IsIPad(record);
+            ? IsTablet(device)
+            : model.Trusted.FirstOrDefault(item => item.DeviceId == id) is { } record && IsTablet(record);
         DisplayRateBox.SelectedIndex = display.FramesPerSecond >= 120 ? 1 : 0;
         NearbyDevice.Translate = L.T;
         IphoneCandidate.Translate = L.T;
@@ -1350,7 +1350,7 @@ public sealed partial class MainWindow : Window
         Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush"),
     };
 
-    private static string PlatformName(DevicePlatform platform, bool isIPad = false) => isIPad && platform == DevicePlatform.Ios ? "iPadOS" : platform switch
+    private static string PlatformName(DevicePlatform platform, bool isTablet = false) => isTablet && platform == DevicePlatform.Ios ? "iPadOS" : platform switch
     {
         DevicePlatform.Macos => "Mac",
         DevicePlatform.Windows => "Windows",

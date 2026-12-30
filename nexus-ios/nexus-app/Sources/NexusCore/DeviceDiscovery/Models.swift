@@ -32,7 +32,11 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
     public var online: Bool
 
     public var isIPad: Bool {
-        platform == .ios && capabilities.contains(Capability(rawValue: "phone-client"))
+        platform == .ios && isTablet
+    }
+
+    public var isTablet: Bool {
+        (platform == .ios || platform == .android) && capabilities.contains(Capability(rawValue: "phone-client"))
     }
 
     public var canSendFiles: Bool {

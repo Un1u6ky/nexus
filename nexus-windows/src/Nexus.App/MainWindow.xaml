@@ -88,7 +88,8 @@
                         <FontIcon Glyph="&#xE714;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItemHeader x:Name="MyDevicesHeader" Content="My devices" />
+                <NavigationViewItem x:Name="MyDevicesHeader" Content="My devices"
+                                    SelectsOnInvoked="False" IsExpanded="True" Visibility="Collapsed" />
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
                 <NavigationViewItem Content="Nexus Web" Tag="web" x:Name="WebNavItem">

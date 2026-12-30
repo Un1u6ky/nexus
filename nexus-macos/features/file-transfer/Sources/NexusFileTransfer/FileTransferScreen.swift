@@ -149,7 +149,7 @@ public struct DeviceRow: View {
 
     public var body: some View {
         HStack(spacing: 10) {
-            PlatformMark(device.platform, isIPad: device.isIPad)
+            PlatformMark(device.platform, isTablet: device.isTablet)
                 .frame(width: 22, height: 22)
                 .foregroundStyle(device.online ? Color.accentColor : Color.secondary)
                 .overlay(alignment: .bottomTrailing) {

@@ -316,7 +316,7 @@ struct FileTransferView: View {
                         Text(target.deviceName)
                         Text(DeviceLink.summary(target))
                     } icon: {
-                        Image(systemName: target.isIPad ? "ipad" : (platformSymbol(target.platform) ?? "desktopcomputer"))
+                        Image(systemName: platformSymbol(target.platform, isTablet: target.isTablet) ?? "desktopcomputer")
                     }
                     .tag(target.deviceId)
                 }
@@ -379,7 +379,7 @@ private struct ChosenDeviceCard: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            PlatformMark(device.platform, isIPad: device.isIPad)
+            PlatformMark(device.platform, isTablet: device.isTablet)
                 .frame(width: 30, height: 30)
                 .foregroundStyle(.tint)
                 .frame(width: 52, height: 52)
@@ -635,15 +635,15 @@ private struct LibraryMovie: Transferable {
 /// the same way the drawn Linux mark does.
 struct PlatformMark: View {
     let platform: DevicePlatform
-    let isIPad: Bool
+    let isTablet: Bool
 
-    init(_ platform: DevicePlatform, isIPad: Bool = false) {
+    init(_ platform: DevicePlatform, isTablet: Bool = false) {
         self.platform = platform
-        self.isIPad = isIPad
+        self.isTablet = isTablet
     }
 
     var body: some View {
-        if let symbol = isIPad ? "ipad" : platformSymbol(platform) {
+        if let symbol = platformSymbol(platform, isTablet: isTablet) {
             Image(systemName: symbol)
                 .resizable()
                 .scaledToFit()
@@ -671,12 +671,12 @@ struct StatusDot: View {
     }
 }
 
-func platformSymbol(_ platform: DevicePlatform) -> String? {
+func platformSymbol(_ platform: DevicePlatform, isTablet: Bool = false) -> String? {
     switch platform {
     case .macos: return "laptopcomputer"
     case .windows: return "pc"
-    case .ios: return "iphone"
-    case .android: return "smartphone"
+    case .ios: return isTablet ? "ipad" : "iphone"
+    case .android: return isTablet ? "ipad.landscape" : "smartphone"
     case .linux: return nil
     }
 }
@@ -686,7 +686,7 @@ struct DeviceRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            PlatformMark(device.platform, isIPad: device.isIPad)
+            PlatformMark(device.platform, isTablet: device.isTablet)
                 .frame(width: 24, height: 24)
                 .foregroundStyle(device.online ? Color.accentColor : Color.secondary)
                 .overlay(alignment: .bottomTrailing) {

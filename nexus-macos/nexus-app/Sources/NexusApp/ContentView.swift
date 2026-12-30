@@ -32,6 +32,7 @@ struct ContentView: View {
     let virtualDisplay: VirtualDisplayController
     @ObservedObject private var window = MainWindowShown.shared
 
+    @State private var myDevicesExpanded = true
     @State private var plannedExpanded = false
     /// The tab each section showed last, so a section opens where it was left.
     @State private var lastArea: [AppSection: AppArea] = [:]
@@ -232,33 +233,19 @@ struct ContentView: View {
                     sectionRow(value, badge: value == .devices ? waitingCount : 0)
                 }
                 if !myDevices.isEmpty {
-                    sidebarHeader("My devices")
-                    ForEach(myDevices) { record in
-                        let online = model.devices.contains { $0.deviceId == record.deviceId && $0.online }
-                        sidebarRow(.device(record.deviceId)) {
-                            HStack(spacing: 8) {
-                                Label {
-                                    Text(record.deviceName)
-                                        .lineLimit(1)
-                                } icon: {
-                                    PlatformMark(record.platform, isIPad: model.isIPad(record))
-                                        .frame(width: 16, height: 16)
-                                        .overlay(alignment: .bottomTrailing) {
-                                            StatusDot(online: online)
-                                                .scaleEffect(0.8)
-                                                .offset(x: 3, y: 3)
-                                        }
-                                }
-                                Spacer(minLength: 4)
-                                if let percent = model.deviceDetails[record.deviceId]?.percent {
-                                    Text(verbatim: "\(percent)%")
-                                        .font(.caption)
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                }
+                    DisclosureGroup(isExpanded: $myDevicesExpanded) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(myDevices) { record in
+                                sidebarDeviceRow(record)
                             }
                         }
+                    } label: {
+                        Text("My devices")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
+                    .padding(.leading, 8)
+                    .padding(.top, 12)
                 }
                 if !PlannedFeature.all.isEmpty {
                     Button {
@@ -304,13 +291,30 @@ struct ContentView: View {
         .frame(maxHeight: .infinity)
     }
 
-    private func sidebarHeader(_ title: LocalizedStringKey) -> some View {
-        Text(title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
-            .padding(.top, 12)
-            .padding(.bottom, 2)
+    private func sidebarDeviceRow(_ record: TrustedDeviceRecord) -> some View {
+        let online = model.devices.contains { $0.deviceId == record.deviceId && $0.online }
+        return sidebarRow(.device(record.deviceId)) {
+            HStack(spacing: 8) {
+                Label {
+                    Text(record.deviceName)
+                        .lineLimit(1)
+                } icon: {
+                    DeviceTileIcon(
+                        platform: record.platform,
+                        size: 20,
+                        online: online,
+                        isTablet: model.isTablet(record)
+                    )
+                }
+                Spacer(minLength: 4)
+                if let percent = model.deviceDetails[record.deviceId]?.percent {
+                    Text(verbatim: "\(percent)%")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     /// One sidebar row: a button with the selection drawn behind it in the same view.
@@ -410,7 +414,7 @@ struct ContentView: View {
                             Text(target.deviceName)
                                 .lineLimit(1)
                         } icon: {
-                            Image(systemName: model.isIPad(target) ? "ipad" : (target.platform.symbol ?? "desktopcomputer"))
+                            Image(systemName: model.isTablet(target) ? "ipad" : (target.platform.symbol ?? "desktopcomputer"))
                         }
                         .labelStyle(.titleAndIcon)
                     }
@@ -688,7 +692,7 @@ struct ContentView: View {
                             platform: record?.platform ?? .ios,
                             size: 30,
                             online: nil,
-                            isIPad: record.map { model.isIPad($0) } ?? false
+                            isTablet: record.map { model.isTablet($0) } ?? false
                         ))
                     },
                     directSection: AnyView(DirectScreenSection(

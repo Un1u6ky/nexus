@@ -15,10 +15,10 @@ public sealed partial class PlatformLook : IValueConverter
     /// Finds the platform of a device id. The window fills it in from the session.
     public static Func<Guid, DevicePlatform?> Lookup { get; set; } = _ => null;
 
-    /// Whether the device behind an id is an iPad. The window fills it in too.
+    /// Whether the device behind an id is a tablet. The window fills it in too.
     public static Func<Guid, bool> TabletLookup { get; set; } = _ => false;
 
-    public static string Glyph(DevicePlatform? platform, bool isIPad = false) => isIPad && platform == DevicePlatform.Ios ? "\uE70A" : platform switch
+    public static string Glyph(DevicePlatform? platform, bool isTablet = false) => isTablet ? "\uE70A" : platform switch
     {
         DevicePlatform.Macos => "",
         DevicePlatform.Windows => "",
@@ -70,8 +70,8 @@ public sealed partial class PlatformLook : IValueConverter
             Guid id => Lookup(id),
             _ => null,
         };
-        var isIPad = value is Guid tabletId && TabletLookup(tabletId);
-        return parameter as string == "brush" ? BrushFor(platform) : Glyph(platform, isIPad);
+        var isTablet = value is Guid tabletId && TabletLookup(tabletId);
+        return parameter as string == "brush" ? BrushFor(platform) : Glyph(platform, isTablet);
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();

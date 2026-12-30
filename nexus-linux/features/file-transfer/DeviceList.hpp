@@ -55,7 +55,7 @@ struct TrustedRecord {
 
 inline constexpr std::int64_t kHoldMs = 12000;
 
-// The platform a phone app shows: an iPad announces `phone-client`, and its system name says iPadOS.
+// Presentation-only platform: iPad and Android tablets announce `phone-client`; saved iPadOS also identifies an iPad.
 std::string presentationPlatform(const std::string& platform, const std::vector<std::string>& capabilities, const std::string& system = {});
 
 std::vector<Device> keepDevices(const std::vector<Device>& found, std::map<std::string, HeldDevice>& held, std::int64_t nowMs);

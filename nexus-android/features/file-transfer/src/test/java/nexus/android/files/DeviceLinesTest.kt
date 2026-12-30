@@ -42,7 +42,9 @@ class DeviceLinesTest {
         assertEquals("ipados", presentationPlatform("ios", emptyList(), "iPadOS 27.2"))
         assertEquals("ios", presentationPlatform("ios", emptyList(), "iOS 27.2"))
         assertEquals("iPadOS", platformLabel("ipados"))
-        assertEquals("android", presentationPlatform("android", listOf("phone-client")))
+        assertEquals("android-tablet", presentationPlatform("android", listOf("phone-client")))
+        assertEquals("android", presentationPlatform("android", emptyList()))
+        assertEquals("Android", platformLabel("android-tablet"))
         assertEquals(
             listOf("iPadOS", "Online", "Trusted"),
             DeviceLines.send(device(online = true, platform = "ios", capabilities = listOf("file-transfer", "phone-client"))),

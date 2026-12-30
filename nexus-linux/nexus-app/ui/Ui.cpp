@@ -100,7 +100,7 @@ QWidget#content, QWidget#detailArea { background: @window; }
 QFrame#card { background: @card; border: 1px solid @stroke; border-radius: 12px; }
 QFrame#sidePanel { background: @panel; border: 1px solid @stroke; border-radius: 14px; }
 QFrame#infoBar { background: @tint; border: 1px solid @tintStroke; border-radius: 10px; }
-QLabel#navGroup { color: @faint; font-size: 9pt; font-weight: 700; padding: 10px 12px 2px 12px; }
+QToolButton#navGroup { color: @faint; font-size: 9pt; font-weight: 700; padding: 7px 8px; }
 QLabel#navDevice { color: @faint; }
 QLabel[role="note"] { color: @secondary; }
 QPushButton#navItem { text-align: left; padding: 5px 12px; border: none; border-radius: 9px; background: transparent; color: @text; }

@@ -1290,8 +1290,8 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
 
     private func confirmedRow(_ record: TrustedDeviceRecord) -> some View {
         let saved = details[record.deviceId]
-        let tablet = isIPad(record)
-        return DeviceLine(platform: record.platform, name: record.deviceName, detail: reach(record.platform, device(record.deviceId), label: presenceLabels[record.deviceId], isIPad: tablet), online: isOnline(record.deviceId), isIPad: tablet) {
+        let tablet = isTablet(record)
+        return DeviceLine(platform: record.platform, name: record.deviceName, detail: reach(record.platform, device(record.deviceId), label: presenceLabels[record.deviceId], isTablet: tablet), online: isOnline(record.deviceId), isTablet: tablet) {
             if let saved {
                 BatteryBadge(percent: saved.percent, state: saved.state)
             }
@@ -1302,11 +1302,11 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
         let id = record.deviceId
         return DeviceDetailPage(
             name: record.deviceName,
-            status: reach(record.platform, device(id), label: presenceLabels[id], isIPad: isIPad(record)),
+            status: reach(record.platform, device(id), label: presenceLabels[id], isTablet: isTablet(record)),
             online: isOnline(id),
             shares: canShare(id),
             details: details[id],
-            mark: { PlatformMark(record.platform, isIPad: isIPad(record)) },
+            mark: { PlatformMark(record.platform, isTablet: isTablet(record)) },
             ringing: findsOut.contains(id),
             play: { play(id) },
             stopSound: { stopSound(id) },
@@ -1320,8 +1320,9 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
         )
     }
 
-    private func isIPad(_ record: TrustedDeviceRecord) -> Bool {
-        record.platform == .ios && (device(record.deviceId)?.isIPad == true || details[record.deviceId]?.system.hasPrefix("iPadOS") == true)
+    private func isTablet(_ record: TrustedDeviceRecord) -> Bool {
+        device(record.deviceId)?.isTablet == true
+            || (record.platform == .ios && details[record.deviceId]?.system.hasPrefix("iPadOS") == true)
     }
 
     private func device(_ id: UUID) -> NearbyDevice? {
@@ -1346,8 +1347,8 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
 }
 
 /// Under the name: what the device is and how it is reached, "Mac · LAN · BLE · Online".
-fileprivate func reach(_ platform: DevicePlatform, _ device: NearbyDevice?, label: String? = nil, isIPad: Bool = false) -> String {
-    var parts = [isIPad || device?.isIPad == true ? "iPadOS" : platformName(platform)]
+fileprivate func reach(_ platform: DevicePlatform, _ device: NearbyDevice?, label: String? = nil, isTablet: Bool = false) -> String {
+    var parts = [platform == .ios && (isTablet || device?.isTablet == true) ? "iPadOS" : platformName(platform)]
     if let device {
         if device.transports.contains(.localNetwork) { parts.append(device.transports.contains(.direct) ? String(localized: "Nexus Direct") : "LAN") }
         if device.transports.contains(.bluetooth) { parts.append("BLE") }
@@ -1398,7 +1399,7 @@ private struct AddDevicePage: View {
                 Section {
                     ForEach(devices) { device in
                         VStack(alignment: .leading, spacing: 8) {
-                            DeviceLine(platform: device.platform, name: device.deviceName, detail: reach(device.platform, device), online: device.online, isIPad: device.isIPad, pending: true) {
+                            DeviceLine(platform: device.platform, name: device.deviceName, detail: reach(device.platform, device), online: device.online, isTablet: device.isTablet, pending: true) {
                                 EmptyView()
                             }
                             HStack(spacing: 8) {
@@ -1478,14 +1479,14 @@ private struct DeviceLine<Actions: View>: View {
     let name: String
     let detail: String
     let online: Bool?
-    var isIPad = false
+    var isTablet = false
     /// An online device that still waits for confirmation: its dot is orange, not green.
     var pending = false
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         HStack(spacing: 12) {
-            PlatformMark(platform, isIPad: isIPad)
+            PlatformMark(platform, isTablet: isTablet)
                 .frame(width: 24, height: 24)
                 .foregroundStyle(.tint)
                 .overlay(alignment: .bottomTrailing) {

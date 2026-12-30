@@ -11,6 +11,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace nexus {
@@ -130,12 +131,24 @@ Sidebar::Sidebar(QWidget* parent) : QWidget(parent) {
     addSection("screen", "Screen", Glyph::Display, column);
     addSection("phone", "Phone", Glyph::Phone, column);
     addSection("media", "Media", Glyph::Headphones, column);
-    myDevices_ = new QLabel(L::t("My devices"), host);
+    myDevices_ = new QToolButton(host);
     myDevices_->setObjectName("navGroup");
-    column->addWidget(myDevices_);
-    deviceRows_ = new QVBoxLayout;
+    myDevices_->setText(L::t("My devices"));
+    myDevices_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    myDevices_->setArrowType(Qt::DownArrow);
+    myDevices_->setCheckable(true);
+    myDevices_->setChecked(true);
+    myDevices_->setFocusPolicy(Qt::StrongFocus);
+    column->addWidget(myDevices_, 0, Qt::AlignLeft);
+    auto* deviceList = new QWidget(host);
+    deviceRows_ = new QVBoxLayout(deviceList);
+    deviceRows_->setContentsMargins(0, 0, 0, 0);
     deviceRows_->setSpacing(0);
-    column->addLayout(deviceRows_);
+    column->addWidget(deviceList);
+    connect(myDevices_, &QToolButton::toggled, deviceList, [this, deviceList](bool expanded) {
+        myDevices_->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        deviceList->setVisible(expanded);
+    });
     column->addStretch();
     scroll->setWidget(host);
     outer->addWidget(scroll, 1);
@@ -204,7 +217,7 @@ void Sidebar::setDevices(const std::vector<SidebarDevice>& devices) {
         rows_.pop_back();
     }
     while (rows_.size() < devices.size()) {
-        auto* row = new SidebarDeviceRow(this);
+        auto* row = new SidebarDeviceRow(deviceRows_->parentWidget());
         connect(row, &SidebarDeviceRow::clicked, this, [this, row] {
             setCurrent("devices", row->id());
             emit deviceChosen(row->id());
@@ -216,6 +229,7 @@ void Sidebar::setDevices(const std::vector<SidebarDevice>& devices) {
         rows_[index]->setDevice(devices[index]);
     }
     myDevices_->setVisible(!devices.empty());
+    deviceRows_->parentWidget()->setVisible(!devices.empty() && myDevices_->isChecked());
     tint();
 }
 

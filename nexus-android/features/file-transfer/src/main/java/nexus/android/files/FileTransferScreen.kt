@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.TabletMac
+import androidx.compose.material.icons.filled.TabletAndroid
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.WifiOff
@@ -736,15 +737,21 @@ object DeviceLines {
     )
 }
 
-fun presentationPlatform(platform: String, capabilities: List<String>, system: String? = null): String =
-    if (platform.equals("ios", true) && ("phone-client" in capabilities || system?.startsWith("iPadOS", ignoreCase = true) == true)) "ipados" else platform
+fun presentationPlatform(platform: String, capabilities: List<String>, system: String? = null): String {
+    val phoneClient = "phone-client" in capabilities
+    return when {
+        platform.equals("android", true) && phoneClient -> "android-tablet"
+        platform.equals("ios", true) && (phoneClient || system?.startsWith("iPadOS", ignoreCase = true) == true) -> "ipados"
+        else -> platform
+    }
+}
 
 fun platformLabel(platform: String): String = when (platform.lowercase()) {
     "ios" -> "iOS"
     "ipados" -> "iPadOS"
     "macos" -> "macOS"
     "windows" -> "Windows"
-    "android" -> "Android"
+    "android", "android-tablet" -> "Android"
     "linux" -> "Linux"
     else -> if (platform.isBlank()) "Nexus" else platform.replaceFirstChar { it.titlecase() }
 }
@@ -755,6 +762,7 @@ fun platformIcon(platform: String): ImageVector = when (platform.lowercase()) {
     "macos" -> Icons.Filled.Laptop
     "windows" -> Icons.Filled.DesktopWindows
     "android" -> Icons.Filled.Smartphone
+    "android-tablet" -> Icons.Filled.TabletAndroid
     "linux" -> LinuxComputer
     else -> Icons.Filled.Devices
 }

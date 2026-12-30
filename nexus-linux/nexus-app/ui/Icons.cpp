@@ -483,7 +483,7 @@ void paintPlatform(QPainter& painter, const QString& platform, const QRectF& rec
     } else if (name == "ios") {
         painter.drawRoundedRect(g.r(7, 2.5, 10, 19), g.s(2.5), g.s(2.5));
         painter.drawLine(g.p(10.5, 18.5), g.p(13.5, 18.5));
-    } else if (name == "ipados") {
+    } else if (name == "ipados" || name == "android-tablet") {
         painter.drawRoundedRect(g.r(4.5, 2.5, 15, 19), g.s(2.2), g.s(2.2));
         painter.drawLine(g.p(10.5, 18.5), g.p(13.5, 18.5));
     } else if (name == "web") {
@@ -504,7 +504,7 @@ QColor platformColor(const QString& platform) {
     if (name == "windows") return QColor(0x00, 0x78, 0xD4);
     if (name == "linux") return QColor(0xE9, 0x54, 0x20);
     if (name == "ios" || name == "ipados") return QColor(0x32, 0xAD, 0xE6);
-    if (name == "android") return QColor(0x3D, 0xDC, 0x84);
+    if (name == "android" || name == "android-tablet") return QColor(0x3D, 0xDC, 0x84);
     if (name == "web") return QColor(0x30, 0x94, 0x98);
     return QColor(0x8E, 0x8E, 0x93);
 }

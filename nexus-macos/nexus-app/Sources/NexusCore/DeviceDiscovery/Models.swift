@@ -33,7 +33,11 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
 
     /// An iPad announces `phone-client`; its wire platform stays `ios`.
     public var isIPad: Bool {
-        platform == .ios && capabilities.contains(Capability(rawValue: "phone-client"))
+        platform == .ios && isTablet
+    }
+
+    public var isTablet: Bool {
+        (platform == .ios || platform == .android) && capabilities.contains(Capability(rawValue: "phone-client"))
     }
 
     public var canTryDirect: Bool {

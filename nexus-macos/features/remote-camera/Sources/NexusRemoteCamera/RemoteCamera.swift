@@ -8,13 +8,13 @@ public struct CameraPhone: Identifiable, Equatable {
     public let id: UUID
     public let name: String
     public let platform: DevicePlatform
-    public let isIPad: Bool
+    public let isTablet: Bool
 
-    public init(id: UUID, name: String, platform: DevicePlatform = .ios, isIPad: Bool = false) {
+    public init(id: UUID, name: String, platform: DevicePlatform = .ios, isTablet: Bool = false) {
         self.id = id
         self.name = name
         self.platform = platform
-        self.isIPad = isIPad
+        self.isTablet = isTablet
     }
 }
 
@@ -73,7 +73,7 @@ public struct RemoteCameraView: View {
                                         Label {
                                     Text(phone.name)
                                 } icon: {
-                                    PlatformMark(phone.platform, isIPad: phone.isIPad)
+                                    PlatformMark(phone.platform, isTablet: phone.isTablet)
                                         .frame(width: 18, height: 18)
                                         .foregroundStyle(.tint)
                                 }

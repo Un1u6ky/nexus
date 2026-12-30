@@ -23,13 +23,14 @@ bool sameDevice(const Device& held, const Device& live) {
 }
 
 std::string presentationPlatform(const std::string& platform, const std::vector<std::string>& capabilities, const std::string& system) {
-    if (lowerText(platform) != "ios") {
-        return platform;
+    const std::string name = lowerText(platform);
+    const bool phoneClient = std::any_of(capabilities.begin(), capabilities.end(), [](const std::string& capability) {
+        return lowerText(capability) == "phone-client";
+    });
+    if (name == "android" && phoneClient) {
+        return "android-tablet";
     }
-    if (std::any_of(capabilities.begin(), capabilities.end(), [](const std::string& name) { return lowerText(name) == "phone-client"; })) {
-        return "ipados";
-    }
-    if (lowerText(system).rfind("ipados", 0) == 0) {
+    if (name == "ios" && (phoneClient || lowerText(system).rfind("ipados", 0) == 0)) {
         return "ipados";
     }
     return platform;
@@ -96,7 +97,7 @@ std::optional<SendAddress> sendTarget(const std::vector<Device>& rows, const std
 
 std::string deviceSummary(const Device& device) {
     const std::string shown = presentationPlatform(device.platform, device.capabilities);
-    std::string text = shown.empty() ? "unknown" : shown;
+    std::string text = shown.empty() ? "unknown" : shown == "android-tablet" ? "android" : shown;
     if (device.lan) {
         text += device.direct ? " · Nexus Direct" : " · LAN";
     }

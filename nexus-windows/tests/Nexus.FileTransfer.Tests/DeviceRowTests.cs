@@ -96,7 +96,7 @@ public class DeviceRowTests
     }
 
     [Fact]
-    public void AnIPadUsesTheTabletMarkAndLabel()
+    public void MobileDevicesUseTheirFormFactorMarkAndPlatformLabel()
     {
         var ipad = Sample(Guid.NewGuid(), "192.168.1.2", platform: DevicePlatform.Ios, capabilities: new[] { Capability.FileTransfer, new Capability("phone-client") });
         Assert.True(ipad.IsIPad);
@@ -109,6 +109,12 @@ public class DeviceRowTests
         Assert.Equal("iOS", iphone.Caption);
         var tablet = Sample(Guid.NewGuid(), "192.168.1.4", platform: DevicePlatform.Android, capabilities: new[] { Capability.FileTransfer, new Capability("phone-client") });
         Assert.False(tablet.IsIPad);
+        Assert.True(tablet.IsTablet);
+        Assert.Equal("\uE70A", tablet.Glyph);
+        Assert.Equal("Android", tablet.Caption);
+        var androidPhone = Sample(Guid.NewGuid(), "192.168.1.5", platform: DevicePlatform.Android);
+        Assert.False(androidPhone.IsTablet);
+        Assert.Equal("\uE8EA", androidPhone.Glyph);
     }
 
     static NearbyDevice Sample(Guid id, string? host, TrustState trust = TrustState.Trusted, string name = "Mac", DevicePlatform platform = DevicePlatform.Macos, IReadOnlyList<Capability>? capabilities = null) => new()

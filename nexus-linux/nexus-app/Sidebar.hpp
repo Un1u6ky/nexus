@@ -11,6 +11,7 @@
 
 class QLabel;
 class QPushButton;
+class QToolButton;
 class QVBoxLayout;
 
 namespace nexus {
@@ -73,7 +74,7 @@ private:
     void tint();
 
     QLabel* device_ = nullptr;
-    QLabel* myDevices_ = nullptr;
+    QToolButton* myDevices_ = nullptr;
     QVBoxLayout* deviceRows_ = nullptr;
     std::vector<SidebarDeviceRow*> rows_;
     struct Item {

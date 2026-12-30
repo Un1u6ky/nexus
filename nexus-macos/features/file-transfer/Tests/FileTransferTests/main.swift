@@ -98,6 +98,9 @@ let iphone = NearbyDevice(deviceId: UUID(), deviceName: "iPhone", platform: .ios
 check(!iphone.isIPad, "an iPhone without phone-client stays iOS")
 let androidTablet = NearbyDevice(deviceId: UUID(), deviceName: "Tablet", platform: .android, protocolVersion: 1, publicKeyX963: Data(), capabilities: [Capability(rawValue: "phone-client")], transports: [])
 check(!androidTablet.isIPad, "only iOS becomes iPadOS")
+check(androidTablet.isTablet, "an Android tablet uses the tablet mark")
+let androidPhone = NearbyDevice(deviceId: UUID(), deviceName: "Phone", platform: .android, protocolVersion: 1, publicKeyX963: Data(), capabilities: [.fileTransfer], transports: [])
+check(!androidPhone.isTablet, "an Android phone keeps its phone mark")
 
 let knock = TransferCue.samples(.sending)
 let finished = TransferCue.samples(.sent)

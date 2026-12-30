@@ -29,11 +29,14 @@ public sealed class NearbyDevice
     public bool Online { get; init; } = true;
 
     /// An iPad announces `phone-client`; its wire platform stays `ios`.
-    public bool IsIPad => Platform == DevicePlatform.Ios && Capabilities.Any(item => item.RawValue == "phone-client");
+    public bool IsIPad => Platform == DevicePlatform.Ios && IsTablet;
+
+    public bool IsTablet => (Platform is DevicePlatform.Ios or DevicePlatform.Android)
+        && Capabilities.Any(item => item.RawValue == "phone-client");
 
     /// Segoe icon for the device row, as the Mac's platform marks: a laptop for a Mac, a PC for Windows,
-    /// a monitor for Linux, a tablet for iPadOS, a phone for iPhone and Android.
-    public string Glyph => IsIPad ? "\uE70A" : Platform switch
+    /// a monitor for Linux, and distinct marks for a tablet and a phone.
+    public string Glyph => IsTablet ? "\uE70A" : Platform switch
     {
         DevicePlatform.Macos => "\uE7F8",
         DevicePlatform.Windows => "\uE977",

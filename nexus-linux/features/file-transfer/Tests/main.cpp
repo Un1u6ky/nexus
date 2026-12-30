@@ -74,7 +74,8 @@ void anIPadIsShownAsIPadOS() {
     expect(nexus::presentationPlatform("ios", {"file-transfer", "phone-client"}) == "ipados", "an iPad announces phone-client");
     expect(nexus::presentationPlatform("ios", {}, "iPadOS 27.2") == "ipados", "a saved iPadOS system names the iPad");
     expect(nexus::presentationPlatform("ios", {}, "iOS 27.2") == "ios", "an iPhone stays iOS");
-    expect(nexus::presentationPlatform("android", {"phone-client"}) == "android", "only iOS becomes iPadOS");
+    expect(nexus::presentationPlatform("android", {"phone-client"}) == "android-tablet", "an Android tablet announces phone-client");
+    expect(nexus::presentationPlatform("android", {"file-transfer"}) == "android", "an Android phone keeps its phone mark");
 }
 
 }

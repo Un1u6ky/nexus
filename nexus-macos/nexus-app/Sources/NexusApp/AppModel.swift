@@ -518,7 +518,7 @@ final class AppModel: ObservableObject {
 
     var findPeers: [FindPeer] {
         devices.filter { $0.trust == .trusted && $0.online && $0.deviceId != selfId }.map {
-            FindPeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, isIPad: isIPad($0))
+            FindPeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, isTablet: isTablet($0))
         }
     }
 
@@ -592,21 +592,20 @@ final class AppModel: ObservableObject {
     }
 
     var cameraPhones: [CameraPhone] {
-        trustedPhones.map { CameraPhone(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, isIPad: isIPad($0)) }
+        trustedPhones.map { CameraPhone(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, isTablet: isTablet($0)) }
     }
 
     var audioPhones: [AudioPhone] {
-        reachableMedia([.ios, .android]).map { AudioPhone(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, isIPad: isIPad($0)) }
+        reachableMedia([.ios, .android]).map { AudioPhone(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, isTablet: isTablet($0)) }
     }
 
-    /// An iPad announces `phone-client`; a saved system "iPadOS" also keeps its mark when it is live without it.
-    func isIPad(_ device: NearbyDevice) -> Bool {
-        device.platform == .ios && (device.isIPad || deviceDetails[device.deviceId]?.isIPad == true)
+    func isTablet(_ device: NearbyDevice) -> Bool {
+        device.isTablet || (device.platform == .ios && deviceDetails[device.deviceId]?.isIPad == true)
     }
 
-    /// A confirmed record may be offline: its live capabilities or saved details tell an iPad from an iPhone.
-    func isIPad(_ record: TrustedDeviceRecord) -> Bool {
-        record.platform == .ios && (devices.first { $0.deviceId == record.deviceId }?.isIPad == true || deviceDetails[record.deviceId]?.isIPad == true)
+    func isTablet(_ record: TrustedDeviceRecord) -> Bool {
+        devices.first { $0.deviceId == record.deviceId }?.isTablet == true
+            || (record.platform == .ios && deviceDetails[record.deviceId]?.isIPad == true)
     }
 
     var canStartCamera: Bool {

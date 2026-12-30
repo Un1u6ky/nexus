@@ -34,7 +34,6 @@ public sealed partial class MainWindow
     private string dataTabsShown = "";
     private string menuShown = "";
     private string myDevicesShown = "";
-    private readonly List<NavigationViewItem> myDeviceItems = new();
     /// Menu items are added and removed after the click that asked for it. Doing it inside the
     /// click, which is what Remove does when a phone leaves the confirmed list, makes WinUI fail fast.
     private bool myDevicesApplyQueued;
@@ -86,6 +85,8 @@ public sealed partial class MainWindow
         shell.Hidden ??= new();
 
         Nav.ItemInvoked += NavInvoked;
+        Nav.Expanding += (_, _) => DispatcherQueue.TryEnqueue(SyncNav);
+        Nav.Collapsed += (_, _) => DispatcherQueue.TryEnqueue(SyncNav);
         Nav.SelectedItem = DevicesNavItem;
         BuildWindowSectionsSettings();
 
@@ -355,13 +356,13 @@ public sealed partial class MainWindow
         }
 
         var chosen = Chosen(section);
-        DeviceMenuGlyph.Glyph = chosen is null ? "" : PlatformLook.Glyph(chosen.Platform, IsIPad(chosen));
+        DeviceMenuGlyph.Glyph = chosen is null ? "" : PlatformLook.Glyph(chosen.Platform, IsTablet(chosen));
         if (chosen is not null)
         {
             DeviceMenuGlyph.Foreground = GlyphBrush(chosen.Platform);
         }
         DeviceMenuText.Text = chosen?.DeviceName ?? "";
-        var key = section + "|" + string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{IsIPad(device)}")) + chosen?.DeviceId;
+        var key = section + "|" + string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{IsTablet(device)}")) + chosen?.DeviceId;
         if (key == menuShown)
         {
             return;
@@ -375,7 +376,7 @@ public sealed partial class MainWindow
             var item = new ToggleMenuFlyoutItem
             {
                 Text = device.DeviceName,
-                Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform, IsIPad(device)), Foreground = GlyphBrush(device.Platform) },
+                Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform, IsTablet(device)), Foreground = GlyphBrush(device.Platform) },
                 IsChecked = id == chosen?.DeviceId,
             };
             var owner = section;
@@ -403,7 +404,7 @@ public sealed partial class MainWindow
     }
 
     private string MyDevicesKey(IReadOnlyList<NearbyDevice> list) =>
-        string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{IsIPad(device)}{device.Online}{BatteryPercent(device.DeviceId)}"));
+        string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{IsTablet(device)}{device.Online}{BatteryPercent(device.DeviceId)}"));
 
     private void ApplyMyDevices()
     {
@@ -413,24 +414,20 @@ public sealed partial class MainWindow
         syncingNav = true;
         try
         {
-            if (Nav.SelectedItem is NavigationViewItem selected && myDeviceItems.Contains(selected))
+            var items = MyDevicesHeader.MenuItems;
+            bool expanded = MyDevicesHeader.IsExpanded;
+            if (Nav.SelectedItem is NavigationViewItem selected && items.Contains(selected))
             {
                 Nav.SelectedItem = DevicesNavItem;
             }
 
-            foreach (var item in myDeviceItems)
-            {
-                Nav.MenuItems.Remove(item);
-            }
-
-            myDeviceItems.Clear();
+            items.Clear();
             MyDevicesHeader.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             foreach (var device in list)
             {
-                var item = MyDeviceItem(device);
-                myDeviceItems.Add(item);
-                Nav.MenuItems.Add(item);
+                items.Add(MyDeviceItem(device));
             }
+            MyDevicesHeader.IsExpanded = expanded;
         }
         finally
         {
@@ -464,7 +461,7 @@ public sealed partial class MainWindow
         {
             Content = row,
             Tag = "dev:" + device.DeviceId,
-            Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform, IsIPad(device)), Foreground = GlyphBrush(device.Platform) },
+            Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform, IsTablet(device)), Foreground = GlyphBrush(device.Platform) },
             InfoBadge = device.Online
                 ? new InfoBadge { Width = 8, Height = 8, MinWidth = 8, Background = OnlineBrush, Opacity = 1 }
                 : null,
@@ -498,7 +495,8 @@ public sealed partial class MainWindow
 
         object? want = section switch
         {
-            "devices" when openDevice is Guid id => myDeviceItems.FirstOrDefault(item => item.Tag as string == "dev:" + id) ?? (object)DevicesNavItem,
+            "devices" when openDevice is Guid id && MyDevicesHeader.IsExpanded =>
+                MyDevicesHeader.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == "dev:" + id) ?? (object)DevicesNavItem,
             "settings" => SettingsNavItem,
             "web" => WebNavItem,
             _ => Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == section),
