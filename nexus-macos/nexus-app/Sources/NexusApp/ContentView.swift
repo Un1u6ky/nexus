@@ -50,6 +50,8 @@ struct ContentView: View {
                 } detail: {
                     detail
                         .navigationTitle(splashing ? "" : paneTitle)
+                        .toolbarBackground(.bar, for: .windowToolbar)
+                        .toolbarBackground(.visible, for: .windowToolbar)
                         .toolbar { deviceMenu }
                 }
             } else {
@@ -455,12 +457,14 @@ struct ContentView: View {
     @ViewBuilder
     private var detail: some View {
         if webOpen {
-            Form {
-                WebSettingsView(model: model.web)
+            GeometryReader { pane in
+                Form {
+                    WebSettingsView(model: model.web)
+                }
+                .formStyle(.grouped)
+                // Keep the form's scroll area as wide as the pane so the toolbar backdrop spans it.
+                .contentMargins(.horizontal, max(0, (pane.size.width - 640) / 2), for: .scrollContent)
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
         } else if let feature = model.plannedFeature {
             PlannedFeatureView(feature: feature)
         } else {
@@ -490,7 +494,7 @@ struct ContentView: View {
     /// The devices the toolbar menu offers for the open page, or nil when the page works with no single device
     /// (Clipboard syncs with all of them, Notifications come from every phone). Only devices online are offered.
     private var targetChoices: [NearbyDevice]? {
-        guard model.plannedFeature == nil else { return nil }
+        guard !webOpen, model.plannedFeature == nil else { return nil }
         switch model.area {
         case .clipboardSync, .notifications, .settings, .devices: return nil
         default: break
