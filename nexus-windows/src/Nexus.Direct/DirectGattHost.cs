@@ -60,7 +60,8 @@ public static class DirectGattHost
 
     public static async Task<DirectHotspot?> ConnectAsync(NexusClient core, Guid peer, BluetoothLEDevice device, CancellationToken cancel, bool userInitiated, Action? accepted)
     {
-        var windows = core.Trusted().Any(d => d.Id == peer && d.Trust == NexusTrust.Trusted && d.Platform == "windows");
+        var platform = core.Trusted().FirstOrDefault(d => d.Id == peer && d.Trust == NexusTrust.Trusted).Platform;
+        var windows = platform == "windows";
         if (windows && !userInitiated) return null;
         var serviceId = windows ? Nearby : Service;
         const BluetoothCacheMode fresh = BluetoothCacheMode.Uncached;
@@ -72,6 +73,15 @@ public static class DirectGattHost
         {
             mode = fresh;
             services = await device.GetGattServicesForUuidAsync(serviceId, mode).AsTask(cancel);
+        }
+        // BlueZ can be busy with another connection even just after sending presence.
+        // Retry only discovery, before any probe or consent request reaches the peer.
+        if (userInitiated && platform == "linux" &&
+            services.Status is GattCommunicationStatus.Unreachable or GattCommunicationStatus.ProtocolError)
+        {
+            foreach (var opened in services.Services) opened.Dispose();
+            await Task.Delay(1500, cancel);
+            services = await device.GetGattServicesForUuidAsync(serviceId, fresh).AsTask(cancel);
         }
         if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0) return null;
         try

@@ -83,6 +83,11 @@ std::optional<Presence> parsePresence(const std::vector<std::uint8_t>& data) {
     return presence;
 }
 
+std::optional<Presence> windowsLinkPresence(const std::vector<std::uint8_t>& data) {
+    if (data.size() != 21 || data[0] != 2 || data[1] != 2 || data[20] != 0) return std::nullopt;
+    return parsePresence(data);
+}
+
 bool publishAddress(const std::string& interfaceName, const Ipv4& address) {
     const std::string name = lower(interfaceName);
     if (address[0] == 127 || address[0] == 0 || (address[0] == 169 && address[1] == 254)) {

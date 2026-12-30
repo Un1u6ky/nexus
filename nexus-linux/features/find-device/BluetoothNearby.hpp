@@ -81,10 +81,12 @@ private:
     void signalFor(const QString& path, int rssi);
     void seen(const QString& path, const QVariantMap& device, bool withSignal = true);
     void readInfo(const QString& path);
-    void notePresence(const QString& path, Presence& presence);
+    enum class Source { Discovery, Replied, Link };
+    void notePresence(const QString& path, Presence& presence, Source source = Source::Discovery);
     // A device that read our Nexus service: read its own back over LE.
     void readBack(const QString& path);
-    void readDone(const QString& path, const std::optional<std::vector<std::uint8_t>>& value, bool throughBlueZ);
+    void readDone(const QString& path, const std::optional<std::vector<std::uint8_t>>& value, bool throughBlueZ,
+                  bool replied = false);
     // The GATT characteristic object BlueZ made for this device and UUID, or empty: for a link BlueZ holds.
     void withBlueZCharacteristic(const QString& devicePath, const QString& uuid, std::function<void(const QString&)> done);
     void writeFind(const QString& path, const std::vector<std::uint8_t>& packet);

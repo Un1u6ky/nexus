@@ -119,8 +119,17 @@ int main() {
     expect(ad.begin(), "can advertise again after Release");
     expect(nexus::usesShortPresence("android") && nexus::usesShortPresence("windows") &&
            !nexus::usesShortPresence("macos"), "rotate short presence for Android and Windows");
+    expect(nexus::needsPresenceAdvertisement("windows", false) &&
+           !nexus::needsPresenceAdvertisement("windows", true) &&
+           nexus::needsPresenceAdvertisement("android", true) &&
+           !nexus::needsPresenceAdvertisement("ios", false), "Windows Link replaces only its own extra advertisement");
+    expect(!nexus::searchForWindows("windows", 19999) && nexus::searchForWindows("windows", 20000) &&
+           nexus::searchForWindows("windows", 89999) && !nexus::searchForWindows("windows", 90000) &&
+           !nexus::searchForWindows("ios", 30000) && !nexus::searchForWindows("macos", 30000) &&
+           !nexus::searchForWindows("android", 30000), "extend scans only after a missed Windows refresh");
     expect(nexus::acceptsPresenceWrite("ios") && nexus::acceptsPresenceWrite("macos") &&
-           nexus::acceptsPresenceWrite("android") && !nexus::acceptsPresenceWrite("windows"),
+           nexus::acceptsPresenceWrite("android") && nexus::acceptsPresenceWrite("windows") &&
+           !nexus::acceptsPresenceWrite("linux"),
            "return presence over Link after Info");
     expect(nexus::macLinkQuietMs > 30000 && nexus::macLinkQuietMs + 5000 < 45000,
            "allow Mac link idle timeout and a refresh before presence expires");
@@ -136,6 +145,16 @@ int main() {
 
     std::array<std::uint8_t, 16> id{};
     for (int index = 0; index < 16; ++index) id[static_cast<std::size_t>(index)] = static_cast<std::uint8_t>(index);
+    auto windows = nexus::encodePresence(id, 0x1234, {}, "", 2);
+    const auto linked = nexus::windowsLinkPresence(windows);
+    expect(linked && linked->id == id && linked->port == 0x1234 && linked->platform == "windows",
+           "Windows returns compact presence on Link");
+    windows[20] = 1;
+    expect(!nexus::windowsLinkPresence(windows), "no addresses on Link");
+    windows[20] = 0;
+    windows[1] = 3;
+    expect(!nexus::windowsLinkPresence(windows) && !nexus::windowsLinkPresence({2, 2}),
+           "ignore other platforms and partial writes on Link");
     const auto payload = nexus::encodePresence(id, 0x1234, {{192, 168, 2, 36}, {10, 0, 0, 1}}, "test");
     expect(payload.size() == 21 + 8 + 4, "payload size");
     expect(payload[0] == 2 && payload[1] == 3 && payload[18] == 0x12 && payload[19] == 0x34 && payload[20] == 2, "payload header");

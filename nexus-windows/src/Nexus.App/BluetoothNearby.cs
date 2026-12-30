@@ -42,6 +42,7 @@ sealed class BluetoothNearby : IDisposable
     GattServiceProvider? provider;
     GattLocalCharacteristic? infoCharacteristic;
     GattLocalCharacteristic? findCharacteristic;
+    GattLocalCharacteristic? linkCharacteristic;
     /// This PC's device id, only to skip its own advertisement. It is never advertised.
     Guid deviceId;
     readonly Guid fallbackPresence = Guid.NewGuid();
@@ -369,6 +370,10 @@ sealed class BluetoothNearby : IDisposable
         {
             findCharacteristic.WriteRequested -= OnFindWrite;
         }
+        if (linkCharacteristic is not null)
+        {
+            linkCharacteristic.WriteRequested -= OnLinkWrite;
+        }
 
         List<LinkedPhone> phones;
         lock (linkedPhones)
@@ -386,6 +391,7 @@ sealed class BluetoothNearby : IDisposable
         provider = null;
         infoCharacteristic = null;
         findCharacteristic = null;
+        linkCharacteristic = null;
         List<ConnectedRadio> open;
         lock (radiosGate)
         {
@@ -445,6 +451,17 @@ sealed class BluetoothNearby : IDisposable
                 catch (Exception) { /* Keep presence and Find available on limited adapters. */ }
             }
             if (stop.IsCancellationRequested) return;
+            try
+            {
+                var link = await created.ServiceProvider.Service.CreateCharacteristicAsync(LinkId, find);
+                if (!stop.IsCancellationRequested && link.Characteristic is { } characteristic)
+                {
+                    linkCharacteristic = characteristic;
+                    characteristic.WriteRequested += OnLinkWrite;
+                }
+            }
+            catch (Exception) { /* Link is optional. Keep Info, Find and Direct available. */ }
+            if (stop.IsCancellationRequested) return;
             provider = created.ServiceProvider;
             if (Volatile.Read(ref pauseAdvertising) == 0) Advertise(true);
         }
@@ -484,6 +501,47 @@ sealed class BluetoothNearby : IDisposable
         {
             deferral.Complete();
         }
+    }
+
+    async void OnLinkWrite(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            var request = await args.GetRequestAsync();
+            if (request is null) return;
+            var origin = args.Session.DeviceId.Id;
+            var offset = request.Offset;
+            CryptographicBuffer.CopyToByteArray(request.Value, out byte[] data);
+            request.Respond();
+            if (offset != 0 || scanCancel is not { IsCancellationRequested: false } running ||
+                LinuxPresence.Resolve(data, client.ResolvePresence) is not Guid peer || peer == deviceId) return;
+
+            // The link can close before FromIdAsync completes. The record is already valid.
+            scans.HeardLinux(Environment.TickCount64);
+            var port = (ushort)((data[18] << 8) | data[19]);
+            client.NoteNearbyAt(peer, KnownName(peer, ""), "linux", "", "", port, NearbySource.Bluetooth);
+
+            // Keep the advertised address for Direct. The central may use a different address.
+            Radio radio;
+            lock (radiosGate) radios.TryGetValue(peer, out radio);
+            if (radio.Address == 0)
+            {
+                using var device = await BluetoothLEDevice.FromIdAsync(origin).AsTask(running.Token)
+                    .WaitAsync(TimeSpan.FromSeconds(3), running.Token);
+                if (device is null || device.BluetoothAddress == 0) return;
+                lock (radiosGate)
+                {
+                    if (!radios.TryGetValue(peer, out radio))
+                        radios[peer] = radio = new Radio(device.BluetoothAddress, device.BluetoothAddressType);
+                }
+            }
+            if (running.IsCancellationRequested) return;
+            NoteHeard(radio.Address);
+            lock (readKnown) readKnown[radio.Address] = (radio.Type, "", data);
+        }
+        catch (Exception) { /* A short-lived incoming link may already be closed. */ }
+        finally { deferral.Complete(); }
     }
 
     async void OnFindWrite(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
@@ -923,7 +981,19 @@ sealed class BluetoothNearby : IDisposable
                 {
                     readKnown[address] = (addressType, localName, data);
                 }
-                if (PlatformCode(data) == 1)
+                if (PlatformCode(data) == LinuxPlatform)
+                {
+                    // Return our rotating id before this link closes. Linux may be unable
+                    // to connect to the address Windows uses as a central.
+                    var link = await services.Services[0].GetCharacteristicsForUuidAsync(LinkId, mode)
+                        .AsTask(stop).WaitAsync(limit, stop);
+                    if (link.Status == GattCommunicationStatus.Success && link.Characteristics.Count > 0)
+                    {
+                        await link.Characteristics[0].WriteValueWithResultAsync(Bytes(Payload(compact: true)),
+                            GattWriteOption.WriteWithResponse).AsTask(stop).WaitAsync(limit, stop);
+                    }
+                }
+                else if (PlatformCode(data) == 1)
                 {
                     // A Windows peripheral is not visible on every adapter.
                     // Send the rotating id back on this live link even on LAN.
@@ -1504,10 +1574,10 @@ sealed class BluetoothNearby : IDisposable
         }
     }
 
-    byte[] Payload()
+    byte[] Payload(bool compact = false)
     {
-        var name = System.Text.Encoding.UTF8.GetBytes(deviceName);
-        var ips = LocalIPv4();
+        var name = compact ? Array.Empty<byte>() : System.Text.Encoding.UTF8.GetBytes(deviceName);
+        var ips = compact ? new List<byte[]>() : LocalIPv4();
         var payload = new byte[21 + ips.Count * 4 + name.Length];
         payload[0] = 2;
         payload[1] = Platform;

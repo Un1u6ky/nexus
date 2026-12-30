@@ -37,6 +37,8 @@ struct Presence {
 
 // Reads version 2 or the older [platform][id 16][name] form.
 std::optional<Presence> parsePresence(const std::vector<std::uint8_t>& data);
+// Only compact v2 records from Windows are accepted on the local Link characteristic.
+std::optional<Presence> windowsLinkPresence(const std::vector<std::uint8_t>& data);
 std::string platformFromCode(std::uint8_t code);
 
 // Which local IPv4 addresses go into the payload, as on Windows.

@@ -32,6 +32,7 @@ constexpr const char* kRoot = "/local/nexus";
 constexpr const char* kService = "/local/nexus/service0";
 constexpr const char* kInfo = "/local/nexus/service0/char0";
 constexpr const char* kFind = "/local/nexus/service0/char1";
+constexpr const char* kLink = "/local/nexus/service0/char2";
 constexpr const char* kDirect = "/local/nexus/service1";
 constexpr const char* kExchange = "/local/nexus/service1/char0";
 constexpr const char* kAdvert = "/local/nexus/advert0";
@@ -119,12 +120,20 @@ void BluetoothNearby::start(std::function<std::vector<std::uint8_t>()> payload) 
     });
     cycle_ = new QTimer(this);
     connect(cycle_, &QTimer::timeout, this, [this] {
-        scan(watch_ ? kScanEveryMs / 1000 + 5 : kScanOn);
+        const auto at = now();
+        const bool searching = std::any_of(knownRefresh_.begin(), knownRefresh_.end(), [this, at](const auto& entry) {
+            const auto known = knownPresence_.find(entry.first);
+            return known != knownPresence_.end() && searchForWindows(known->second.platform, at - entry.second);
+        });
+        scan(watch_ ? kScanEveryMs / 1000 + 5 : searching ? kSearchFor : kScanOn);
         // A device known to be Nexus is read again by its address, whether or not its advertisement shows the
         // service: a Mac's does not. readInfo limits repeated reads of the same address.
         for (const auto& [id, path] : pathOf_) {
             const auto known = knownPresence_.find(id);
             if (known != knownPresence_.end()) {
+                // Windows may write Link from a different address than it advertises.
+                // Let seen() read the current advertisement instead of dialing the central.
+                if (known->second.platform == "windows") continue;
                 const bool cachedPhone = known->second.platform == "ios" ||
                     (known->second.platform == "android" && !known->second.name.empty());
                 if (cachedPhone) {
@@ -340,8 +349,30 @@ void BluetoothNearby::interfacesAdded(const QDBusMessage& message) {
 
 void BluetoothNearby::interfacesRemoved(const QDBusMessage& message) {
     const auto args = message.arguments();
-    if (args.size() < 2 || adapter_.isEmpty() || args[0].value<QDBusObjectPath>().path() != adapter_) return;
+    if (args.size() < 2 || adapter_.isEmpty()) return;
+    const auto path = args[0].value<QDBusObjectPath>().path();
     const auto removed = args[1].toStringList();
+    if (removed.contains("org.bluez.Device1")) {
+        // A rotated address can otherwise occupy the controller for eight seconds on
+        // every scan. Keep the peer's identity; seen() will supply the live address.
+        const auto address = addressOf_.find(path);
+        if (address != addressOf_.end() && address->second.second == "random") {
+            for (const auto& [id, knownPath] : pathOf_) {
+                if (knownPath != path) continue;
+                const auto known = knownPresence_.find(id);
+                if (known != knownPresence_.end() && known->second.platform != "windows") return;
+            }
+            for (auto it = pathOf_.begin(); it != pathOf_.end();) {
+                it = it->second == path ? pathOf_.erase(it) : std::next(it);
+            }
+            addressOf_.erase(address);
+            nameOf_.erase(path);
+            deferredReads_.erase(path);
+            retryable_.erase(path);
+        }
+        return;
+    }
+    if (path != adapter_) return;
     if (!removed.contains("org.bluez.Adapter1") && !removed.contains("org.bluez.GattManager1")) return;
     resetAdapter();
     QTimer::singleShot(1000, this, [this] { findAdapter(); });
@@ -524,6 +555,7 @@ void BluetoothNearby::readInfo(const QString& path) {
     QPointer<BluetoothNearby> self(this);
     std::thread([self, path, address = where->second.first, type = where->second.second, presence = payload_()] {
         std::optional<std::vector<std::uint8_t>> value;
+        bool replied = false;
         LeLink link;
         if (const auto info = att::uuid(kNearbyInfo); info && link.open(address, type)) {
             std::uint16_t mtu = att::kDefaultMtu;
@@ -532,14 +564,15 @@ void BluetoothNearby::readInfo(const QString& path) {
             // the controller cannot accept a connection in the other direction.
             const auto peer = value ? parsePresence(*value) : std::nullopt;
             if (const auto writeTo = att::uuid(kNearbyLink); writeTo && peer && acceptsPresenceWrite(peer->platform)) {
-                const auto data = peer->platform == "android" ? shortPresence(presence) : presence;
-                if (!data.empty() && (peer->platform != "android" || mtu >= data.size() + 3))
-                    attWrite(link, *writeTo, data, 1000, mtu);
+                const bool compact = usesShortPresence(peer->platform);
+                const auto data = compact ? shortPresence(presence) : presence;
+                if (!data.empty() && (!compact || mtu >= data.size() + 3))
+                    replied = attWrite(link, *writeTo, data, 1000, mtu);
             }
         }
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, path, value] {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, path, value, replied] {
             if (self) {
-                self->readDone(path, value, false);
+                self->readDone(path, value, false, replied);
             }
         }, Qt::QueuedConnection);
     }).detach();
@@ -593,7 +626,8 @@ void BluetoothNearby::readBack(const QString& path) {
     });
 }
 
-void BluetoothNearby::readDone(const QString& path, const std::optional<std::vector<std::uint8_t>>& value, bool throughBlueZ) {
+void BluetoothNearby::readDone(const QString& path, const std::optional<std::vector<std::uint8_t>>& value,
+                               bool throughBlueZ, bool replied) {
     if (!value && !throughBlueZ) {
         // A device BlueZ already holds a link to (a paired iPhone) refuses a second LE link of our own:
         // read it through BlueZ's GATT objects on that link instead.
@@ -632,29 +666,37 @@ void BluetoothNearby::readDone(const QString& path, const std::optional<std::vec
     if (!presence) {
         return;
     }
-    if (throughBlueZ && (presence->platform == "macos" || presence->platform == "android")) {
-        const bool android = presence->platform == "android";
-        if (!android && macQuiet_.insert(path).second) {
+    if (throughBlueZ && (presence->platform == "macos" || usesShortPresence(presence->platform))) {
+        const bool compact = usesShortPresence(presence->platform);
+        if (!compact && macQuiet_.insert(path).second) {
             QTimer::singleShot(macLinkQuietMs, Qt::PreciseTimer, this, [this, path] {
                 if (macQuiet_.erase(path)) readInfo(path);
             });
         }
-        withBlueZCharacteristic(path, kNearbyLink, [this, android](const QString& characteristic) {
+        withBlueZCharacteristic(path, kNearbyLink, [this, compact](const QString& characteristic) {
             if (!characteristic.isEmpty()) {
                 auto write = call(characteristic, "org.bluez.GattCharacteristic1", "WriteValue");
                 const auto payload = payload_();
-                write << array(android ? shortPresence(payload) : payload) << QVariantMap{{"type", "request"}};
+                write << array(compact ? shortPresence(payload) : payload) << QVariantMap{{"type", "request"}};
                 bus().call(write, QDBus::NoBlock);
             }
         });
     }
-    notePresence(path, *presence);
+    notePresence(path, *presence, replied ? Source::Replied : Source::Discovery);
 }
 
-void BluetoothNearby::notePresence(const QString& path, Presence& presence) {
-    retryable_.insert(path);
+void BluetoothNearby::notePresence(const QString& path, Presence& presence, Source source) {
+    const auto seen = presence.id;
     if (resolve) {
         resolve(presence);
+    }
+    if (source == Source::Link) {
+        if (presence.id == seen) return;
+        // The peer just provided a fresh record. Skip the delayed read on this address.
+        lastRead_[path] = now();
+        retryable_.erase(path);
+    } else {
+        retryable_.insert(path);
     }
     const QString id = QString::fromStdString(formatUuid(presence.id.data()));
     if (presence.name.empty() && presence.hosts.empty()) {
@@ -664,7 +706,7 @@ void BluetoothNearby::notePresence(const QString& path, Presence& presence) {
             presence.hosts = cached->second.hosts;
         }
     }
-    if (usesShortPresence(presence.platform)) {
+    if (needsPresenceAdvertisement(presence.platform, source != Source::Discovery)) {
         shortPresenceUntil_ = QDeadlineTimer(45000);
         QTimer::singleShot(350, this, &BluetoothNearby::advertisePresence);
     }
@@ -672,15 +714,17 @@ void BluetoothNearby::notePresence(const QString& path, Presence& presence) {
     knownRefresh_[id] = now();
     if (needsPhoneLink(presence.platform)) phones_.insert(path);
     else phones_.erase(path);
-    pathOf_[id] = path;
-    flushQuiet(id, path);
+    // Keep using the address Windows advertised for outgoing requests.
+    if (source != Source::Link || !pathOf_.count(id)) pathOf_[id] = path;
+    const auto destination = pathOf_.at(id);
+    flushQuiet(id, destination);
     if (onNearby) {
         onNearby(presence);
     }
     if (auto waiting = pending_.find(id); waiting != pending_.end()) {
         const auto packet = waiting->second;
         pending_.erase(waiting);
-        writeFind(path, packet);
+        writeFind(destination, packet);
     }
 }
 
@@ -841,8 +885,8 @@ QVariantMap BluetoothNearby::properties(const QString& path) const {
         values.insert("UUID", QString(kNearbyInfo));
         values.insert("Service", QVariant::fromValue(QDBusObjectPath(kService)));
         values.insert("Flags", QStringList{"read"});
-    } else if (path == kFind) {
-        values.insert("UUID", QString(kNearbyFind));
+    } else if (path == kFind || path == kLink) {
+        values.insert("UUID", QString(path == kFind ? kNearbyFind : kNearbyLink));
         values.insert("Service", QVariant::fromValue(QDBusObjectPath(kService)));
         values.insert("Flags", QStringList{"write"});
     } else if (path == kDirect) {
@@ -876,14 +920,14 @@ QVariantMap BluetoothNearby::properties(const QString& path) const {
 
 QString BluetoothNearby::interfaceOf(const QString& path) {
     if (path == kService || path == kDirect) return "org.bluez.GattService1";
-    if (path == kInfo || path == kFind || path == kExchange) return "org.bluez.GattCharacteristic1";
+    if (path == kInfo || path == kFind || path == kLink || path == kExchange) return "org.bluez.GattCharacteristic1";
     if (path == kAdvert || path == kPresenceAdvert) return "org.bluez.LEAdvertisement1";
     return {};
 }
 
 QDBusMessage BluetoothNearby::managedObjects(const QDBusMessage& message) const {
     ManagedObjects objects;
-    for (const char* path : {kService, kInfo, kFind, kDirect, kExchange}) {
+    for (const char* path : {kService, kInfo, kFind, kLink, kDirect, kExchange}) {
         InterfaceMap interfaces;
         interfaces.insert(interfaceOf(path), properties(path));
         objects.insert(QDBusObjectPath(path), interfaces);
@@ -963,6 +1007,16 @@ bool BluetoothNearby::handleMessage(const QDBusMessage& message, const QDBusConn
         const auto value = payload_ ? payload_() : std::vector<std::uint8_t>();
         const QByteArray whole = array(value);
         connection.send(message.createReply(QVariant::fromValue(offset < static_cast<std::size_t>(whole.size()) ? whole.mid(static_cast<int>(offset)) : QByteArray())));
+        return true;
+    }
+    if (member == "WriteValue" && path == kLink && !message.arguments().isEmpty()) {
+        const auto from = options.value("device").value<QDBusObjectPath>().path();
+        connection.send(message.createReply());
+        if (!from.isEmpty() && offset == 0) {
+            if (auto peer = windowsLinkPresence(bytes(message.arguments().first().toByteArray()))) {
+                notePresence(from, *peer, Source::Link);
+            }
+        }
         return true;
     }
     if (member == "WriteValue" && path == kFind && !message.arguments().isEmpty()) {
