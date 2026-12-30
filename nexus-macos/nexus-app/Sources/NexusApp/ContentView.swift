@@ -181,9 +181,9 @@ struct ContentView: View {
         }
     }
 
-    private func show(_ area: AppArea) {
+    private func show(_ area: AppArea, fromDevice id: UUID? = nil) {
         lastArea[AppSection.of(area)] = area
-        model.selectArea(area)
+        model.selectArea(area, fromDevice: id)
     }
 
     private var waitingCount: Int {
@@ -585,22 +585,12 @@ struct ContentView: View {
             ringing: model.findsOut.contains(id),
             play: { model.playFind(id) },
             stopSound: { model.stopRemoteFind(id) },
-            sendFiles: { model.sendFiles(to: id) },
             connectDirect: { model.connectDirect(id) },
             connecting: model.trusting,
             statusMessage: model.statusMessage,
             quality: model.connectionQuality,
             measureConnection: { await model.measureConnection(id) },
-            openArea: { area in
-                switch area {
-                case .remoteCamera: model.cameraSelection = id
-                case .remoteAudio: model.audioSelection = id
-                case .mediaStreaming: if hub.streaming.playing == nil { hub.streaming.phone = id }
-                case .sharedPointer: model.selectPointer(id)
-                default: break
-                }
-                show(area)
-            },
+            openArea: { show($0, fromDevice: id) },
             remove: {
                 model.deviceDetail = nil
                 model.removeTrusted(id)

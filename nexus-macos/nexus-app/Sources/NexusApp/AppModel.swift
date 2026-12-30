@@ -1364,8 +1364,19 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func selectArea(_ area: AppArea) {
+    func selectArea(_ area: AppArea, fromDevice id: UUID? = nil) {
         guard pageVisibility.shows(area) else { return }
+        if let id {
+            sectionTargets[AppSection.of(area).rawValue] = id
+            switch area {
+            case .fileTransfer: selectedID = id
+            case .remoteCamera: cameraSelection = id
+            case .remoteAudio: audioSelection = id
+            case .mediaStreaming: if features.streaming.playing == nil { features.streaming.phone = id }
+            case .sharedPointer: selectPointer(id)
+            default: break
+            }
+        }
         plannedFeature = nil
         deviceDetail = nil
         self.area = area
@@ -1396,12 +1407,6 @@ final class AppModel: ObservableObject {
     func connectDirect(_ id: UUID) {
         guard devices.contains(where: { $0.deviceId == id && $0.trust == .trusted && $0.canTryDirect }) else { return }
         requestDirect(id)
-    }
-
-    /// Opens File transfer with this device chosen.
-    func sendFiles(to id: UUID) {
-        selectedID = id
-        selectArea(.fileTransfer)
     }
 
     var localDevice: DeviceDetails { DeviceFacts.details() }

@@ -177,6 +177,8 @@ Mac, Windows, Linux, iPhone и Android вызывают ядро через FFI.
 
 В macOS страница «Разделы в окне Nexus» хранит скрытые разделы и страницы в локальных настройках приложения. Окно фильтрует боковую панель, переключатели вкладок и переходы из карточек устройств. Раздел без видимых страниц скрывается. «Устройства» и «Настройки» закреплены. Параметры видимости относятся к навигации и элементам окна, поэтому фоновые службы и активные сеансы продолжают работать. На Linux скрытые разделы и функции хранятся в `window-sections.txt` вместе с выбором вкладок и устройств. На iPhone и Android «Разделы в окне Nexus» управляют вкладками «Обмен», «Медиа» и «Пульт» и их функциями. «Устройства» доступны всегда. Если в «Обмене» остаётся одна страница, вкладка открывает её сразу.
 
+На Mac переход из карточки устройства записывает его идентификатор в выбор целевого раздела до открытия страницы. Меню в панели инструментов и открытая вкладка используют этот выбор.
+
 В планшетном интерфейсе Android раздел «Телефон → Данные» запрашивает страницы данных доверенного телефона. Фото и видео показаны сеткой с числом столбцов по ширине рабочей области; превью загружаются по мере прокрутки, а оригиналы выбранных элементов приходят обычной передачей файлов. Контакты и календарь остаются списками.
 
 На Windows скрытые разделы и функции сохраняются в `%LOCALAPPDATA%\Nexus\window-sections.json` вместе с последней вкладкой и устройством каждого раздела. Настройка обновляет боковую панель, вкладки, элементы «Камеры и звука» и переходы из карточек устройств и контактов. Если видимых вкладок не осталось, раздел исчезает из панели. «Устройства» и «Настройки» доступны всегда. Приём файлов, уведомления и активные сеансы работают при скрытых страницах.
@@ -336,6 +338,8 @@ Mac, Windows, Linux, iPhone, and Android call the core through the FFI. The wind
 | `nexus-linux` | `nexus-app` | `features/<name>` | `features/<name>/Tests` (CTest) |
 
 On macOS, Sections in the Nexus window stores hidden sections and pages in the local app preferences. The window filters the sidebar, tab controls, and shortcuts from device details. A section with no visible pages is hidden. Devices and Settings are pinned. Visibility applies to navigation and window controls, so background services and active sessions keep running. Linux stores hidden sections and features in `window-sections.txt` alongside tab and device selections. On iPhone and Android, Sections in the Nexus window controls Share, Media, and Remote and their features. Devices is always available. If Share has one visible page, the tab opens it directly.
+
+On Mac, a device-card shortcut stores that device’s ID as the target for the destination section before opening the page. The toolbar menu and the open tab both use that selection.
 
 In the Android tablet workspace, Phone → Data requests pages of data from a trusted phone. Photos and videos appear in a grid whose column count follows the workspace width. Thumbnails load as the user scrolls, and the originals of selected items arrive through ordinary file transfers. Contacts and calendar remain lists.
 

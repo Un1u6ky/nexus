@@ -207,7 +207,6 @@ struct DeviceDetailScreen: View {
     var ringing: Bool
     var play: () -> Void
     var stopSound: () -> Void
-    var sendFiles: () -> Void
     var connectDirect: () -> Void
     var connecting: UUID?
     var statusMessage: String?
@@ -274,7 +273,7 @@ struct DeviceDetailScreen: View {
                         }
                     }
                     if pageVisibility.shows(.fileTransfer) {
-                        ActionTile(title: String(localized: "Files"), symbol: "square.and.arrow.up", enabled: device?.canSendFiles ?? false, action: sendFiles)
+                        ActionTile(title: String(localized: "Files"), symbol: "square.and.arrow.up", enabled: device?.canSendFiles ?? false) { openArea(.fileTransfer) }
                     }
                     if phone {
                         if pageVisibility.shows(.mediaStreaming) {
