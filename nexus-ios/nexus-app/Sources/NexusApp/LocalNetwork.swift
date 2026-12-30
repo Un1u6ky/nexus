@@ -8,13 +8,15 @@ final class LanBridge {
     var onReady: ((UInt16) -> Void)?
 
     private let localPort: UInt16
+    private let directPeer: ((Data) -> Bool)?
     private var listener: NWListener?
     private var links: [ObjectIdentifier: LanLink] = [:]
     private var enabled = true
     private var lastFailure = Date.distantPast
 
-    init(localPort: UInt16) {
+    init(localPort: UInt16, directPeer: ((Data) -> Bool)? = nil) {
         self.localPort = localPort
+        self.directPeer = directPeer
     }
 
     func start() {
@@ -38,6 +40,7 @@ final class LanBridge {
         guard listener == nil, localPort != 0, let local = NWEndpoint.Port(rawValue: localPort) else { return }
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
+        if directPeer != nil { parameters.requiredInterfaceType = .wifi }
         guard let listener = try? NWListener(using: parameters) else { return }
         self.listener = listener
         listener.stateUpdateHandler = { [weak self] state in
@@ -74,6 +77,12 @@ final class LanBridge {
     }
 
     private func take(_ incoming: NWConnection, local: NWEndpoint.Port) {
+        if let directPeer {
+            guard case let .hostPort(.ipv4(address), _) = incoming.endpoint, directPeer(address.rawValue) else {
+                incoming.cancel()
+                return
+            }
+        }
         let outgoing = NWConnection(host: "127.0.0.1", port: local, using: .tcp)
         let link = LanLink(incoming: incoming, outgoing: outgoing)
         let key = ObjectIdentifier(link)

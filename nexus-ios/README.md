@@ -100,6 +100,8 @@ nexus-ios/Scripts/build-ipa.sh
 
 ### Полезно знать
 
+- Для проверки прямого маршрута в общей сети включите «Настройки › Настройки отладки › Только Nexus Direct» на обоих устройствах и полностью перезапустите Nexus.
+
 - Язык: Settings › Language открывает Настройки iOS, где у Nexus свой язык (русский или английский).
 
 - На iPhone разделы — четыре вкладки внизу экрана: Devices (страница каждого устройства со сведениями и Find device, Add device и Blocked), Share (Files, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (Camera and microphone и Sound) и Remote. Заголовок вкладки стоит в одной строке с колокольчиком и шестерёнкой. Настройки по порядку: этот iPhone, папка для файлов, «Разделы в окне Nexus», язык, Access for this iPhone, Feedback, About и Log. Приложение работает и в вертикальной, и в горизонтальной ориентации: экран поворачивается вместе с iPhone.
@@ -207,6 +209,8 @@ The tests are in `NexusDeviceTests`. In Xcode: Product → Test (⌘U), on a con
 Allow Local Network, Bluetooth, the camera, the microphone, and notifications. Without Local Network the iPhone does not see the computers, without Bluetooth there is no Find device, and without notifications Nexus cannot remind you of a call or a link in the background. When the first photo arrives, iOS asks for permission to add it to Photos. iOS asks for Photos, Contacts, and Calendar when you turn them on in Settings › Share from this iPhone.
 
 ### Good to know
+
+- To test the direct route on a shared network, turn on Settings › Debug settings › Nexus Direct only on both devices and fully restart Nexus.
 
 - Language: Settings › Language opens iOS Settings, where Nexus has its own language (Russian or English).
 

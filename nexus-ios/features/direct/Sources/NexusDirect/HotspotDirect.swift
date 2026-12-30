@@ -17,6 +17,7 @@ public final class HotspotDirect {
     let radio: DirectClient
     private var target: UUID?
     private var connected: UUID?
+    private var connectedHost: [UInt8]?
     private var attempt: UUID?
     private var network: String?
     private var originalNetwork: (address: [UInt8], mask: [UInt8])?
@@ -155,6 +156,7 @@ public final class HotspotDirect {
                 self.attempt = nil
                 if !Self.enabled { UserDefaults.standard.set(true, forKey: Self.joinedKey(peer)) }
                 self.connected = peer
+                self.connectedHost = host
                 self.changed(peer, nil)
             }
         }
@@ -162,6 +164,11 @@ public final class HotspotDirect {
 
     private static func joinedKey(_ peer: UUID) -> String {
         "Nexus.Direct.joined." + peer.uuidString
+    }
+
+    func acceptsMedia(from address: Data) -> Bool {
+        guard let connected, let connectedHost, Data(connectedHost) == address else { return false }
+        return core.directActive(connected)
     }
 
     public static func sameSubnet(_ local: [UInt8], _ mask: [UInt8], _ host: [UInt8]) -> Bool {
@@ -246,6 +253,7 @@ public final class HotspotDirect {
         network = nil
         originalNetwork = nil
         connected = nil
+        connectedHost = nil
         target = nil
         attempt = nil
         changed(nil, nil)

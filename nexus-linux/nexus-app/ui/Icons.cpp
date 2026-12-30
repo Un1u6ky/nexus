@@ -235,6 +235,23 @@ void paintGlyph(QPainter& painter, Glyph glyph, const QRectF& rect, const QColor
         painter.drawLine(g.p(9, 5), g.p(16, 12));
         painter.drawLine(g.p(16, 12), g.p(9, 19));
         break;
+    case Glyph::Wrench: {
+        QPainterPath path;
+        path.moveTo(g.p(14, 4));
+        path.cubicTo(g.p(11, 5), g.p(9.5, 8), g.p(10.5, 11));
+        path.lineTo(g.p(4, 17.5));
+        path.cubicTo(g.p(2, 19.5), g.p(4.5, 22), g.p(6.5, 20));
+        path.lineTo(g.p(13, 13.5));
+        path.cubicTo(g.p(18, 15), g.p(22, 10.5), g.p(20, 6));
+        path.lineTo(g.p(16.5, 9.5));
+        path.lineTo(g.p(14.5, 9));
+        path.lineTo(g.p(14, 7));
+        path.lineTo(g.p(17.5, 3.5));
+        path.cubicTo(g.p(16.3, 3.2), g.p(15, 3.5), g.p(14, 4));
+        path.closeSubpath();
+        painter.drawPath(path);
+        break;
+    }
     case Glyph::Gear: {
         QPainterPath path;
         const QPointF c = g.p(12, 12);

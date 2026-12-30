@@ -152,7 +152,7 @@
                         <HyperlinkButton x:Name="SettingsBackLink" Click="BackToSettings" Padding="0,2" Visibility="Collapsed" AutomationProperties.Name="Back to Settings">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE72B;" FontSize="12" />
-                                <TextBlock Text="Settings" />
+                                <TextBlock x:Name="SettingsBackLinkText" Text="Settings" />
                             </StackPanel>
                         </HyperlinkButton>
                         <TextBlock x:Name="PageTitleText" Text="Devices" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
@@ -747,6 +747,22 @@
                             <StackPanel x:Name="SettingsAway" Spacing="4" Visibility="Collapsed" />
                             <StackPanel x:Name="SettingsRemote" Spacing="4" Visibility="Collapsed" />
                             <StackPanel x:Name="SettingsDrivers" Spacing="4" Visibility="Collapsed" />
+                            <StackPanel x:Name="SettingsDebug" Spacing="4" Visibility="Collapsed">
+                                <Border Style="{StaticResource CompactSettingsRow}">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="Nexus Direct only" Style="{StaticResource RowTitle}" />
+                                            <TextBlock Text="For testing. Restart Nexus on both devices to apply." TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                            <TextBlock x:Name="DirectOnlyError" Text="Could not save the Nexus Direct setting." Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="DirectOnlySwitch" Grid.Column="1" VerticalAlignment="Center" AutomationProperties.Name="Nexus Direct only" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
                             <StackPanel x:Name="SettingsAbout" Spacing="4" Visibility="Collapsed">
                                 <Border Style="{StaticResource Row}">
                                     <StackPanel Spacing="8">
@@ -804,6 +820,7 @@
                                     </StackPanel>
                                 </Border>
                                 <TextBlock Text="Maintenance" Style="{StaticResource GroupTitle}" />
+                                <StackPanel x:Name="SettingsDebugLink" />
                                 <Border Style="{StaticResource Row}">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>

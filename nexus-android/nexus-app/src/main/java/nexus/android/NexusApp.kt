@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material3.VerticalDivider
@@ -1094,7 +1095,7 @@ private fun RecentSheet(model: AppModel, onDismiss: () -> Unit) {
 
 /**
  * Settings slide up from the bottom: the phone name, the save folder, the language, what computers may read,
- * Do Not Disturb, background work, then Feedback, About, and the Log, each on its own page.
+ * Do Not Disturb, background work, then Feedback, About, Debug settings, and the Log.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1139,6 +1140,19 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit, tablet: B
                 when (shown) {
                     "Sections in the Nexus window" -> WindowCustomization(model, tablet)
                     "Calls & messages" -> CallsMessagesSettings(hub, ::toggle)
+                    "Debug settings" -> {
+                        Group(1) {
+                            ToggleRow(
+                                L.t("Nexus Direct only"),
+                                L.t("For testing. Restart Nexus on both devices to apply."),
+                                model.directOnly,
+                                onChange = model::chooseDirectOnly,
+                            )
+                        }
+                        if (model.directOnlyError) {
+                            Text(L.t("Could not save the Nexus Direct setting."), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                     "Feedback" -> FeedbackSettings()
                     "About" -> AboutSettings()
                     else -> LogSettings(model.logs)
@@ -1239,7 +1253,13 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit, tablet: B
                 UpdateSection(version) { model.updateWouldInterrupt() }
                 Box(Modifier.padding(top = 8.dp))
             }
-            Group(1) { NavRow(L.t("Log"), Icons.AutoMirrored.Filled.ListAlt) { page = "Log" } }
+            Group(2) { index ->
+                if (index == 0) {
+                    NavRow(L.t("Debug settings"), Icons.Filled.Build) { page = "Debug settings" }
+                } else {
+                    NavRow(L.t("Log"), Icons.AutoMirrored.Filled.ListAlt) { page = "Log" }
+                }
+            }
             if (!BuildConfig.SELF_UPDATE) {
                 Text(
                     L.f("Version %@", version),

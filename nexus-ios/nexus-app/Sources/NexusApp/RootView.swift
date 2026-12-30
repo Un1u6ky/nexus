@@ -1602,7 +1602,7 @@ private struct SettingsView: View {
                 }
                 #if NEXUS_STORE_BUILD
                 Section {
-                    LogLink(lines: model.logs)
+                    maintenanceLinks
                 } footer: {
                     Text("Version \(Self.version)")
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -1612,7 +1612,7 @@ private struct SettingsView: View {
                 // Check for updates: its own card under About, with the version in it.
                 UpdateCheckSection()
                 Section {
-                    LogLink(lines: model.logs)
+                    maintenanceLinks
                 }
                 #endif
             }
@@ -1629,6 +1629,31 @@ private struct SettingsView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var maintenanceLinks: some View {
+        NavigationLink {
+            Form {
+                Section {
+                    Toggle("Nexus Direct only", isOn: Binding(get: { model.directOnly }, set: model.setDirectOnly))
+                    if model.directOnlyError {
+                        Text("Could not save the Nexus Direct setting.").foregroundStyle(.red)
+                    }
+                } footer: {
+                    Text("For testing. Restart Nexus on both devices to apply.")
+                }
+            }
+            .navigationTitle("Debug settings")
+            .navigationBarTitleDisplayMode(.inline)
+        } label: {
+            Label {
+                Text("Debug settings")
+            } icon: {
+                TileIcon(symbol: "wrench", color: .gray)
+            }
+        }
+        LogLink(lines: model.logs)
     }
 }
 

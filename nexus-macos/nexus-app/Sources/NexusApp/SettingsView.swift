@@ -24,7 +24,7 @@ struct SettingsView: View {
     @State private var showingLog = false
 
     private enum Page {
-        case windowSections, remote, awayLock, drivers, about
+        case windowSections, remote, awayLock, drivers, debug, about
 
         var title: LocalizedStringKey {
             switch self {
@@ -32,6 +32,7 @@ struct SettingsView: View {
             case .remote: "Phone remote"
             case .awayLock: "Lock when away"
             case .drivers: "Drivers and plug-ins"
+            case .debug: "Debug settings"
             case .about: "About"
             }
         }
@@ -42,6 +43,7 @@ struct SettingsView: View {
             case .remote: "iphone"
             case .awayLock: "lock"
             case .drivers: "puzzlepiece.extension"
+            case .debug: "wrench"
             case .about: "info.circle"
             }
         }
@@ -56,9 +58,10 @@ struct SettingsView: View {
             if let page {
                 VStack(alignment: .leading, spacing: 10) {
                     Button {
-                        self.page = nil
+                        self.page = page == .debug ? .about : nil
                     } label: {
-                        Label("Back to Settings", systemImage: "chevron.left")
+                        Label(page == .debug ? LocalizedStringKey("About") : LocalizedStringKey("Back to Settings"),
+                              systemImage: "chevron.left")
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.accentColor)
@@ -88,6 +91,15 @@ struct SettingsView: View {
                     AwayLockSection(hub: model.features, phones: trustedPhones)
                 case .drivers:
                     DriversSection(model: model)
+                case .debug:
+                    Section {
+                        Toggle("Nexus Direct only", isOn: Binding(get: { model.directOnly }, set: model.setDirectOnly))
+                        if model.directOnlyError {
+                            Text("Could not save the Nexus Direct setting.").foregroundStyle(.red)
+                        }
+                    } footer: {
+                        Text("For testing. Restart Nexus on both devices to apply.")
+                    }
                 case .about:
                     about
                 }
@@ -181,6 +193,7 @@ struct SettingsView: View {
         AboutSection()
 
         Section("Maintenance") {
+            settingsLink(.debug)
             Button("Show Log") { showingLog = true }
         }
 

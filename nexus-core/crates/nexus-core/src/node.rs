@@ -158,6 +158,7 @@ struct Inner {
     active_direct: Mutex<Option<direct::Active>>,
     direct: Mutex<Option<direct::Attempt>>,
     config: NodeConfig,
+    direct_only: bool,
     identity: Arc<Identity>,
     trust: Arc<Mutex<TrustStore>>,
     trust_path: PathBuf,
@@ -448,6 +449,7 @@ pub struct NexusNode {
 
 impl NexusNode {
     pub fn open(config: NodeConfig) -> Result<Self, NexusError> {
+        let direct_only = config.data_dir.join("direct-only").is_file();
         let identity = Arc::new(IdentityStore::load_or_create(&config.data_dir, &config.device_name)?);
         let trust_path = config.data_dir.join("trust.json");
         let trust = TrustStore::load(&trust_path)?;
@@ -516,6 +518,7 @@ impl NexusNode {
                 announce: Mutex::new(Announce::new(&presence_key, nexus_discovery::announced_addresses())),
                 presence_key: Arc::new(std::sync::RwLock::new(presence_key)),
                 old_presence_keys: Mutex::new(Vec::new()),
+                direct_only,
                 config,
             }),
         })
@@ -555,6 +558,9 @@ impl NexusNode {
                     };
                     match accepted {
                         Ok(stream) => {
+                            if accept_inner.direct_only && !accept_inner.accepts_direct_socket(&stream) {
+                                continue;
+                            }
                             // The handshake runs on its own task with a time limit. One connection that never
                             // speaks used to hold this loop, and nobody else could connect until it closed.
                             // A failed handshake leaves the listening socket alone.
@@ -587,7 +593,7 @@ impl NexusNode {
         })?;
         self.inner.port.store(port, Ordering::Relaxed);
         self.inner.service_port.store(port, Ordering::Relaxed);
-        if !self.inner.config.loopback_only {
+        if !self.inner.config.loopback_only && !self.inner.direct_only {
             let mut discovery = LocalNetworkDiscovery::new();
             discovery.start().map_err(|e| NexusError::Io(e.to_string()))?;
             // No device id and no key fingerprint: a rotating id only trusted devices can read back.
@@ -752,6 +758,13 @@ impl NexusNode {
     }
 
     fn note_observed_at(&self, id: Uuid, name: &str, platform: &str, fingerprint: &str, hosts: &str, port: u16, source: SightSource, seen: Instant) {
+        // Apple peer-to-peer Wi-Fi publishes its proxy as a loopback LAN endpoint.
+        if self.inner.direct_only && source == SightSource::Lan
+            && !(hosts == "127.0.0.1" && matches!(platform, "macos" | "ios")
+                && matches!(self.inner.identity.platform.as_str(), "macos" | "ios"))
+        {
+            return;
+        }
         let id = self.inner.resolve_presence(id);
         if id == self.inner.identity.device_id {
             return;
@@ -761,7 +774,8 @@ impl NexusNode {
             .split(',')
             .map(str::trim)
             .filter(|host| !host.is_empty())
-            .filter(|host| source == SightSource::Lan || nexus_discovery::reachable_mesh_host_from(host, &mine))
+            .filter(|host| source == SightSource::Lan
+                || (!self.inner.direct_only && nexus_discovery::reachable_mesh_host_from(host, &mine)))
             .map(str::to_string)
             .collect();
         let mut nearby = self.inner.nearby.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1456,6 +1470,9 @@ impl NexusNode {
         let inner = Arc::clone(&self.inner);
         let host = host.to_string();
         let source = self.direct_source(addr);
+        if self.inner.direct_only && !addr.ip().is_loopback() && source.is_none() {
+            return Err(NexusError::InvalidArgument("That device is not on this network.".into()));
+        }
         let generation = self.inner.media_generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.runtime.spawn(async move {
             let transport = TlsTransport::new(material);
@@ -1539,6 +1556,9 @@ impl NexusNode {
             return Err(NexusError::InvalidArgument("this device does not announce media-streaming".into()));
         }
         let source = self.direct_source(addr);
+        if self.inner.direct_only && !addr.ip().is_loopback() && source.is_none() {
+            return Err(NexusError::InvalidArgument("That device is not on this network.".into()));
+        }
         let generation = self.inner.stream_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let shared = self.inner.shared();
         let (tx, rx) = mpsc::unbounded_channel();
@@ -1906,6 +1926,9 @@ async fn open_command_link(
     expect: Option<Uuid>,
 ) -> Result<(Uuid, mpsc::UnboundedSender<Command>), NexusError> {
     let addr = parse_socket(host, port)?;
+    if inner.direct_only && !addr.ip().is_loopback() {
+        return Err(NexusError::InvalidArgument("That device is not on this network.".into()));
+    }
     let transport = TlsTransport::new(material_of(&inner.identity));
     let (link, fp) = transport.connect(addr).await.map_err(|e| NexusError::Io(e.to_string()))?;
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();

@@ -131,6 +131,8 @@ adb install -r app/Nexus.apk
 
 ### Полезно знать
 
+- Для проверки прямого маршрута в общей сети включите «Настройки › Настройки отладки › Только Nexus Direct» на обоих устройствах и полностью перезапустите Nexus.
+
 - Разделы — вкладки внизу экрана, как на iPhone: Devices (страница каждого устройства со сведениями и Find device, Add device и Blocked), Share (Files, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (Camera and microphone и Sound) и Remote. Каждая вкладка прокручивается целиком. Колокольчик и шестерёнка — справа вверху на каждой вкладке; настройки выезжают снизу, по порядку: этот телефон, папка для файлов, «Разделы в окне Nexus», язык, Access for this phone, Quiet mode, Background, затем страницы Feedback, About и Log. Оформление — Material 3 Expressive; тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
 - Фото, контакты, календарь и уведомления уходят на компьютер, только пока Nexus работает. «Медиа › Звук» исключает звонки и защищённый звук. Для разговора через компьютер отдельно подключите Mac или ПК с Windows как Bluetooth-гарнитуру (HFP).
 - Nexus не меняет отметки о прочтении и не удаляет SMS на телефоне. Отправленные через Nexus SMS могут не появиться в штатном приложении. Копии переписки и журнала хранятся на компьютере.
@@ -270,6 +272,8 @@ In Share from this phone › Calls & messages, turn on Calls, Call history and M
 With background work on, tap Allow background work in Nexus Settings: Android then stops putting the Nexus network to sleep. On Xiaomi, Redmi, and POCO also tap Open app settings, turn on Autostart, and set Battery saver to No restrictions, or MIUI still closes Nexus.
 
 ### Good to know
+
+- To test the direct route on a shared network, turn on Settings › Debug settings › Nexus Direct only on both devices and fully restart Nexus.
 
 - The sections are tabs at the bottom of the screen, as on the iPhone: Devices (each device's own page with its details and Find device, Add device, and Blocked), Share (Files, Clipboard, Links; swipe left or right to move between them), Media (Camera and microphone, and Sound), and Remote. Each tab scrolls as a whole. The bell and the gear sit at the top right on every tab; Settings slides up from the bottom, in order: this phone, the save folder, Sections in the Nexus window, the language, Access for this phone, Quiet mode, Background, then the Feedback, About, and Log pages. The look is Material 3 Expressive; the theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
 - Photos, contacts, the calendar, and notifications reach a computer only while Nexus runs. Media › Sound excludes calls and protected audio. To talk through a computer, connect a Mac or Windows PC separately as a Bluetooth headset (HFP).

@@ -108,6 +108,20 @@ pub(super) struct Active {
 type Packet = [u8; 17];
 
 impl super::Inner {
+    pub(super) fn accepts_direct_socket(&self, socket: &tokio::net::TcpStream) -> bool {
+        let (Ok(local), Ok(remote)) = (socket.local_addr(), socket.peer_addr()) else {
+            return false;
+        };
+        if local.ip().is_loopback() && remote.ip().is_loopback() {
+            return true;
+        }
+        self.active_direct
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|a| !a.tx.is_closed() && local.ip() == a.local && remote.ip() == a.remote)
+    }
+
     // A LAN handshake may have started before Direct became active. Publish under
     // the same lock order as direct_open_at, so neither end can replace Direct.
     pub(super) fn publish_link(
@@ -424,6 +438,8 @@ impl NexusNode {
             .ok()
             .and_then(|list| list.into_iter().find(|p| p.device_id == peer));
         let route = self.plan_wifi_from(peer, info.as_ref(), true, false, false);
+        // The Apple proxy still uses the LAN send/connect path internally.
+        let apple_proxy = self.inner.direct_only && route == Route::Lan as i32;
         let session = self
             .inner
             .links
@@ -451,9 +467,9 @@ impl NexusNode {
             .copied()
             .unwrap_or_default();
         ConnectionQuality {
-            route,
-            direct: self.direct_active(peer),
-            lan: info.as_ref().is_some_and(|item| item.lan),
+            route: if apple_proxy { Route::Apple as i32 } else { route },
+            direct: apple_proxy || self.direct_active(peer),
+            lan: !apple_proxy && info.as_ref().is_some_and(|item| item.lan),
             bluetooth: info.as_ref().is_some_and(|item| item.bluetooth),
             online: info.is_some(),
             session,
@@ -759,7 +775,15 @@ mod tests {
     }
 
     fn node() -> NexusNode {
+        node_with_direct_only(false)
+    }
+
+    fn node_with_direct_only(direct_only: bool) -> NexusNode {
         let dir = std::env::temp_dir().join(format!("nexus-direct-{}", Uuid::new_v4()));
+        if direct_only {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("direct-only"), []).unwrap();
+        }
         NexusNode::open(NodeConfig::new(dir, "direct-test")).unwrap()
     }
 
@@ -776,8 +800,12 @@ mod tests {
 
     impl Pair {
         fn new() -> Self {
-            let host = node();
-            let client = node();
+            Self::with_direct_only(false)
+        }
+
+        fn with_direct_only(direct_only: bool) -> Self {
+            let host = node_with_direct_only(direct_only);
+            let client = node_with_direct_only(direct_only);
             trust(&host, &client);
             trust(&client, &host);
             Self { host, client }
@@ -1299,8 +1327,17 @@ mod tests {
 
     #[test]
     fn a_lan_route_takes_new_transfers_while_the_direct_link_stays_open() {
+        transfer_with_lan_sighting(false);
+    }
+
+    #[test]
+    fn direct_only_keeps_new_transfers_on_direct_despite_lan_sightings() {
+        transfer_with_lan_sighting(true);
+    }
+
+    fn transfer_with_lan_sighting(direct_only: bool) {
         use crate::{Capability, SightSource};
-        let pair = Pair::new();
+        let pair = Pair::with_direct_only(direct_only);
         let (h, c, proof) = pair.challenge();
         let answer = pair.client.direct_step(c, &proof).unwrap();
         let ready = pair.host.direct_step(h, &answer).unwrap();
@@ -1326,12 +1363,13 @@ mod tests {
         let peer = pair.client.identity();
         let lan_port = pair.client.listening_port();
         assert_ne!(lan_port, 0);
+        let lan_host = if direct_only { "192.0.2.1" } else { "127.0.0.1" };
         pair.host.note_observed(
             peer.device_id,
             &peer.device_name,
             &peer.platform,
             &peer.public_key_fingerprint,
-            "127.0.0.1",
+            lan_host,
             lan_port,
             SightSource::Lan,
         );
@@ -1341,15 +1379,23 @@ mod tests {
             .iter()
             .find(|item| item.device_id == peer.device_id)
             .expect("device is still listed");
-        assert!(listed.lan && listed.host == "127.0.0.1" && listed.port == lan_port);
-        assert_eq!(pair.host.direct_plan(peer.device_id), Route::Lan as i32);
+        let route = if direct_only { Route::Connected } else { Route::Lan };
+        assert_eq!(listed.lan, !direct_only);
+        assert_eq!(pair.host.direct_plan(peer.device_id), route as i32);
+        if direct_only {
+            assert!(pair.host.lan_endpoints(peer.device_id).is_none());
+            assert!(matches!(pair.host.connect(lan_host, lan_port), Err(NexusError::InvalidArgument(_))));
+        } else {
+            assert_eq!(listed.host, lan_host);
+            assert_eq!(listed.port, lan_port);
+        }
 
         let file = pair.host.inner.config.data_dir.join("lan-after-direct.txt");
-        std::fs::write(&file, b"new transfer goes over LAN").unwrap();
+        std::fs::write(&file, b"transfer with both routes present").unwrap();
         pair.host.send_file(peer.device_id, &file).unwrap();
         assert_eq!(
             std::fs::read(pair.client.inner.config.save_dir.join("lan-after-direct.txt")).unwrap(),
-            b"new transfer goes over LAN"
+            b"transfer with both routes present"
         );
         assert!(
             pair.host.direct_active(peer.device_id),
@@ -1365,8 +1411,9 @@ mod tests {
         pair.host.ping(peer.device_id).unwrap();
         pair.client.ping(sender).unwrap();
         let quality = pair.host.quality(peer.device_id);
-        assert!(quality.direct && quality.lan && quality.session && quality.online);
-        assert_eq!(quality.route, Route::Lan as i32);
+        assert!(quality.direct && quality.session && quality.online);
+        assert_eq!(quality.lan, !direct_only);
+        assert_eq!(quality.route, route as i32);
         assert!(quality.rtt_ms >= 0);
         assert_eq!((quality.resumes, quality.resume_failures), (0, 0));
     }

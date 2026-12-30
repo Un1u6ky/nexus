@@ -9,17 +9,22 @@ import NexusFFI
 public final class AppleDirect {
     private static let type = "_nxs-direct._tcp"
     private let core: NexusClient
+    private let directOnly: Bool
     private var approved: Set<UUID> = []
     private var advertised: UUID?
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var routes: [UUID: (endpoint: NWEndpoint, listener: NWListener)] = [:]
     private var links: [ObjectIdentifier: LanLink] = [:]
-    private let desktop = DirectDesktop()
+    private let desktop: DirectDesktop
 
     public func desktopPort(_ peer: UUID) -> UInt16? { desktop.port(peer) }
 
-    public init(core: NexusClient) { self.core = core }
+    public init(core: NexusClient, directOnly: Bool = false) {
+        self.core = core
+        self.directOnly = directOnly
+        self.desktop = DirectDesktop(directOnly: directOnly)
+    }
 
     public static func eligible(_ device: NexusDevice) -> Bool {
         device.online && device.bluetooth && device.trust == .trusted &&
@@ -56,6 +61,7 @@ public final class AppleDirect {
             }
             server.newConnectionHandler = { [weak self, weak server] incoming in
                 guard let self, self.listener === server, self.listener != nil else { incoming.cancel(); return }
+                guard !self.directOnly || incoming.endpoint.interface?.name == "awdl0" else { incoming.cancel(); return }
                 self.forward(incoming, to: NWConnection(host: "127.0.0.1", port: port, using: .tcp))
             }
             server.start(queue: .main)
@@ -70,13 +76,18 @@ public final class AppleDirect {
         }
         var live = Set<UUID>()
         for result in browser?.browseResults ?? [] {
-            guard case let .service(name, _, _, _) = result.endpoint,
+            guard case let .service(name, _, domain, _) = result.endpoint,
                   let seen = UUID(uuidString: name), seen != own else { continue }
+            let interface = result.interfaces.first { $0.name == "awdl0" }
+            if directOnly && interface == nil { continue }
+            let endpoint = directOnly
+                ? NWEndpoint.service(name: name, type: Self.type, domain: domain, interface: interface)
+                : result.endpoint
             let id = core.resolvePresence(seen)
             guard let peer = candidates.first(where: { $0.id == id }), live.insert(id).inserted else { continue }
-            if routes[id]?.endpoint != result.endpoint {
+            if routes[id]?.endpoint != endpoint {
                 routes.removeValue(forKey: id)?.listener.cancel()
-                openRoute(id, to: result.endpoint)
+                openRoute(id, to: endpoint)
             }
             guard let local = routes[id]?.listener.port?.rawValue else { continue }
             try? core.noteNearbyAt(id: seen, name: peer.name, platform: peer.platform,
@@ -142,6 +153,9 @@ private final class DirectDesktop {
     private var browser: NWBrowser?
     private var routes: [UUID: (endpoint: NWEndpoint, listener: NWListener)] = [:]
     private var flows: [ObjectIdentifier: DesktopFlow] = [:]
+    private let directOnly: Bool
+
+    init(directOnly: Bool) { self.directOnly = directOnly }
 
     func port(_ id: UUID) -> UInt16? { routes[id]?.listener.port?.rawValue }
 
@@ -165,6 +179,7 @@ private final class DirectDesktop {
             }
             server.newConnectionHandler = { [weak self, weak server] incoming in
                 guard let self, let server, self.service === server else { incoming.cancel(); return }
+                guard !self.directOnly || incoming.endpoint.interface?.name == "awdl0" else { incoming.cancel(); return }
                 self.forward(incoming, to: NWConnection(host: "127.0.0.1", port: 47623, using: .udp),
                              admission: self.admission)
             }
@@ -182,21 +197,24 @@ private final class DirectDesktop {
         }
         var live = Set<UUID>()
         for result in browser?.browseResults ?? [] {
-            guard case let .service(text, _, _, _) = result.endpoint,
+            guard case let .service(text, _, domain, _) = result.endpoint,
                   let seen = UUID(uuidString: text), seen != own else { continue }
+            let interface = result.interfaces.first { $0.name == "awdl0" }
+            if directOnly && interface == nil { continue }
+            let endpoint = directOnly ? NWEndpoint.service(name: text, type: type, domain: domain, interface: interface) : result.endpoint
             let id = resolve(seen)
-            guard computers.contains(id), live.insert(id).inserted, routes[id]?.endpoint != result.endpoint else { continue }
+            guard computers.contains(id), live.insert(id).inserted, routes[id]?.endpoint != endpoint else { continue }
             routes.removeValue(forKey: id)?.listener.cancel()
             let options = NWParameters.udp
             options.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
             guard let local = try? NWListener(using: options) else { continue }
-            routes[id] = (result.endpoint, local)
+            routes[id] = (endpoint, local)
             local.stateUpdateHandler = { [weak self, weak local] state in
                 if case .failed = state, self?.routes[id]?.listener === local { self?.routes[id] = nil }
             }
             local.newConnectionHandler = { [weak self, weak local] incoming in
                 guard let self, let local, self.routes[id]?.listener === local else { incoming.cancel(); return }
-                self.forward(incoming, to: NWConnection(to: result.endpoint, using: self.parameters()))
+                self.forward(incoming, to: NWConnection(to: endpoint, using: self.parameters()))
             }
             local.start(queue: .main)
         }

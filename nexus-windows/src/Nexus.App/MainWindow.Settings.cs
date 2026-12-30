@@ -7,7 +7,7 @@ namespace Nexus.App;
 
 public sealed partial class MainWindow
 {
-    private enum SettingsPage { WindowSections, Remote, Away, Drivers, About }
+    private enum SettingsPage { WindowSections, Remote, Away, Drivers, Debug, About }
 
     private static readonly Dictionary<SettingsPage, (string Title, string Glyph)> SettingsPages = new()
     {
@@ -15,6 +15,7 @@ public sealed partial class MainWindow
         [SettingsPage.Remote] = ("Phone remote", "\uE8EA"),
         [SettingsPage.Away] = ("Lock when away", "\uE72E"),
         [SettingsPage.Drivers] = ("Drivers and plug-ins", "\uE950"),
+        [SettingsPage.Debug] = ("Debug settings", "\uE90F"),
         [SettingsPage.About] = ("About", "\uE946"),
     };
 
@@ -24,10 +25,35 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, ToggleSwitch> sectionSwitches = new();
     private readonly Dictionary<string, ToggleSwitch> pageSwitches = new();
     private bool syncingWindowSections;
+    private static string DirectOnlyFlag => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "direct-only");
+
+    private void DirectOnlyChanged(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (DirectOnlySwitch.IsOn)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(DirectOnlyFlag)!);
+                File.WriteAllBytes(DirectOnlyFlag, Array.Empty<byte>());
+            }
+            else
+            {
+                File.Delete(DirectOnlyFlag);
+            }
+            DirectOnlyError.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            DirectOnlySwitch.Toggled -= DirectOnlyChanged;
+            DirectOnlySwitch.IsOn = File.Exists(DirectOnlyFlag);
+            DirectOnlySwitch.Toggled += DirectOnlyChanged;
+            DirectOnlyError.Visibility = Visibility.Visible;
+        }
+    }
 
     private void BuildSettingsLinks()
     {
-        AutomationProperties.SetName(SettingsBackLink, L.T("Back to Settings"));
         foreach (var (page, (title, glyph)) in SettingsPages)
         {
             var row = new Grid { ColumnSpacing = 12 };
@@ -69,7 +95,13 @@ public sealed partial class MainWindow
             };
             AutomationProperties.SetName(link, L.T(title));
             link.Click += (_, _) => ShowSettingsPage(page);
-            (page == SettingsPage.About ? SettingsAboutLink : SettingsLinks).Children.Add(link);
+            var links = page switch
+            {
+                SettingsPage.About => SettingsAboutLink,
+                SettingsPage.Debug => SettingsDebugLink,
+                _ => SettingsLinks,
+            };
+            links.Children.Add(link);
         }
     }
 
@@ -157,7 +189,8 @@ public sealed partial class MainWindow
         }
     }
 
-    private void BackToSettings(object sender, RoutedEventArgs e) => ShowSettingsPage(null);
+    private void BackToSettings(object sender, RoutedEventArgs e) =>
+        ShowSettingsPage(settingsPage == SettingsPage.Debug ? SettingsPage.About : null);
 
     private void ShowSettingsPage(SettingsPage? page)
     {
@@ -168,11 +201,15 @@ public sealed partial class MainWindow
 
     private void RenderSettingsPage()
     {
+        SettingsBackLinkText.Text = settingsPage == SettingsPage.Debug ? L.T("About") : L.T("Settings");
+        AutomationProperties.SetName(SettingsBackLink,
+            settingsPage == SettingsPage.Debug ? L.T("About") : L.T("Back to Settings"));
         SettingsOverview.Visibility = Show(null);
         SettingsWindowSections.Visibility = Show(SettingsPage.WindowSections);
         SettingsRemote.Visibility = Show(SettingsPage.Remote);
         SettingsAway.Visibility = Show(SettingsPage.Away);
         SettingsDrivers.Visibility = Show(SettingsPage.Drivers);
+        SettingsDebug.Visibility = Show(SettingsPage.Debug);
         SettingsAbout.Visibility = Show(SettingsPage.About);
 
         Visibility Show(SettingsPage? page) => settingsPage == page ? Visibility.Visible : Visibility.Collapsed;

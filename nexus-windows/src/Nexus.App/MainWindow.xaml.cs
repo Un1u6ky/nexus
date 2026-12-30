@@ -95,6 +95,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        DirectOnlySwitch.IsOn = File.Exists(DirectOnlyFlag);
+        DirectOnlySwitch.Toggled += DirectOnlyChanged;
         // Pages built in code take their brushes from ThemeBrush, which repaints them when Windows switches
         // between light and dark while Nexus runs.
         ThemeBrush.Apply(Root.ActualTheme);

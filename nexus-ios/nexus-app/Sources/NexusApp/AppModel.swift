@@ -92,6 +92,23 @@ final class AppModel: ObservableObject {
     /// The phone's screen as one more monitor of a computer.
     let display = PhoneDisplay()
     private var dataDirectory = URL(fileURLWithPath: "/")
+    @Published private(set) var directOnly = false
+    @Published private(set) var directOnlyError = false
+    private var directOnlyFlag: URL { dataDirectory.appendingPathComponent("direct-only") }
+
+    func setDirectOnly(_ enabled: Bool) {
+        do {
+            if enabled {
+                try Data().write(to: directOnlyFlag, options: .atomic)
+            } else if FileManager.default.fileExists(atPath: directOnlyFlag.path) {
+                try FileManager.default.removeItem(at: directOnlyFlag)
+            }
+            directOnly = enabled
+            directOnlyError = false
+        } catch {
+            directOnlyError = true
+        }
+    }
     private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
     @Published var directConsent: DirectConsent?
     private var directDecision: ((Bool) -> Void)?
@@ -252,6 +269,7 @@ final class AppModel: ObservableObject {
             dataDirectory = shared
         }
         self.dataDirectory = dataDirectory
+        directOnly = FileManager.default.fileExists(atPath: directOnlyFlag.path)
         loadClipboardHistory()
         deviceDetails = DeviceDetailStore.read(from: deviceDetailFile)
         do {
@@ -324,7 +342,7 @@ final class AppModel: ObservableObject {
                     }
                 }
             }
-            appleDirect = AppleDirect(core: client)
+            appleDirect = AppleDirect(core: client, directOnly: directOnly)
             let hotspot = HotspotDirect(core: client)
             hotspot.busy = { [weak self] in
                 guard let self else { return true }
@@ -387,31 +405,39 @@ final class AppModel: ObservableObject {
                 notifications.start(trusted: phone && !features.quiet.enabled ? [] : Set(ids))
                 notificationBle = notifications
             }
-            let bridge = LanBridge(localPort: client.listeningPort)
-            let advertiser = LanAdvertiser()
-            advertiser.presence = { [weak client] in client?.presenceID() }
+            let directPeer: ((Data) -> Bool)?
+            if directOnly {
+                directPeer = { [weak hotspot] address in hotspot?.acceptsMedia(from: address) == true }
+            } else {
+                directPeer = nil
+            }
+            let bridge = LanBridge(localPort: client.listeningPort, directPeer: directPeer)
+            let advertiser = directOnly ? nil : LanAdvertiser()
+            advertiser?.presence = { [weak client] in client?.presenceID() }
             bridge.onReady = { [weak self] port in
                 try? self?.client?.setServicePort(port)
                 self?.radio?.updateListenPort(port)
-                advertiser.publish(name: identity.name, port: port)
+                advertiser?.publish(name: identity.name, port: port)
             }
             bridge.start()
             self.bridge = bridge
             self.advertiser = advertiser
-            let browser = LanBrowser(selfId: identity.id)
-            browser.onPeer = { [weak self] id, name, platform, fingerprint, hosts, listen in
-                try? self?.client?.noteNearbyAt(
-                    id: id,
-                    name: name,
-                    platform: platform,
-                    fingerprint: fingerprint,
-                    hosts: hosts,
-                    listenPort: listen,
-                    source: .lan
-                )
+            if !directOnly {
+                let browser = LanBrowser(selfId: identity.id)
+                browser.onPeer = { [weak self] id, name, platform, fingerprint, hosts, listen in
+                    try? self?.client?.noteNearbyAt(
+                        id: id,
+                        name: name,
+                        platform: platform,
+                        fingerprint: fingerprint,
+                        hosts: hosts,
+                        listenPort: listen,
+                        source: .lan
+                    )
+                }
+                browser.start()
+                self.browser = browser
             }
-            browser.start()
-            self.browser = browser
             refresh()
             beginPolling()
         } catch {

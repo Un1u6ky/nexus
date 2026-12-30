@@ -164,6 +164,24 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             if (value != null) main.postDelayed(clearStatus, 6_000)
         }
     private val clearStatus = Runnable { statusText = null }
+    private val directOnlyFlag = File(app.filesDir, "Nexus/direct-only")
+    var directOnly by mutableStateOf(directOnlyFlag.isFile)
+        private set
+    var directOnlyError by mutableStateOf(false)
+        private set
+
+    fun chooseDirectOnly(enabled: Boolean) {
+        directOnlyError = runCatching {
+            if (enabled) {
+                directOnlyFlag.createNewFile()
+                directOnlyFlag.isFile
+            } else {
+                !directOnlyFlag.isFile || directOnlyFlag.delete()
+            }
+        }.getOrDefault(false).not()
+        if (!directOnlyError) directOnly = enabled
+    }
+
     var startupError by mutableStateOf<String?>(null)
     /** The pairing request on screen. Others wait in [pairings] until it is answered. */
     var pairing by mutableStateOf<PairingPrompt?>(null)

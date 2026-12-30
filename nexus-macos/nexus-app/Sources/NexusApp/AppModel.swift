@@ -223,6 +223,23 @@ final class AppModel: ObservableObject {
     private let clipboard = ClipboardBoard()
     private let pointer = SharedPointerEngine()
     private var dataDirectory = URL(fileURLWithPath: "/")
+    @Published private(set) var directOnly = false
+    @Published private(set) var directOnlyError = false
+    private var directOnlyFlag: URL { dataDirectory.appendingPathComponent("direct-only") }
+
+    func setDirectOnly(_ enabled: Bool) {
+        do {
+            if enabled {
+                try Data().write(to: directOnlyFlag, options: .atomic)
+            } else if FileManager.default.fileExists(atPath: directOnlyFlag.path) {
+                try FileManager.default.removeItem(at: directOnlyFlag)
+            }
+            directOnly = enabled
+            directOnlyError = false
+        } catch {
+            directOnlyError = true
+        }
+    }
     private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
     private var direct: DirectSession?
     var desktopBusy: () -> Bool = { false }
@@ -399,6 +416,7 @@ final class AppModel: ObservableObject {
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support")
         let dataDirectory = support.appendingPathComponent("Nexus", isDirectory: true)
         self.dataDirectory = dataDirectory
+        directOnly = FileManager.default.fileExists(atPath: directOnlyFlag.path)
         loadClipboardHistory()
         deviceDetails = DeviceDetailStore.read(from: deviceDetailFile)
         do {
@@ -471,7 +489,7 @@ final class AppModel: ObservableObject {
                     self?.refresh()
                 }
             }
-            appleDirect = AppleDirect(core: client)
+            appleDirect = AppleDirect(core: client, directOnly: directOnly)
             radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
             direct.busy = { [weak self] in

@@ -156,6 +156,8 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 - **Bluetooth** показывает, что устройство рядом, передаёт команду «Найти устройство» и помогает подготовить Nexus Direct. Без общей сети новое устройство можно подтвердить по шестизначному коду. Если одно из устройств пропустило смену ключа присутствия, Nexus автоматически обновляет ключи по Bluetooth без повторного подтверждения. Для этого оба устройства должны по-прежнему доверять друг другу и использовать обновлённый Nexus. Файлы по Bluetooth не передаются.
 - **Экран у каждой системы свой.** Захват экрана, видео и ввод остаются в Swift, C#, C++ и Kotlin, а не в Rust.
 
+Для проверки Nexus Direct в общей сети включите «Только Nexus Direct» в «Настройках отладки» рядом с журналом на обоих устройствах и перезапустите Nexus. Режим отключает обычный LAN-маршрут NXS1 внутри приложения.
+
 **Документация:** [архитектура](nexus-core/docs/architecture.md) · [протокол NXS1](nexus-core/docs/protocol.md) · [C ABI](nexus-core/docs/ffi.md) · [модель угроз](nexus-core/docs/security.md) · [каталог фич](nexus-core/docs/features.md). Все документы и навигация — в [nexus-core/docs](nexus-core/docs/README.md).
 
 **Проект:** [безопасность](SECURITY.md) · [конфиденциальность](PRIVACY.md) · [изменения](CHANGELOG.md) · [ошибки и участие](CONTRIBUTING.md).
@@ -366,6 +368,8 @@ The Nexus Web section (in the sidebar above Settings) turns the server on and sh
 - **Nexus Web** is an additional transport for browsers, not part of NXS1. A local server in the app (`nexus-web`) serves the embedded PWA shell and the API over HTTPS/WSS on port `47624`, while HTTP port `47625` serves only the page for installing the local certificate and the certificate itself. A browser has its own sessions, cookie, one-time code, and eight separate permissions; it does not become a trusted NXS1 device, though the native app shows it as a virtual `web` device for sending it files, clipboard, and Handoff through the local server.
 - **Bluetooth** shows nearby devices, carries the Find device command and helps set up Nexus Direct. Without a shared network, you can confirm a new device with a six-digit code. If a device misses a presence key change, Nexus automatically refreshes the keys over Bluetooth without another confirmation. Both devices must still trust each other and run an updated version of Nexus. Files never travel over Bluetooth.
 - **Each system keeps its own screen.** Screen capture, video, and input stay in Swift, C#, C++, and Kotlin, not in Rust.
+
+To test Nexus Direct on a shared network, turn on Nexus Direct only in Debug settings next to the log on both devices and restart Nexus. This disables the ordinary NXS1 LAN route within the app.
 
 **Documentation:** [architecture](nexus-core/docs/architecture.md) · [NXS1 protocol](nexus-core/docs/protocol.md) · [C ABI](nexus-core/docs/ffi.md) · [threat model](nexus-core/docs/security.md) · [feature catalog](nexus-core/docs/features.md). All documents and navigation: [nexus-core/docs](nexus-core/docs/README.md).
 

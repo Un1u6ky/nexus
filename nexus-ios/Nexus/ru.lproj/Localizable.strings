@@ -248,6 +248,7 @@
 "Could not reach the phone." = "Не удалось связаться с телефоном.";
 "Could not read Focus status. Check your shortcuts." = "Не удалось прочитать состояние фокусирования. Проверьте команды.";
 "Could not restore the previous Wi-Fi network." = "Не удалось восстановить подключение к прежней сети Wi-Fi.";
+"Could not save the Nexus Direct setting." = "Не удалось сохранить настройку Nexus Direct.";
 "Could not scan for Wi-Fi networks. Check Location Services." = "Не удалось найти сети Wi-Fi. Проверьте, включены ли службы геолокации.";
 "Could not send. Try again." = "Не удалось отправить. Попробуйте ещё раз.";
 "Could not start the import. Check that Shortcuts is installed." = "Не удалось начать импорт. Проверьте, установлены ли «Быстрые команды».";
@@ -257,6 +258,7 @@
 "Cursor speed" = "Скорость курсора";
 "Customize Nexus" = "Настроить Nexus";
 "Customize Nexus…" = "Настроить Nexus…";
+"Debug settings" = "Настройки отладки";
 "Decline" = "Отклонить";
 "Delete" = "Удалить";
 "Delivered" = "Доставлено";
@@ -310,6 +312,7 @@
 "For SMS directly, enter one phone number. Use Open on Phone for several recipients or email." = "Для прямой отправки SMS укажите один номер телефона. Для нескольких получателей или почты используйте «Открыть на телефоне».";
 "For automatic changes on this iPad, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud." = "Для автоматического изменения на этом iPad включите «На всех устройствах» в настройках фокусирования Apple и настройте тихий режим на Mac. Для прямых запросов используйте команды Nexus Focus On и Nexus Focus Off с Mac, синхронизированные через iCloud.";
 "For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud." = "Для автоматических изменений на iPhone включите «На всех устройствах» в настройках фокусирования Apple и настройте «Не беспокоить» на Mac. Для прямых запросов используйте команды Nexus Focus On и Nexus Focus Off с Mac, синхронизированные через iCloud.";
+"For testing. Restart Nexus on both devices to apply." = "Для проверки. Перезапустите Nexus на обоих устройствах, чтобы применить настройку.";
 "Found a bug or have an idea? Write to us. Say which devices you use and what happened." = "Нашли ошибку или есть идея? Напишите нам. Укажите, какие у вас устройства и что произошло.";
 "Frame rate" = "Частота кадров";
 "From %@" = "От %@";
@@ -421,6 +424,7 @@
 "Next" = "Дальше";
 "Nexus Direct" = "Nexus Direct";
 "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices." = "Не удалось подключиться через Nexus Direct. Проверьте Bluetooth и Wi-Fi на обоих устройствах.";
+"Nexus Direct only" = "Только Nexus Direct";
 "Nexus Microphone could not be installed." = "Не удалось установить Nexus Microphone.";
 "Nexus Microphone is not installed." = "Nexus Microphone не установлен.";
 "Nexus Microphone is not installed. Other apps cannot pick the phone until it is." = "Nexus Microphone не установлен. Пока его нет, другие программы не могут выбрать телефон.";

@@ -967,12 +967,15 @@ QStackedWidget* MainWindow::buildSettings(RemotePage* remote) {
         basic->addWidget(row);
     };
 
-    const auto category = [stack](QVBoxLayout* rows, const QString& key, const QString& title, Glyph glyph, QLabel* status = nullptr) {
+    const auto category = [stack](QVBoxLayout* rows, const QString& key, const QString& title, Glyph glyph,
+                                  QLabel* status = nullptr, QWidget* backPage = nullptr) {
         QScrollArea* page = nullptr;
         auto* column = scrollColumn(page, stack);
         page->setObjectName(key);
-        auto* back = button("Back to Settings");
-        connect(back, &QPushButton::clicked, stack, [stack] { stack->setCurrentIndex(0); });
+        auto* back = button(backPage ? "About" : "Back to Settings");
+        connect(back, &QPushButton::clicked, stack, [stack, backPage] {
+            stack->setCurrentWidget(backPage ? backPage : stack->widget(0));
+        });
         column->addWidget(back, 0, Qt::AlignLeft);
         column->addWidget(sectionTitle(title));
         stack->addWidget(page);
@@ -1206,6 +1209,7 @@ QStackedWidget* MainWindow::buildSettings(RemotePage* remote) {
 
     QVBoxLayout* aboutLink = nullptr;
     general->addWidget(boxedList(aboutLink));
+    const int aboutIndex = stack->count();
     column = category(aboutLink, "about", "About", Glyph::Info);
     static const QString boostyUrl = QStringLiteral("https://boosty.to/un1u6ky/donate");
     static const QString tributeUrl = QStringLiteral("https://web.tribute.tg/d/UwQ");
@@ -1379,6 +1383,28 @@ QStackedWidget* MainWindow::buildSettings(RemotePage* remote) {
     });
 
     column->addWidget(sectionTitle("Maintenance"));
+    QVBoxLayout* maintenanceLinks = nullptr;
+    column->addWidget(boxedList(maintenanceLinks));
+    auto* debug = category(maintenanceLinks, "debug", "Debug settings", Glyph::Wrench, nullptr, stack->widget(aboutIndex));
+    const QString directOnlyFlag = Session::dataDirectory() + "/direct-only";
+    auto* directOnly = new Switch;
+    directOnly->setAccessibleName(L::t("Nexus Direct only"));
+    directOnly->setChecked(QFileInfo(directOnlyFlag).isFile());
+    QLabel* directOnlyNote = nullptr;
+    debug->addWidget(settingRow("Nexus Direct only", "For testing. Restart Nexus on both devices to apply.",
+                                directOnly, nullptr, &directOnlyNote));
+    connect(directOnly, &Switch::toggled, this, [directOnly, directOnlyFlag, directOnlyNote](bool enabled) {
+        QFile flag(directOnlyFlag);
+        const bool saved = enabled ? flag.open(QIODevice::WriteOnly) : !flag.exists() || flag.remove();
+        if (!saved) {
+            const QSignalBlocker block(directOnly);
+            directOnly->setChecked(QFileInfo(directOnlyFlag).isFile());
+        }
+        directOnlyNote->setText(L::t(saved ? "For testing. Restart Nexus on both devices to apply."
+                                          : "Could not save the Nexus Direct setting."));
+    });
+    debug->addStretch();
+
     // The log opens in its own window.
     auto* showLog = button("Show log");
     column->addWidget(settingRow("Connection log", "Connections, transfers, and errors since Nexus started.", showLog));

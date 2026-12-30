@@ -35,6 +35,7 @@ enum class Glyph {
     Sidebar,
     Lock,
     Plug,
+    Wrench,
     Chevron,
 };
 
