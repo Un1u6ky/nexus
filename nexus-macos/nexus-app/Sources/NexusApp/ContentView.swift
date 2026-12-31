@@ -50,7 +50,8 @@ struct ContentView: View {
                 } detail: {
                     detail
                         .navigationTitle(splashing ? "" : paneTitle)
-                        .toolbarBackground(.bar, for: .windowToolbar)
+                        // Keep the detail backdrop on every page without painting the sidebar's toolbar.
+                        .background(.bar, ignoresSafeAreaEdges: .top)
                         .toolbarBackground(.visible, for: .windowToolbar)
                         .toolbar { deviceMenu }
                 }
