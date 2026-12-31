@@ -103,14 +103,20 @@ public final class FindAlarm {
         chooseSpeakers()
         do {
             try engine.start()
+            player.scheduleBuffer(buffer, at: nil, options: []) { [weak self] in
+                DispatchQueue.main.async { self?.playing = false }
+            }
+            // The old play() raises an Objective-C exception when the output route fails. The 27+ API
+            // returns that failure here instead of leaving a Swift task with a damaged executor.
+            if #available(macOS 27.0, *) {
+                try player.playAudio()
+            } else {
+                player.play()
+            }
+            playing = true
         } catch {
-            return
+            stop()
         }
-        player.scheduleBuffer(buffer, at: nil, options: []) { [weak self] in
-            DispatchQueue.main.async { self?.playing = false }
-        }
-        player.play()
-        playing = true
     }
 
     public func stop() {

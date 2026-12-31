@@ -3342,16 +3342,13 @@ mod tests {
         assert!(matches!(asker.connect("127.0.0.1", port), Err(NexusError::Rejected)));
         assert!(!asker.trusted().iter().any(|record| record.device_id == stranger.identity().device_id));
         // The other side is asked to forget its one-sided trust, so the next attempt asks both people again.
-        let start = Instant::now();
-        while stranger.trusted().iter().any(|record| record.device_id == asker.identity().device_id) && start.elapsed() < Duration::from_secs(3) {
-            thread::sleep(Duration::from_millis(20));
-        }
-        assert!(!stranger.trusted().iter().any(|record| record.device_id == asker.identity().device_id));
-        // As when its own person removes a device: the app hears of it and the presence key moves on.
+        // Wait for the revocation itself: a busy CI runner can schedule either node's runtime late.
         let asker_id = asker.identity().device_id;
         stranger
-            .wait_for(Duration::from_secs(2), |event| matches!(event, NexusEvent::TrustChanged { device_id, state } if *device_id == asker_id && state == "removed"))
+            .wait_for(Duration::from_secs(10), |event| matches!(event, NexusEvent::TrustChanged { device_id, state } if *device_id == asker_id && state == "removed"))
             .unwrap();
+        assert!(!stranger.trusted().iter().any(|record| record.device_id == asker_id));
+        // As when its own person removes a device: the app hears of it and the presence key moves on.
         assert_eq!(stranger.inner.trust.lock().unwrap_or_else(PoisonError::into_inner).presence_generation(), 1);
         forget_node(&stranger);
         forget_node(&asker);
